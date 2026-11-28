@@ -838,16 +838,19 @@ reads <code>advisory</code>. A command that could not run still fails, and so do
 stale generated spec or SDK where <code>ci spec</code> checks one. <code>[ci] enforce =
 [&quot;spec&quot;]</code> makes a finding fail the job; <code>&quot;spec&quot;</code> is the only kind it
 accepts.</p>
-<p>When the repository has a docs package, the site is built in the docs job
-and has no job of its own. That job has the gate's merged baseline, so the
-pages and a <code>site_run</code> hook can read the run's measured numbers. The site is
-built even when the docs check failed, so its result still reaches the
-verdict. <code>docs check</code> reads nothing the spec jobs built, so the docs job waits
-for them only when <code>[ci] site_run</code> hooks the site build. Then the spec checks
-run in a job of their own, <code>check-docs</code>, and each uploads the routes
-executable and rustdoc JSON it built, which the docs job merges into its
-stores, so a hook that renders routes pages compiles nothing. Without a hook
-the spec jobs run beside the docs job. The bench build job uploads the bench
+<p>When the repository has a docs package, the site is built from the docs
+job's merged baseline, so the pages and a <code>site_run</code> hook can read the run's
+measured numbers. The site is built even when the docs check failed, so its
+result still reaches the verdict, but only a passing docs check deploys it or
+appends a trend point. Without a hook the docs job builds the site itself and
+the spec jobs run beside it. <code>docs check</code> reads nothing the spec jobs built,
+so when <code>[ci] site_run</code> hooks the site build, the site moves to a <code>site</code> job
+of its own and the docs check never waits for spec generation. The spec
+checks the hook reads then run in <code>check-docs</code>, and each uploads the routes
+executable and rustdoc JSON it built. The <code>site</code> job waits for them and for
+the docs job, takes the merged baseline the docs job uploads, and merges the
+spec builds into its stores, so a hook that renders routes pages compiles
+nothing. The bench build job uploads the bench
 executables it built as well, so the coverage badges <code>report render</code> writes
 list the bench items without building the bench target again.</p>
 <p>Only <code>run.yml</code> runs these jobs. <code>cargo soothfast init</code> writes a workflow that
@@ -855,16 +858,16 @@ calls it whenever the file configures one of them or <code>[ci] pages</code>. A 
 workspace with none keeps its test, gate and docs jobs in the workflow itself.</p>
 <h3 id="deploying-the-site">Deploying the site<a class="anchor" href="#deploying-the-site" aria-label="Link to this section">#</a></h3>
 <p><code>[ci] pages = true</code> in the root <code>soothfast.toml</code> publishes the site to GitHub
-Pages on every push to the default branch. The docs job, which builds the
-site, uploads it as the Pages artifact. A second job in the caller,
+Pages on every push to the default branch. The job that builds the site, the
+docs job or the <code>site</code> job, uploads it as the Pages artifact. A second job in the caller,
 which calls the reusable <code>pages.yml</code>, then publishes the artifact. That job
 checks nothing out, runs no repository code and holds only <code>pages: write</code> and
 <code>id-token: write</code>, so no token that can write to the repository is involved.
 The deploy is its own workflow because a reusable workflow's permissions are
 checked before it starts: inside <code>run.yml</code> it would make every caller grant
 <code>pages: write</code>, with the setting on or off.</p>
-<p>It needs three things: a <code>[site]</code> table, a docs package (the docs job is what
-builds the site), and the repository's Pages source set to "GitHub Actions".
+<p>It needs three things: a <code>[site]</code> table, a docs package (the site builds from
+the docs job's baseline), and the repository's Pages source set to "GitHub Actions".
 <code>cargo soothfast init</code> adds the <code>pages</code> job to the caller when the setting is
 on, and <code>init --check</code> reports the caller as drifted until it has been rerun. A failing docs check deploys nothing.</p>
 <h3 id="keeping-a-trend">Keeping a trend<a class="anchor" href="#keeping-a-trend" aria-label="Link to this section">#</a></h3>
