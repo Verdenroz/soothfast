@@ -20,6 +20,7 @@
 
 ### ⚡ Performance
 
+- Narrow Cargo.lock to each package's closure (#550)
 - ci: Carry a gate on its own key under docs (#549)
 - ci: Stop the docs check waiting on spec (#546)
 
