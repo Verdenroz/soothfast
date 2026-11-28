@@ -15,7 +15,7 @@
 //!   invisible to the learned baseline ([`coverage`])
 //! - **shape** — the response validated structurally against the spec's
 //!   own response schema ([`shape`])
-//! - **assertions** — per-probe sanity bounds on values ([`assert`])
+//! - **assertions** — per-probe sanity bounds on values ([`mod@assert`])
 //!
 //! The engine here is pure: it takes JSON in and produces findings. The
 //! CLI half (manifest parsing, server launch, HTTP) lives in

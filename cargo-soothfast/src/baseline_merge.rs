@@ -283,7 +283,7 @@ pub struct Ungated<'a> {
     pub imports: &'a [String],
 }
 
-/// [`merge`] for a CI event the cargo gate measured on, or, with
+/// The merge of `files` for a CI event the cargo gate measured on, or, with
 /// `not_gated`, one it did not: then one entry covers every item outside the
 /// import prefixes, and only packages some file accounts for are checked for
 /// a missing shard.

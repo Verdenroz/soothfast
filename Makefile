@@ -31,9 +31,10 @@ print-%:
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "\033[0;33m%-12s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-check: ## fmt + clippy (-D warnings) + tests (--all-features: exercises the runner-gated doc examples)
+check: ## fmt + clippy (-D warnings) + docs without broken links + tests (--all-features: exercises the runner-gated doc examples)
 	$(CARGO) fmt --all -- --check
 	$(CARGO) clippy --workspace --all-targets --all-features -- -D warnings
+	RUSTDOCFLAGS="-D warnings" $(CARGO) doc --workspace --no-deps --all-features
 	$(SOOTHFAST) test --all-features
 
 bot-check: ## Type-check + test the soothfast-bot Worker, shellcheck the action scripts
