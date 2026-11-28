@@ -72,13 +72,19 @@ pub(super) fn resolves(lane: &str, baseline: &Value, claims: &[Claim]) -> bool {
 
 /// The lanes of `carried` (each with its stored baseline) that must run after
 /// all: a claim subtracting one item from another reads both from one run,
-/// so a carried lane it ties to a lane that runs here runs too.
+/// so a carried lane it ties to a lane that runs here runs too. A lane whose
+/// unmeasured list does not read runs, as [`resolves`] has it.
 pub(super) fn tied_to_fresh(carried: &[(&str, &Value)], claims: &[Claim]) -> BTreeSet<String> {
-    let lanes: Vec<(&str, &Value, Vec<Unmeasured>)> = carried
-        .iter()
-        .map(|(lane, b)| (*lane, *b, unmeasured::read(b).unwrap_or_default()))
-        .collect();
     let mut dropped = BTreeSet::new();
+    let mut lanes: Vec<(&str, &Value, Vec<Unmeasured>)> = Vec::new();
+    for (lane, b) in carried {
+        match unmeasured::read(b) {
+            Ok(entries) => lanes.push((lane, b, entries)),
+            Err(_) => {
+                dropped.insert(lane.to_string());
+            }
+        }
+    }
     loop {
         let owner = |item: &str| {
             lanes
@@ -98,5 +104,20 @@ pub(super) fn tied_to_fresh(carried: &[(&str, &Value)], claims: &[Claim]) -> BTr
             return dropped;
         }
         dropped.extend(more);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_lane_whose_unmeasured_list_does_not_read_is_dropped() {
+        let good = json!({"owners": {"core": ["core::a"]}, "items": {"core::a": {}}});
+        let bad = json!({"owners": {"cli": ["cli::x"]}, "unmeasured": [{"package": 1}]});
+        let carried = [("rust:core", &good), ("rust:cli", &bad)];
+        let dropped = tied_to_fresh(&carried, &[]);
+        assert_eq!(dropped, BTreeSet::from(["rust:cli".to_string()]));
     }
 }
