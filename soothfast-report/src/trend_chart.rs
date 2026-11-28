@@ -1,9 +1,9 @@
 //! Hand-emitted SVG trend charts from the `.soothfast/trend.jsonl` series.
 //!
 //! One chart per metric. The fleet of items renders as a p10-p90 band plus a
-//! median line, and only items that drifted past [`MOVER_THRESHOLD_PCT`] get
-//! their own colored line, capped at the palette size with the overflow
-//! counted in the footer. A flat fleet is the common case, and a gray band
+//! median line, and only items that drifted past their metric's threshold in
+//! [`METRICS`] get their own colored line, capped at the palette size with
+//! the overflow counted in the footer. A flat fleet is the common case, and a gray band
 //! that says so beats 176 overlapping polylines that say nothing.
 
 use serde_json::Value;

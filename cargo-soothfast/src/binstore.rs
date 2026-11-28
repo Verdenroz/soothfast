@@ -151,7 +151,7 @@ pub fn store(
     Ok(entry)
 }
 
-/// Why [`store`] kept nothing.
+/// Why [`store()`] kept nothing.
 #[derive(Debug, PartialEq)]
 pub enum Skip {
     TreeChanged,

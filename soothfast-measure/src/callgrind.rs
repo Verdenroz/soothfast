@@ -7,7 +7,7 @@
 //! its own dump file: startup and setup, one warm-up iteration, a handshake
 //! with this side, then a window of K iterations. Per-iteration Ir is the
 //! window's summary / K. The process tells this side when the warm-up dump is
-//! written, this side picks K from its Ir (see [`window_for`]) and sends it
+//! written, this side picks K from its Ir (see `window_for`) and sends it
 //! back, so heavy items measure few iterations and cheap ones many. Setup
 //! runs once under valgrind, which fixture-heavy items need. The request is
 //! the target's magic instruction sequence (see `clientreq`).
@@ -332,7 +332,7 @@ fn run_window(_id: &str, _size: Option<usize>, _tag: &str) -> Result<(Vec<String
     Err("the window method needs linux".into())
 }
 
-/// Bench process side of [`run_window`]: report the warm-up dumped and read
+/// Bench process side of `run_window`: report the warm-up dumped and read
 /// how many iterations to measure.
 #[cfg(target_os = "linux")]
 pub fn negotiate_window() -> Result<u64, String> {
