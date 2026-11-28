@@ -1154,8 +1154,9 @@ with the carried ones:
 - a claim that subtracts the gate's number from one no carried lane holds,
   unless that item is a `buildcost::` one or lies under the prefix of a
   carried import that lacks it, or from one carried from another stored run;
-- an item the gate's baseline holds that a running gate lists, or that
-  another carried gate's baseline holds too;
+- an item the gate's baseline holds that another package's bench binary
+  lists too, since a pull request can change which packages list it, or
+  that another carried gate's baseline holds too;
 - a markdown file that cannot be scanned.
 
 Where a fresh leg and a carried baseline both hold an item, the docs read

@@ -171,8 +171,8 @@ impl Plan {
     }
 
     /// A gate lane carries on its own key. While the docs job still runs, it
-    /// also needs a stored baseline that measures every claim of its items,
-    /// no claim may read its walltime, and none may subtract its numbers from
+    /// also needs a stored baseline that measures every claim of its items and
+    /// shares none with another package, no claim may read its walltime, and none may subtract its numbers from
     /// an item no carried lane holds, save a `buildcost::` item or one under a
     /// carried import's prefix.
     fn decide(
@@ -220,6 +220,7 @@ impl Plan {
                         if claims.is_some_and(|c| {
                             coverage::resolves(&u.lane.id, &b, c)
                                 && !coverage::walltime_claimed(&u.lane.id, &b, c)
+                                && !coverage::shares_items(&b)
                         }) =>
                     {
                         Some(b)
@@ -240,18 +241,11 @@ impl Plan {
         }
     }
 
-    /// Drops, until none is left, each carried gate that a running gate lists
-    /// an item of, or that holds an item another carried gate holds, since
-    /// both would hold it, or that a claim ties to one.
+    /// Drops, until none is left, each carried gate that holds an item
+    /// another carried gate holds, since both would hold it, or that a claim
+    /// ties to one.
     fn drop_entangled(&mut self, claims: &[Claim]) {
         loop {
-            let running: BTreeSet<&str> = self
-                .rust
-                .iter()
-                .flat_map(|r| &r.packages)
-                .map(String::as_str)
-                .filter(|p| !self.carries(&format!("rust:{p}")))
-                .collect();
             let gates: Vec<coverage::Gate> = self
                 .carried
                 .iter()
@@ -259,12 +253,6 @@ impl Plan {
                 .collect();
             let mut out = coverage::tied_to_fresh(&gates, claims);
             out.extend(coverage::overlapping(&gates));
-            out.extend(
-                gates
-                    .iter()
-                    .filter(|(_, b, _)| coverage::listed_by(b, &running))
-                    .map(|(lane, ..)| lane.to_string()),
-            );
             if out.is_empty() {
                 return;
             }

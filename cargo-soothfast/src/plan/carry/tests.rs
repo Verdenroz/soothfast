@@ -427,7 +427,7 @@ fn a_gate_tied_by_a_claim_to_a_gate_that_runs_runs_too() {
 }
 
 #[test]
-fn a_gate_holding_an_item_a_running_gate_lists_runs_too() {
+fn a_gate_sharing_an_item_runs_while_the_docs_job_does() {
     let repo = repo("carry-shared-item");
     let p = documented(&[]);
     let (_dir, store) = pass_all_with(&p, &repo, None, &|lane| {
@@ -438,15 +438,14 @@ fn a_gate_holding_an_item_a_running_gate_lists_runs_too() {
         }
         Some(b)
     });
+    let mut p = documented(&[]);
+    pull(&mut p, &repo, &store, None, &["docs/data.txt"]);
+    assert!(p.carries("rust:core") && p.carries("docs"));
     repo.write("docs/page.md", "2");
     let mut p = documented(&[]);
     pull(&mut p, &repo, &store, None, &["docs/page.md"]);
-    assert!(p.carries("rust:core") && p.carries("rust:cli"));
-    repo.write("cli/src/lib.rs", "2");
-    let mut p = documented(&[]);
-    pull(&mut p, &repo, &store, None, &["cli/src/lib.rs"]);
     assert!(!p.carries("rust:core"));
-    assert!(p.carries("import:node"));
+    assert!(p.carries("rust:cli") && p.carries("import:node"));
 }
 
 #[test]
@@ -518,28 +517,6 @@ fn a_gate_with_a_walltime_claim_runs_while_the_docs_job_does() {
         pull(&mut p, &repo, &store, None, &["docs/page.md"]);
         assert_eq!(p.carries("rust:core"), core, "{expr}");
         assert_eq!(p.carries("import:node"), node, "{expr}");
-    }
-}
-
-#[test]
-fn an_item_under_a_packages_name_only_another_lists_is_not_its_own() {
-    let repo = repo("carry-prefix-elsewhere");
-    let p = documented(&[]);
-    let (_dir, store) = pass_all_with(&p, &repo, None, &|lane| {
-        let mut b = measured(lane)?;
-        if lane == "rust:core" {
-            b["listers"] = json!({"core::f": ["cli"]});
-        }
-        Some(b)
-    });
-    for (expr, core) in [
-        ("core::f.perfcnt.instructions < 10", true),
-        ("core::g.perfcnt.instructions < 10", false),
-    ] {
-        repo.write("docs/page.md", &claim(expr));
-        let mut p = documented(&[]);
-        pull(&mut p, &repo, &store, None, &["docs/page.md"]);
-        assert_eq!(p.carries("rust:core"), core, "{expr}");
     }
 }
 

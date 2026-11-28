@@ -32,8 +32,7 @@ pub(super) fn read(root: &Path, files: &BTreeMap<String, String>) -> Option<Vec<
 
 /// Whether the lane `lane`, whose stored baseline is `baseline`, accounts for
 /// `item`: a Rust lane's `owners`, the items its unmeasured entries name, or
-/// an item under its package's name that no other package lists; an import
-/// lane's items.
+/// an item under its package's name; an import lane's items.
 fn owns(lane: &str, baseline: &Value, unmeasured: &[Unmeasured], item: &str) -> bool {
     let Some(package) = lane.strip_prefix("rust:") else {
         return baseline["items"].get(item).is_some();
@@ -44,16 +43,7 @@ fn owns(lane: &str, baseline: &Value, unmeasured: &[Unmeasured], item: &str) -> 
         || unmeasured
             .iter()
             .any(|e| e.package == package && e.names(item))
-        || (package.replace('-', "_") == invoke::id_pkg(item)
-            && !listed_elsewhere(baseline, package, item))
-}
-
-/// Whether the slice `baseline` of `package` records that only other
-/// packages list `item`.
-fn listed_elsewhere(baseline: &Value, package: &str, item: &str) -> bool {
-    baseline[LISTERS_KEY][item]
-        .as_array()
-        .is_some_and(|by| !by.is_empty() && by.iter().all(|p| p.as_str() != Some(package)))
+        || package.replace('-', "_") == invoke::id_pkg(item)
 }
 
 /// Whether `baseline` holds every metric the `claims` read of the items the
@@ -94,17 +84,13 @@ pub(super) fn walltime_claimed(lane: &str, baseline: &Value, claims: &[Claim]) -
     })
 }
 
-/// Whether a package of `running` lists an item the slice `baseline` holds,
-/// so its fresh leg would hold the item too.
-pub(super) fn listed_by(baseline: &Value, running: &BTreeSet<&str>) -> bool {
+/// Whether the slice `baseline` records an item another package lists too.
+/// Which package lists what can change in a pull request the plan cannot
+/// read, so such a gate is measured fresh.
+pub(super) fn shares_items(baseline: &Value) -> bool {
     baseline[LISTERS_KEY]
         .as_object()
-        .into_iter()
-        .flatten()
-        .filter(|(id, _)| baseline["items"].get(id.as_str()).is_some())
-        .flat_map(|(_, by)| by.as_array().into_iter().flatten())
-        .filter_map(Value::as_str)
-        .any(|p| running.contains(p))
+        .is_some_and(|l| !l.is_empty())
 }
 
 /// A carried gate as [`tied_to_fresh`] reads it: its lane, its stored
