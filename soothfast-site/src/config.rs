@@ -67,6 +67,9 @@ pub struct SiteConfig {
     pub extra_js: Vec<String>,
     /// Whether the built-in search plugin runs.
     pub search: bool,
+    /// Globs, relative to `docs_dir`, of files the build neither renders nor
+    /// copies, such as a docs package's `Cargo.toml` and `tests/**`.
+    pub exclude: Vec<String>,
     /// Explicit navigation; empty means auto-discover from the docs tree.
     pub nav: Vec<NavGroup>,
     /// Brand color role overrides (`[site.theme]`).
@@ -87,6 +90,7 @@ impl Default for SiteConfig {
             extra_css: Vec::new(),
             extra_js: Vec::new(),
             search: true,
+            exclude: Vec::new(),
             nav: Vec::new(),
             theme: ThemeConfig::default(),
         }
@@ -198,6 +202,7 @@ fn set(cfg: &mut SiteConfig, table: &[String], key: &str, value: TomlValue) -> R
         ("extra_css", TomlValue::StrArray(a)) => cfg.extra_css = a,
         ("extra_js", TomlValue::StrArray(a)) => cfg.extra_js = a,
         ("search", TomlValue::Bool(b)) => cfg.search = b,
+        ("exclude", TomlValue::StrArray(a)) => cfg.exclude = a,
         _ => return Err(format!("unknown or mistyped [site] key {key:?}")),
     }
     Ok(())
@@ -275,6 +280,13 @@ pages = ["perf/summary.md"]
     fn strings_with_hashes_and_escapes() {
         let cfg = parse("[site]\nname = \"a # b \\\"q\\\"\"").unwrap();
         assert_eq!(cfg.name, "a # b \"q\"");
+    }
+
+    #[test]
+    fn parses_an_exclude_list() {
+        let cfg = parse("[site]\nexclude = [\"Cargo.toml\", \"tests/**\"]\n").unwrap();
+        assert_eq!(cfg.exclude, ["Cargo.toml", "tests/**"]);
+        assert!(parse("[site]\nname = \"x\"\n").unwrap().exclude.is_empty());
     }
 
     #[test]

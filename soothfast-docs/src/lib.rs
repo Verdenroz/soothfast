@@ -15,6 +15,7 @@ mod comments;
 pub mod claims;
 pub mod diff;
 pub mod gentests;
+pub mod glob;
 pub mod lockfile;
 pub mod markdown;
 pub mod reference;

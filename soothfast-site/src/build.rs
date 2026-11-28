@@ -228,6 +228,13 @@ fn prepare_out_dir(out_dir: &Path, root: &Path) -> Result<(), String> {
     std::fs::remove_dir_all(out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))
 }
 
+/// Whether `[site] exclude` lists `rel`, a path relative to the docs dir.
+fn excluded(cfg: &SiteConfig, rel: &str) -> bool {
+    cfg.exclude
+        .iter()
+        .any(|g| soothfast_docs::glob::matches(g, rel))
+}
+
 /// Markdown sources under the docs dir, relative, sorted; skips the theme
 /// override dir and our own generated-fragment sniff line.
 fn find_md(docs_dir: &Path, cfg: &SiteConfig, root: &Path) -> Result<Vec<String>, String> {
@@ -237,6 +244,7 @@ fn find_md(docs_dir: &Path, cfg: &SiteConfig, root: &Path) -> Result<Vec<String>
     let skip = cfg.theme_dir.as_ref().map(|d| root.join(d));
     let mut out = Vec::new();
     walk(docs_dir, docs_dir, skip.as_deref(), &mut out)?;
+    out.retain(|rel| !excluded(cfg, rel));
     out.sort();
     Ok(out)
 }
@@ -282,6 +290,9 @@ fn copy_docs_assets(
                 stack.push(path);
             } else if path.extension().is_none_or(|e| e != "md") {
                 let rel = path.strip_prefix(docs_dir).map_err(|e| e.to_string())?;
+                if excluded(cfg, &rel.to_string_lossy().replace('\\', "/")) {
+                    continue;
+                }
                 let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
                 write(&out_dir.join(rel), &bytes)?;
                 copied += 1;
@@ -411,6 +422,38 @@ mod tests {
         assert!(root.join("site/logo.svg").exists());
         assert!(root.join("site/search_index.json").exists());
         assert!(root.join("site/.nojekyll").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn excluded_files_are_neither_copied_nor_rendered() {
+        let root =
+            std::env::temp_dir().join(format!("soothfast-site-exclude-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("docs/tests")).unwrap();
+        std::fs::create_dir_all(root.join("docs/assets")).unwrap();
+        std::fs::write(root.join("docs/index.md"), "# Home\n").unwrap();
+        std::fs::write(root.join("docs/Cargo.toml"), "[package]\n").unwrap();
+        std::fs::write(root.join("docs/tests/docs.rs"), "#[test] fn t() {}\n").unwrap();
+        std::fs::write(root.join("docs/tests/notes.md"), "# Notes\n").unwrap();
+        std::fs::write(root.join("docs/assets/logo.png"), "png").unwrap();
+
+        let cfg = SiteConfig {
+            exclude: vec!["Cargo.toml".into(), "tests/**".into()],
+            ..SiteConfig::default()
+        };
+        let input = BuildInput {
+            missing_nav_page: nav::Missing::Fail,
+            root: root.clone(),
+            config: cfg,
+            plugins: Vec::new(),
+        };
+        build(&input).unwrap();
+
+        assert!(root.join("site/index.html").exists());
+        assert!(root.join("site/assets/logo.png").exists());
+        assert!(!root.join("site/Cargo.toml").exists());
+        assert!(!root.join("site/tests").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 

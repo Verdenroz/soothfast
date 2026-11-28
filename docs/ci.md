@@ -886,6 +886,17 @@ nothing. The bench build job uploads the bench
 executables it built as well, so the coverage badges `report render` writes
 list the bench items without building the bench target again.
 
+The site renders every markdown file under `[site] docs_dir` and copies every
+other file there as an asset. When `docs_dir` is also a package, list what
+must not be published in `[site] exclude`, globs relative to `docs_dir`:
+
+```toml
+[site]
+exclude = ["Cargo.toml", "tests/**"]
+```
+
+An excluded file is neither rendered nor copied.
+
 Only `run.yml` runs these jobs. `cargo soothfast init` writes a workflow that
 calls it whenever the file configures one of them or `[ci] pages`. A cargo
 workspace with none keeps its test, gate and docs jobs in the workflow itself.
