@@ -1143,9 +1143,11 @@ changed. While the docs job runs, it reads the gates' baselines, so a gate it
 would otherwise take from this run's legs carries only when its stored pass
 holds the baseline of that gate and the baseline covers the claims: every
 claim in the head's markdown on an item the lane owns, names as unmeasured, or
-holds under its package's name must find its backend and metric in it. A pass stored before baselines were kept, a claim the
-baseline lacks, or a markdown file that cannot be scanned keeps that gate
-running, and the docs job then merges its fresh legs with the carried ones.
+holds under its package's name must find its backend and metric in it. A pass
+stored before baselines were kept, a claim the baseline lacks, a claim that
+subtracts the gate's number from one a running lane measures, or a markdown
+file that cannot be scanned keeps that gate running, and the docs job then
+merges its fresh legs with the carried ones.
 
 A markdown-only pull request therefore carries the gates only when no Rust
 lane reads the markdown. A file no package owns, root markdown included, is
