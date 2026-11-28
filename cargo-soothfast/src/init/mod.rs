@@ -167,6 +167,11 @@ fn run_at(root: &Path, args: &[String]) -> i32 {
             Err(e) => return err(&e),
         }
     }
+    if ws.rust {
+        for line in shadowed_ignores(root) {
+            println!("{line}");
+        }
+    }
     let callers = other_callers(root);
     for caller in &callers {
         println!(
@@ -205,6 +210,30 @@ fn run_at(root: &Path, args: &[String]) -> i32 {
 
 /// The workflow files besides the ones init writes that call soothfast, as
 /// repo-relative paths.
+/// A warning for each `[test] ignore` glob a package's `files` claim makes
+/// a no-op, since a claim beats `ignore`. Nothing when the tree, the
+/// packages or `[test]` cannot be read: other checks report those.
+fn shadowed_ignores(root: &Path) -> Vec<String> {
+    let (Ok(files), Ok(pkgs), Ok(test)) = (
+        crate::test::project::Files::read(root),
+        crate::test::select::packages(root),
+        crate::config::Config::load(root).and_then(|c| c.test()),
+    ) else {
+        return Vec::new();
+    };
+    let tree = files.ids().keys().map(String::as_str);
+    crate::test::select::shadowed_ignores(&pkgs, &test, tree)
+        .into_iter()
+        .map(|(glob, by)| {
+            let by: Vec<String> = by.into_iter().map(|p| format!("[test.packages.{p}]")).collect();
+            format!(
+                "warn     [test] ignore {glob:?} removes nothing: {} claims every file it matches; narrow the claim or drop the entry",
+                by.join(", ")
+            )
+        })
+        .collect()
+}
+
 fn other_callers(root: &Path) -> Vec<String> {
     let dir = root.join(".github/workflows");
     let Ok(entries) = std::fs::read_dir(&dir) else {
