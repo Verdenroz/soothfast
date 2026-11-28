@@ -153,6 +153,12 @@ already passed.</p>
 <code>--release</code>, <code>--profile</code>, <code>--target</code>. Everything after <code>--</code> goes to each test
 binary. <code>--no-doc</code> skips doc tests. <code>--no-run</code> builds the selected packages'
 test binaries and runs nothing: no doc tests, and no pass is read or stored.</p>
+<p><code>--features</code> (and <code>-F</code>) is narrowed to the selected packages the way cargo
+reads it, so a change that selects only some packages does not fail on
+features meant for the others. A <code>pkg/feature</code> spec stays when <code>pkg</code> is
+selected or a direct dependency of a selected package; a bare feature stays
+when at least one selected package declares it. Every spec dropped is named
+in one line. <code>--all-features</code> is passed through as given.</p>
 <p><code>-p</code>/<code>--package</code> replaces the change-based selection: it tests exactly the
 named packages, and a name that is not a workspace member is an error.
 <code>--exclude</code> subtracts from whatever was selected.</p>
