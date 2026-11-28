@@ -325,13 +325,13 @@ jobs:
           name: soothfast-baseline-rust-attempt-${{ github.run_attempt }}
           path: .soothfast/baselines/head.json
           if-no-files-found: ignore
-      # A gate job of its own reads the packed stores, and the docs job's site
-      # build lists the bench items for its coverage badges.
+      # A gate job of its own reads the packed stores, and the site build, in
+      # the docs job or the site job, lists the bench items for its coverage badges.
       - name: Pack the stores
-        if: always() && (env.GATES_HERE != 'true' || needs.plan.outputs.site_in_docs == 'true')
+        if: always() && (env.GATES_HERE != 'true' || needs.plan.outputs.site_in_docs == 'true' || needs.plan.outputs.site_job == 'true')
         run: if [ -d "$RUNNER_TEMP/store" ]; then tar -C "$RUNNER_TEMP/store" -cf "$RUNNER_TEMP/store.tar" .; fi
       - name: Upload the stores
-        if: always() && (env.GATES_HERE != 'true' || needs.plan.outputs.site_in_docs == 'true')
+        if: always() && (env.GATES_HERE != 'true' || needs.plan.outputs.site_in_docs == 'true' || needs.plan.outputs.site_job == 'true')
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: soothfast-store-bench
