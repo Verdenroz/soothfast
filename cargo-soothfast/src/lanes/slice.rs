@@ -8,7 +8,8 @@ use crate::unmeasured::{self, OWNERS_KEY};
 /// as a baseline of its own. `None` unless exactly `expect` legs account for
 /// the package by their owners, since a missing leg would carry a partial run,
 /// and `None` when a leg holds an assertion with no id, which no package can
-/// claim.
+/// claim. An item several packages list is kept only by the one that
+/// registers it, so two slices never hold the same item.
 pub fn rust(package: &str, legs: &[&Value], expect: usize) -> Option<Value> {
     let owning: Vec<&&Value> = legs
         .iter()
@@ -30,7 +31,7 @@ pub fn rust(package: &str, legs: &[&Value], expect: usize) -> Option<Value> {
     let mut entries = Vec::new();
     let mut assertions = Vec::new();
     for leg in &owning {
-        let ids = unmeasured::owned_by(leg, package);
+        let ids = kept(leg, package);
         for id in &ids {
             if let Some(item) = leg["items"].get(id) {
                 items.insert(id.clone(), item.clone());
@@ -68,6 +69,22 @@ pub fn rust(package: &str, legs: &[&Value], expect: usize) -> Option<Value> {
     Some(slice)
 }
 
+/// The items of `leg` that `package` owns and keeps: a shared item goes to
+/// its registrant, or to the first lister when none registers it.
+fn kept(leg: &Value, package: &str) -> Vec<String> {
+    let shared = unmeasured::shared(leg);
+    unmeasured::owned_by(leg, package)
+        .into_iter()
+        .filter(|id| {
+            shared.get(id).is_none_or(|listers| {
+                unmeasured::registrant(id, listers)
+                    .or(listers.first())
+                    .is_some_and(|p| p == package)
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,6 +114,32 @@ mod tests {
         assert_eq!(slice["owners"]["core"], json!(["core::a", "core::b"]));
         assert!(slice["owners"].get("cli").is_none());
         assert_eq!(slice["noise_pct"], 2.0);
+    }
+
+    #[test]
+    fn a_shared_item_lands_only_in_its_registrants_slice() {
+        let a = leg(
+            &[
+                ("core", &["core::a", "core::s"]),
+                ("cli", &["cli::x", "core::s", "other::t"]),
+                ("aux", &["other::t"]),
+            ],
+            &["core::a", "core::s", "cli::x", "other::t"],
+        );
+        let core = rust("core", &[&a], 1).unwrap();
+        let cli = rust("cli", &[&a], 1).unwrap();
+        let aux = rust("aux", &[&a], 1).unwrap();
+        assert_eq!(core["owners"]["core"], json!(["core::a", "core::s"]));
+        assert_eq!(cli["owners"]["cli"], json!(["cli::x"]));
+        assert_eq!(aux["owners"]["aux"], json!(["other::t"]));
+        assert!(cli["items"].get("core::s").is_none());
+        let mut seen = std::collections::BTreeSet::new();
+        for slice in [&core, &cli, &aux] {
+            for id in slice["items"].as_object().unwrap().keys() {
+                assert!(seen.insert(id.clone()), "{id} is in two slices");
+            }
+        }
+        assert_eq!(seen.len(), 4);
     }
 
     #[test]
