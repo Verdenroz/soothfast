@@ -1048,9 +1048,35 @@ hold, such as a data file outside every package. A change to a match moves
 every lane:</p>
 <figure class="code"><figcaption class="code-bar"><span class="code-lang">toml</span><button class="code-copy" type="button" data-copy>Copy</button></figcaption><pre><code><span class="tok-kw">[ci]</span>
 <span class="tok-ty">inputs </span>=<span class="tok-str"> [&quot;fixtures/**&quot;, &quot;Makefile&quot;]</span></code></pre></figure>
-<p>The <code>docs</code> lane reads the gates' baselines, so the <code>rust:*</code>, <code>import:*</code> and
-<code>docs</code> lanes (and the site built with the docs) carry together or not at all.
-Tests are not lanes: they keep their own stored passes.</p>
+<p>A gate lane (<code>rust:*</code>, <code>import:*</code>) carries on its own key. The <code>docs</code> lane,
+with the site built beside it, carries only on its own key too, and its inputs
+include every gate's, so it runs whenever a gate's inputs or a markdown file
+changed. While the docs job runs, it reads the gates' baselines, so a gate it
+would otherwise take from this run's legs carries only when its stored pass
+holds the baseline of that gate and the baseline covers the claims: every
+claim in the head's markdown on an item the lane owns, names as unmeasured, or
+holds under its package's name must find its backend and metric in it.</p>
+<p>These keep the gate running, and the docs job then merges its fresh legs
+with the carried ones:</p>
+<ul>
+<li>a pass stored before baselines were kept, or a claim the baseline lacks;</li>
+<li>a walltime claim on the gate's items, since a stored walltime may come from another runner CPU;</li>
+<li>a claim that subtracts the gate's number from one no carried lane holds, unless that item is a <code>buildcost::</code> one or lies under the prefix of a carried import that lacks it, or from one carried from another stored run;</li>
+<li>an item the gate's package lists, or its baseline holds, that another package's bench binary also listed in the stored run, since a pull request can change which packages list it;</li>
+<li>an item the gate's baseline holds that another carried gate's baseline holds too;</li>
+<li>a markdown file that cannot be scanned.</li>
+</ul>
+<p>Where a fresh leg and a carried baseline both hold an item, the docs read
+the copy the item's registrant saved, and the carried copy when neither
+did.</p>
+<p>A markdown-only pull request therefore carries the gates only when no Rust
+lane reads the markdown. A file no package owns, root markdown included, is
+an input of every Rust lane unless <code>[test] ignore</code> lists it, so list it.</p>
+<p>The lane store is scoped per ref, so a carried baseline flows only from the
+base or default branch into a pull request, never from one pull request to
+another: a pull request restores only its own ref's passes, its base's and the
+default branch's, and where a key exists in both the base's copy wins.</p>
+<p>Tests are not lanes: they keep their own stored passes.</p>
 <p>Every lane runs, and nothing is carried, when the run is a push or a
 bot landing, when the pull request carries <code>soothfast:test-all</code>, when the
 changed files are unknown, or when the lane has no fingerprint: no stored
