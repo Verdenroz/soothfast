@@ -217,3 +217,23 @@ fn a_change_reads_the_merge_base_against_the_work_tree() {
     assert_eq!(change.reaches("core"), Some(true));
     assert_eq!(change.changed.len(), 3);
 }
+
+#[test]
+fn a_workspace_below_the_top_level_reads_its_own_lock_on_both_sides() {
+    let repo = crate::test::fixture::TempRepo::new("lockfile-subdir");
+    let root_lock = lock(&[("other", "0.1.0", None, &[])]);
+    let ws_lock = |serde| {
+        lock(&[
+            ("core", "0.1.0", None, &["serde"]),
+            ("serde", serde, Some(CRATES), &[]),
+        ])
+    };
+    repo.write("Cargo.lock", &root_lock);
+    repo.write("ws/Cargo.lock", &ws_lock("1.0.0"));
+    repo.git(&["add", "."]);
+    repo.commit();
+    let base = repo.git(&["rev-parse", "HEAD"]);
+    repo.write("ws/Cargo.lock", &ws_lock("1.0.1"));
+    let change = LockChange::read(&repo.root.join("ws"), &base).unwrap();
+    assert_eq!(change.reaches("core"), Some(true));
+}

@@ -88,9 +88,10 @@ impl Lock {
         resolve(header, raws)
     }
 
-    /// The lock committed at `rev` in the repository at `root`.
+    /// The lock committed at `rev` beside `root`, which may lie below the
+    /// repository's top level.
     pub fn at(root: &Path, rev: &str) -> Result<Lock, String> {
-        let text = invoke::git_in(root, &["show", &format!("{rev}:{LOCK_FILE}")])
+        let text = invoke::git_in(root, &["show", &format!("{rev}:./{LOCK_FILE}")])
             .map_err(|_| format!("{rev} has no {LOCK_FILE}"))?;
         Lock::parse(&text).map_err(|e| format!("the {LOCK_FILE} at {rev} does not parse: {e}"))
     }
