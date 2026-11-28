@@ -62,14 +62,18 @@ pub fn save(
 }
 
 /// What the lane `id`, whose gate left `legs` results, measured. A carried
-/// file is an earlier run's measurement, not this one's.
+/// file is an earlier run's measurement, not this one's, read only for the
+/// packages that list each item.
 fn measured(id: &str, legs: usize, baselines: &[Baseline]) -> Option<Value> {
     let fresh = baselines
         .iter()
         .filter(|(_, doc)| doc.get(CARRIED_KEY).is_none());
     if let Some(package) = id.strip_prefix("rust:") {
-        let docs: Vec<&Value> = fresh.map(|(_, doc)| doc).collect();
-        return slice::rust(package, &docs, legs);
+        let (carried, docs): (Vec<&Value>, Vec<&Value>) = baselines
+            .iter()
+            .map(|(_, doc)| doc)
+            .partition(|doc| doc.get(CARRIED_KEY).is_some());
+        return slice::rust(package, &docs, &carried, legs);
     }
     let stem = format!("import-{}", id.strip_prefix("import:")?);
     fresh

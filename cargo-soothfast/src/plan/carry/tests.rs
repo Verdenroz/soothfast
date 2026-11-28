@@ -470,6 +470,35 @@ fn two_slices_holding_one_item_both_run() {
 }
 
 #[test]
+fn a_carried_slice_does_not_hold_an_item_a_running_gate_registers() {
+    let repo = repo("carry-registered-fresh");
+    let p = documented(&[]);
+    let (_dir, store) = pass_all_with(&p, &repo, None, &|lane| {
+        let mut b = measured(lane)?;
+        if lane == "rust:core" {
+            b["owners"]["core"] = json!(["core::a", "cli::s"]);
+            b["items"]["cli::s"] = json!({"perfcnt": {"instructions": 1}});
+        }
+        Some(b)
+    });
+    repo.write("cli/src/lib.rs", "2");
+    repo.write(
+        "docs/page.md",
+        &claim("core::a.perfcnt.instructions - cli::s.perfcnt.instructions < 10"),
+    );
+    let mut p = documented(&[]);
+    pull(
+        &mut p,
+        &repo,
+        &store,
+        None,
+        &["cli/src/lib.rs", "docs/page.md"],
+    );
+    assert!(!p.carries("rust:core") && !p.carries("rust:cli"));
+    assert!(p.carries("import:node"));
+}
+
+#[test]
 fn carried_gates_a_claim_ties_must_come_from_one_stored_run() {
     let repo = repo("carry-claim-runs");
     let p = documented(&[]);

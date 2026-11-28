@@ -246,12 +246,19 @@ impl Plan {
     /// ties to one.
     fn drop_entangled(&mut self, claims: &[Claim]) {
         loop {
+            let running: BTreeSet<&str> = self
+                .rust
+                .iter()
+                .flat_map(|r| &r.packages)
+                .map(String::as_str)
+                .filter(|p| !self.carries(&format!("rust:{p}")))
+                .collect();
             let gates: Vec<coverage::Gate> = self
                 .carried
                 .iter()
                 .filter_map(|c| Some((c.lane.as_str(), c.baseline.as_ref()?, c.run.as_str())))
                 .collect();
-            let mut out = coverage::tied_to_fresh(&gates, claims);
+            let mut out = coverage::tied_to_fresh(&gates, &running, claims);
             out.extend(coverage::overlapping(&gates));
             if out.is_empty() {
                 return;

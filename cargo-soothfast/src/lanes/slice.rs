@@ -18,8 +18,11 @@ pub const LISTERS_KEY: &str = "listers";
 /// and `None` when a leg holds an assertion with no id, which no package can
 /// claim. An item several packages list, in any leg, is kept only by the one
 /// that registers it, so two slices never hold the same item.
-pub fn rust(package: &str, legs: &[&Value], expect: usize) -> Option<Value> {
-    let listers = listers(legs);
+/// `listed` are the run's other baselines, such as carried slices, read only
+/// for which packages list an item.
+pub fn rust(package: &str, legs: &[&Value], listed: &[&Value], expect: usize) -> Option<Value> {
+    let all: Vec<&Value> = legs.iter().chain(listed).copied().collect();
+    let listers = listers(&all);
     let owning: Vec<&&Value> = legs
         .iter()
         .filter(|leg| leg[OWNERS_KEY][package].is_array())
@@ -151,7 +154,7 @@ mod tests {
             &["core::a", "cli::x"],
         );
         let b = leg(&[("core", &["core::b"]), ("cli", &[])], &["core::b"]);
-        let slice = rust("core", &[&a, &b], 2).unwrap();
+        let slice = rust("core", &[&a, &b], &[], 2).unwrap();
         let ids: Vec<&String> = slice["items"].as_object().unwrap().keys().collect();
         assert_eq!(ids, ["core::a", "core::b"]);
         assert_eq!(slice["owners"]["core"], json!(["core::a", "core::b"]));
@@ -169,9 +172,9 @@ mod tests {
             ],
             &["core::a", "core::s", "cli::x", "other::t"],
         );
-        let core = rust("core", &[&a], 1).unwrap();
-        let cli = rust("cli", &[&a], 1).unwrap();
-        let aux = rust("aux", &[&a], 1).unwrap();
+        let core = rust("core", &[&a], &[], 1).unwrap();
+        let cli = rust("cli", &[&a], &[], 1).unwrap();
+        let aux = rust("aux", &[&a], &[], 1).unwrap();
         assert_eq!(core["owners"]["core"], json!(["core::a", "core::s"]));
         assert_eq!(cli["owners"]["cli"], json!(["cli::x"]));
         assert_eq!(aux["owners"]["aux"], json!(["other::t"]));
@@ -192,8 +195,8 @@ mod tests {
             &["core::a", "core::s"],
         );
         let two = leg(&[("cli", &["cli::x", "core::s"])], &["cli::x"]);
-        let core = rust("core", &[&one, &two], 1).unwrap();
-        let cli = rust("cli", &[&one, &two], 1).unwrap();
+        let core = rust("core", &[&one, &two], &[], 1).unwrap();
+        let cli = rust("cli", &[&one, &two], &[], 1).unwrap();
         assert_eq!(core["owners"]["core"], json!(["core::a", "core::s"]));
         assert_eq!(cli["owners"]["cli"], json!(["cli::x"]));
         assert_eq!(core[LISTERS_KEY], json!({"core::s": ["cli", "core"]}));
@@ -201,19 +204,33 @@ mod tests {
     }
 
     #[test]
+    fn a_carried_listers_listing_counts_for_sharing_only() {
+        let fresh = leg(&[("cli", &["cli::x", "core::s"])], &["cli::x", "core::s"]);
+        let carried = json!({
+            "carried": ["core"],
+            "owners": {"core": ["core::a", "core::s"]},
+            "items": {"core::a": {}, "core::s": {}},
+        });
+        let cli = rust("cli", &[&fresh], &[&carried], 1).unwrap();
+        assert_eq!(cli["owners"]["cli"], json!(["cli::x"]));
+        assert_eq!(cli[LISTERS_KEY], json!({"core::s": ["cli", "core"]}));
+        assert_eq!(rust("core", &[&fresh], &[&carried], 1), None);
+    }
+
+    #[test]
     fn a_missing_leg_or_missing_ownership_gives_no_slice() {
         let a = leg(&[("core", &["core::a"])], &["core::a"]);
-        assert_eq!(rust("core", &[&a], 2), None);
+        assert_eq!(rust("core", &[&a], &[], 2), None);
         let old = json!({"version": 1, "items": {"core::a": {}}});
-        assert_eq!(rust("core", &[&old], 1), None);
-        assert_eq!(rust("cli", &[&a], 1), None);
+        assert_eq!(rust("core", &[&old], &[], 1), None);
+        assert_eq!(rust("cli", &[&a], &[], 1), None);
     }
 
     #[test]
     fn an_assertion_with_no_id_gives_no_slice() {
         let mut a = leg(&[("core", &["core::a"])], &["core::a"]);
         a["assertions"] = json!([{"kind": "alloc", "detail": "d", "ok": true}]);
-        assert_eq!(rust("core", &[&a], 1), None);
+        assert_eq!(rust("core", &[&a], &[], 1), None);
     }
 
     #[test]
@@ -229,10 +246,10 @@ mod tests {
         a["unmeasured"] = json!([
             {"package": "cli", "reason": "no-measurement", "detail": "d", "items": ["cli::x"]},
         ]);
-        let slice = rust("core", &[&a], 1).unwrap();
+        let slice = rust("core", &[&a], &[], 1).unwrap();
         assert_eq!(slice["assertions"], json!([{"id": "core::a", "ok": true}]));
         assert_eq!(slice["unmeasured"], json!([]));
-        let cli = rust("cli", &[&a], 1).unwrap();
+        let cli = rust("cli", &[&a], &[], 1).unwrap();
         assert_eq!(cli["unmeasured"][0]["package"], "cli");
         assert_eq!(cli["assertions"], json!([{"id": "cli::x", "ok": false}]));
     }

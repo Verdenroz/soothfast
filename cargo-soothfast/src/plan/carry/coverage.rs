@@ -103,8 +103,20 @@ pub(super) type Gate<'a> = (&'a str, &'a Value, &'a str);
 /// runs too. The exceptions are a `buildcost::` item and one under the prefix
 /// of a carried import that lacks it, which no gate measures; any other item,
 /// a removed one included, ties. A lane whose unmeasured list does not read
-/// runs, as [`resolves`] has it.
-pub(super) fn tied_to_fresh(carried: &[Gate], claims: &[Claim]) -> BTreeSet<String> {
+/// runs, as [`resolves`] has it. A carried lane does not hold an item whose
+/// registrant is among the `running` packages, since the docs read the
+/// registrant's fresh copy.
+pub(super) fn tied_to_fresh(
+    carried: &[Gate],
+    running: &BTreeSet<&str>,
+    claims: &[Claim],
+) -> BTreeSet<String> {
+    let registered_fresh = |lane: &str, item: &str| {
+        let own = lane.strip_prefix("rust:");
+        running
+            .iter()
+            .any(|p| Some(*p) != own && p.replace('-', "_") == invoke::id_pkg(item))
+    };
     let mut dropped = BTreeSet::new();
     let mut lanes: Vec<(&str, &Value, &str, Vec<Unmeasured>)> = Vec::new();
     for (lane, b, run) in carried {
@@ -119,7 +131,11 @@ pub(super) fn tied_to_fresh(carried: &[Gate], claims: &[Claim]) -> BTreeSet<Stri
         let owner = |item: &str| {
             lanes
                 .iter()
-                .find(|(lane, b, _, e)| !dropped.contains(*lane) && owns(lane, b, e, item))
+                .find(|(lane, b, _, e)| {
+                    !dropped.contains(*lane)
+                        && !registered_fresh(lane, item)
+                        && owns(lane, b, e, item)
+                })
                 .map(|(lane, _, run, _)| (lane.to_string(), *run))
         };
         let prefixes: BTreeSet<&str> = lanes
@@ -215,7 +231,7 @@ mod tests {
         let good = json!({"owners": {"core": ["core::a"]}, "items": {"core::a": {}}});
         let bad = json!({"owners": {"cli": ["cli::x"]}, "unmeasured": [{"package": 1}]});
         let carried = [("rust:core", &good, "1"), ("rust:cli", &bad, "1")];
-        let dropped = tied_to_fresh(&carried, &[]);
+        let dropped = tied_to_fresh(&carried, &BTreeSet::new(), &[]);
         assert_eq!(dropped, BTreeSet::from(["rust:cli".to_string()]));
     }
 }
