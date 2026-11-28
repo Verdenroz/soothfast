@@ -1,13 +1,35 @@
 # Changelog
 
-## Unreleased (draft vs v0.11.0)
+## 0.12.0 - 2026-11-28
 
 <!-- soothfast:notes -->
-<!-- ### Overview -->
-<!-- What this release means for someone using it. One paragraph. -->
+### Overview
+A minor release with three fixes to how soothfast fits a workspace and one
+API change that makes the next such fix cheaper. `cargo soothfast test` now
+narrows `--features` to the packages a change selects, so a run that selects
+only some packages no longer fails on a feature meant for another. `[site]
+exclude` lists files under `docs_dir` the site build neither renders nor
+copies, so a docs directory that is also a cargo package keeps its
+`Cargo.toml` and tests out of the published site. The default branch's
+regeneration now lands `soothfast-gate.lock` when a baseline save drops
+accepts it has absorbed, instead of reporting the same dead entries on every
+push. The site config structs are now `#[non_exhaustive]`, which is why this
+is a minor release.
 
-<!-- ### Upgrade notes -->
-<!-- What a consumer has to do. "Nothing" is a useful answer. -->
+### Upgrade notes
+- `soothfast_site::config::SiteConfig`, `ThemeConfig` and `NavGroup` are
+  `#[non_exhaustive]`, and `SiteConfig` has a new `exclude` field. Code
+  outside the crate builds them with `SiteConfig::default()` or
+  `config::parse` and sets fields, instead of a struct literal.
+- A feature spec no selected package can take is dropped from a test run
+  with a line naming it, following cargo's rules: `pkg/feature` stays when
+  `pkg` is selected or a direct dependency of one, and a bare feature stays
+  when a selected package declares it.
+- An accept the default branch has absorbed leaves `soothfast-gate.lock`
+  through a bot landing. It can no longer match a gate on any pull request
+  whose merge-base holds the accepted change; a pull request on an older
+  merge-base keeps its own copy until it takes the default branch. An accept
+  added or changed is never landed by the bot.
 <!-- /soothfast:notes -->
 
 ### ✨ Features
