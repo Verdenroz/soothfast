@@ -1124,10 +1124,11 @@ file matching `[ci] inputs`. Then, by kind:
   lock when that digest cannot be read. A head lock that does not parse, a
   package with no entry, a lock `[test] inputs` lists, or one a package of
   the lane claims in its `[test.packages.NAME] files` falls back to the
-  whole file, an ignored lock is not read, and the check lanes always read
-  the whole file. A
-  `[test.packages.NAME]` allow-list does not narrow this, and `[test]
-  ignore` applies as it does to tests. The jobs install a floating
+  whole file, an ignored lock is not read, and the check lanes and the
+  `docs` lane always read the whole file, so a lock change still runs the
+  docs job, and the gates it reads carry or run by the rules below. A
+  `[test.packages.NAME]` allow-list does not narrow a lane's files, and
+  `[test] ignore` applies as it does to tests. The jobs install a floating
   `stable`, so the plan fetches the checksum of its release manifest
   (`https://static.rust-lang.org/dist/channel-rust-stable.toml.sha256`) and
   adds it.
