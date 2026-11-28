@@ -1172,8 +1172,8 @@ claims, so an ignored file stays out of every lane even when a package claims
 it for its tests.
 
 The docs lane reads every markdown file whatever `[test] ignore` says, so an
-ignored `.md` edit still moves it, and the gates carry with it. An ignored
-file under `[site] docs_dir` that is not markdown moves only the site lane.
+ignored `.md` edit still moves it. An ignored file under `[site] docs_dir`
+that is not markdown moves only the site lane.
 
 A fingerprint cannot see everything, and a lane carries a pass over these
 gaps: inputs outside the repository or fetched from the network, environment

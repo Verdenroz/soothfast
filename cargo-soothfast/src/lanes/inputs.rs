@@ -514,6 +514,21 @@ mod tests {
     }
 
     #[test]
+    fn an_ignored_markdown_file_moves_the_docs_lane_and_no_rust_lane() {
+        let repo = repo("lane-fp-ignored-md");
+        let files = Files::read(&repo.root).unwrap();
+        let test = TestConfig {
+            ignore: vec!["docs/**".into()],
+            ..TestConfig::default()
+        };
+        let inputs = inputs(files.ids(), &repo.root, test);
+        let rust = inputs.rust("rust:app", "app").unwrap();
+        let docs = Lane::union("docs", &[&rust], vec![Reads::Markdown]);
+        assert!(!inputs.reads(&rust, "docs/page.md"));
+        assert!(inputs.reads(&docs, "docs/page.md"));
+    }
+
+    #[test]
     fn the_scratch_paths_of_a_job_are_not_inputs() {
         let repo = repo("lane-fp-scratch");
         let first = app(&repo);
