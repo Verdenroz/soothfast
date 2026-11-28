@@ -992,12 +992,17 @@ as soon as auto-merge sees it, with no ruleset bypass.</p>
 <li>Its author is <code>&lt;slug&gt;[bot]</code>, where <code>slug</code> is <code>soothfast-bot</code> unless <code>[bot] slug</code> names another App. The actor of the run is not consulted: the bot is the actor when it updates or merges someone else's pull request.</li>
 <li>Its head branch is in the repository itself and starts with <code>bot/</code>.</li>
 <li>GitHub created and signed every commit on it for the bot (author the bot, committer <code>web-flow</code>, signature verified). <code>action/land.sh</code> commits that way through the API. A commit pushed to the branch does not qualify, whatever author it names. <code>action/landing-commits.sh</code> reads this from the API in the plan job.</li>
-<li>Every file it changes against the base is one regeneration writes, or matches a <code>[bot] landing_paths</code> glob, and none is a <code>soothfast.toml</code>.</li>
+<li>Every file it changes against the base is one regeneration writes, or matches a <code>[bot] landing_paths</code> glob, and none is a <code>soothfast.toml</code>. <code>soothfast-gate.lock</code> counts only when the change drops entries and leaves every other one as it was.</li>
 </ul>
 <p>The files regeneration writes are <code>CHANGELOG.md</code> when the repository drafts
 one, each <code>[[spec]]</code> file with <code>mode = &quot;generate&quot;</code>, everything under each
-<code>[[sdk]] out</code> directory, and each doc holding a capture block that <code>ci capture</code>
-covers. List anything else a job of your own lands through
+<code>[[sdk]] out</code> directory, each doc holding a capture block that <code>ci capture</code>
+covers, and <code>soothfast-gate.lock</code> when the baseline it saves absorbs an
+accept. A save absorbs an entry once the default branch's measurement of
+the item has the fingerprint the accept was recorded at, so the entry can no
+longer match a gate and is dropped. Regeneration lands the lock only for
+such a removal: an entry added or changed is a decision <code>gate accept</code>
+records by hand, and a bot never lands one. List anything else a job of your own lands through
 <code>land.sh</code> in <code>landing_paths</code>, including what a <code>regen-run</code> hook writes:</p>
 <figure class="code"><figcaption class="code-bar"><span class="code-lang">toml</span><button class="code-copy" type="button" data-copy>Copy</button></figcaption><pre><code><span class="tok-kw">[bot]</span>
 <span class="tok-ty">labels </span>=<span class="tok-kw"> true</span>
