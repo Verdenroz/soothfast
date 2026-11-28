@@ -10,9 +10,27 @@
 <!-- What a consumer has to do. "Nothing" is a useful answer. -->
 <!-- /soothfast:notes -->
 
+### ✨ Features
+
+- Add a site exclude list (#558)
+
 ### 🐛 Fixes
 
 - Narrow test features to the selected packages (#557)
+
+---
+
+### 🔍 API surface
+
+```
+# soothfast-docs
+ADDED    soothfast_docs::glob
+ADDED    soothfast_docs::glob::matches
+
+# soothfast-site
+CHANGED  soothfast_site::SiteConfig (signature)
+CHANGED  soothfast_site::config::SiteConfig (signature)
+```
 
 
 ## 0.11.0 - 2026-11-28
