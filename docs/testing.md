@@ -56,10 +56,11 @@ retries = 2                         # reruns of a failed test binary
 
 `inputs` wins over `ignore`. Ignore only files no test reads.
 
-A file the owning package lists in its `[test.packages.NAME] files` claim (below)
-wins over `ignore`: it selects that package and its dependents even where
-`ignore` matches it. The order is `inputs`, a package's `files` claim,
-`ignore`, the build-wide files, then the owning package's list.
+A file the owning package lists in its `[test.packages.NAME] files` claim
+(below) wins over `ignore`: it selects that package and its dependents even
+where `ignore` matches it, and every package when it is a build-wide file.
+The claim beats only `ignore`. Otherwise `inputs` wins first, then `ignore`,
+then the build-wide files, then the owning package's list.
 
 An `ignore` does not carve a path out of a matching `files` claim: a claim
 of `src/**` selects an ignored `src/generated/x.rs`. To exclude a generated
