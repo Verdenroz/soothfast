@@ -9,6 +9,7 @@
 //! The delta is what stops a pull request that reverts a lane's inputs to an
 //! older state from matching an old pass while regressing against the base.
 
+use std::cell::OnceCell;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -22,9 +23,11 @@ use crate::config::Config;
 use crate::invoke;
 use crate::lanes::delta::base_delta;
 use crate::lanes::graph::Graph;
-use crate::lanes::inputs::{Inputs, Lane, Reads, Setup};
+use crate::lanes::inputs::{Inputs, LOCK_FILE, Lane, Reads, Setup};
+use crate::lanes::lockfile::Lock;
 use crate::lanes::store::{Pass, Store, key};
 use crate::lanes::tool;
+use crate::runcache::hashed;
 use crate::test::project::Files;
 use crate::verdict::write_carried;
 
@@ -140,6 +143,7 @@ impl Plan {
         let Some(inputs) = Inputs::new(files.ids(), graph, test, ci_inputs, setup) else {
             return;
         };
+        let inputs = inputs.with_lock(head_lock(root, files.ids()));
         let site = Site::read(root, &config);
         let claims = self
             .docs
@@ -150,17 +154,14 @@ impl Plan {
             .as_deref()
             .and_then(|b| invoke::git_in(root, &["merge-base", b, "HEAD"]).ok());
         let changed = self.changed.clone();
-        let delta = |lane: &Lane| {
-            let touched = changed.iter().flatten();
-            let paths: Vec<&str> = touched
-                .filter(|f| inputs.reads(lane, f))
-                .map(String::as_str)
-                .collect();
-            if paths.is_empty() {
-                return Some(String::new());
-            }
-            base_delta(root, merge_base.as_deref()?, &paths)
+        let touched: Vec<&str> = changed.iter().flatten().map(String::as_str).collect();
+        let base_lock = OnceCell::new();
+        let base = Base {
+            root,
+            merge_base: merge_base.as_deref(),
+            lock: &base_lock,
         };
+        let delta = |lane: &Lane| lane_delta(&inputs, lane, &touched, &base);
         self.decide(
             &inputs,
             site.as_ref(),
@@ -448,6 +449,62 @@ fn unit(
         saved,
         shown,
     })
+}
+
+/// The merge-base a pull request's deltas are read against, and its
+/// `Cargo.lock`, read on first use.
+struct Base<'a> {
+    root: &'a Path,
+    merge_base: Option<&'a str>,
+    lock: &'a OnceCell<Option<Lock>>,
+}
+
+/// The delta of `lane`: the base side of the `touched` files it reads, and,
+/// when the lock was touched, of the lock entries it reads by digest, or of
+/// the whole lock when the base cannot give those.
+fn lane_delta(inputs: &Inputs, lane: &Lane, touched: &[&str], base: &Base) -> Option<String> {
+    let mut whole_lock = false;
+    let lock = if touched.contains(&LOCK_FILE) {
+        let lock = base
+            .lock
+            .get_or_init(|| base_lock_at(base.root, base.merge_base));
+        inputs.lock_delta(lane, lock.as_ref()).unwrap_or_else(|| {
+            whole_lock = true;
+            String::new()
+        })
+    } else {
+        String::new()
+    };
+    let paths: Vec<&str> = touched
+        .iter()
+        .copied()
+        .filter(|f| inputs.reads(lane, f) || (whole_lock && *f == LOCK_FILE))
+        .collect();
+    let files = if paths.is_empty() {
+        String::new()
+    } else {
+        base_delta(base.root, base.merge_base?, &paths)?
+    };
+    Some(if lock.is_empty() {
+        files
+    } else {
+        hashed(&[files, lock])
+    })
+}
+
+/// The head's `Cargo.lock` as a graph, or none when the tree has none or it
+/// does not parse, which then counts whole for every lane.
+fn head_lock(root: &Path, files: &std::collections::BTreeMap<String, String>) -> Option<Lock> {
+    files.get(LOCK_FILE)?;
+    let text = std::fs::read_to_string(root.join(LOCK_FILE)).ok()?;
+    Lock::parse(&text)
+        .map_err(|e| eprintln!("lanes: {LOCK_FILE} counts whole for every lane: {e}"))
+        .ok()
+}
+
+/// The merge-base's `Cargo.lock` as a graph, or none when it cannot be read.
+fn base_lock_at(root: &Path, merge_base: Option<&str>) -> Option<Lock> {
+    Lock::at(root, merge_base?).ok()
 }
 
 mod coverage;

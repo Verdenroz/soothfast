@@ -845,3 +845,74 @@ fn the_recorded_key_of_a_touched_lane_differs_from_the_default_branch_one() {
     assert_ne!(key(&p, "rust:cli"), key(&q, "rust:cli"));
     assert_eq!(key(&p, "rust:core"), key(&q, "rust:core"));
 }
+
+/// A lock where `core` reads `serde` and only `cli` reads `clap`.
+fn lock_text(serde: &str, clap: &str) -> String {
+    let crates = "registry+https://github.com/rust-lang/crates.io-index";
+    format!(
+        "version = 4\n\n[[package]]\nname = \"clap\"\nversion = \"{clap}\"\nsource = \"{crates}\"\n\n\
+         [[package]]\nname = \"cli\"\nversion = \"0.1.0\"\ndependencies = [\n \"clap\",\n \"core\",\n]\n\n\
+         [[package]]\nname = \"core\"\nversion = \"0.1.0\"\ndependencies = [\n \"serde\",\n]\n\n\
+         [[package]]\nname = \"serde\"\nversion = \"{serde}\"\nsource = \"{crates}\"\n"
+    )
+}
+
+#[test]
+fn a_lock_change_moves_only_the_deltas_of_the_lanes_it_reaches() {
+    let repo = repo("carry-lock-delta");
+    repo.write("Cargo.lock", &lock_text("1.0.0", "4.0.0"));
+    repo.git(&["add", "."]);
+    repo.commit();
+    let merge_base = repo.git(&["rev-parse", "HEAD"]);
+    let deltas = |text: &str| {
+        repo.write("Cargo.lock", text);
+        let files = Files::read(&repo.root).unwrap();
+        let inputs = inputs(&files, &repo).with_lock(Lock::parse(text).ok());
+        let cell = OnceCell::new();
+        let base = Base {
+            root: &repo.root,
+            merge_base: Some(&merge_base),
+            lock: &cell,
+        };
+        ["rust:core", "rust:cli"].map(|id| {
+            let package = id.strip_prefix("rust:").unwrap();
+            lane_delta(
+                &inputs,
+                &inputs.rust(id, package).unwrap(),
+                &["Cargo.lock"],
+                &base,
+            )
+        })
+    };
+    let [core, cli] = deltas(&lock_text("1.0.0", "4.1.0"));
+    assert_eq!(core, Some(String::new()));
+    assert!(cli.is_some_and(|d| !d.is_empty()));
+    let [core, _] = deltas(&lock_text("1.0.1", "4.0.0"));
+    assert!(core.is_some_and(|d| !d.is_empty()));
+    let [core, cli] = deltas("not a lock");
+    assert!(core.is_some_and(|d| !d.is_empty()) && cli.is_some_and(|d| !d.is_empty()));
+}
+
+#[test]
+fn a_base_lock_that_does_not_parse_falls_back_to_the_whole_file() {
+    let repo = repo("carry-lock-delta-bad-base");
+    repo.write("Cargo.lock", "not a lock");
+    repo.git(&["add", "."]);
+    repo.commit();
+    let merge_base = repo.git(&["rev-parse", "HEAD"]);
+    let text = lock_text("1.0.0", "4.0.0");
+    repo.write("Cargo.lock", &text);
+    let files = Files::read(&repo.root).unwrap();
+    let inputs = inputs(&files, &repo).with_lock(Lock::parse(&text).ok());
+    let cell = OnceCell::new();
+    let base = Base {
+        root: &repo.root,
+        merge_base: Some(&merge_base),
+        lock: &cell,
+    };
+    let core = inputs.rust("rust:core", "core").unwrap();
+    let delta = lane_delta(&inputs, &core, &["Cargo.lock"], &base);
+    let whole = base_delta(&repo.root, &merge_base, &["Cargo.lock"]);
+    assert!(whole.as_ref().is_some_and(|d| !d.is_empty()));
+    assert_eq!(delta, whole);
+}

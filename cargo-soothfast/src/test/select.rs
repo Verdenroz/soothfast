@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::config::TestConfig;
+use crate::lanes::inputs::LOCK_FILE;
+use crate::lanes::lockfile::LockChange;
 use crate::{glob, invoke};
 
 /// Files whose change can alter every package's build.
@@ -158,6 +160,15 @@ fn claims(cfg: &TestConfig, pkg: &Package, rel: &str) -> bool {
         .is_some_and(|list| matches_any(&list.files, rel))
 }
 
+/// Whether `pkg`'s `files` claim lists the workspace `Cargo.lock`, which a
+/// build script or test of it reads as a file (`../Cargo.lock` from a nested
+/// member), so any change to the lock reaches it.
+pub fn claims_lock(cfg: &TestConfig, pkg: &Package) -> bool {
+    let depth = pkg.dir.split('/').filter(|s| !s.is_empty()).count();
+    let rel = format!("{}{LOCK_FILE}", "../".repeat(depth));
+    claims(cfg, pkg, &rel)
+}
+
 /// Each `ignore` glob that matches files only of packages whose `files`
 /// claim lists them, so it removes nothing: with the packages that claim them.
 pub fn shadowed_ignores<'a>(
@@ -181,11 +192,54 @@ pub fn shadowed_ignores<'a>(
         .collect()
 }
 
-/// Select the packages `changed` (root-relative paths) can affect.
+/// Select the packages `changed` (root-relative paths) can affect, a
+/// changed `Cargo.lock` reaching every package.
+#[cfg(test)]
 pub fn select(pkgs: &[Package], changed: &BTreeSet<String>, cfg: &TestConfig) -> Selection {
+    select_locked(
+        pkgs,
+        changed,
+        cfg,
+        &Err("its two sides were not read".into()),
+    )
+}
+
+/// Like `select`, a changed `Cargo.lock` reaching the packages whose resolved
+/// closure, on either side, holds a changed entry, or whose `files` claim
+/// lists the lock. Every package is selected
+/// when `lock` says why, or a package has no entry on one side.
+pub fn select_locked(
+    pkgs: &[Package],
+    changed: &BTreeSet<String>,
+    cfg: &TestConfig,
+    lock: &Result<LockChange, String>,
+) -> Selection {
     let mut direct = BTreeSet::new();
     for file in changed {
         match classify(pkgs, cfg, file) {
+            Scope::Workspace if file == LOCK_FILE && !matches_any(&cfg.inputs, file) => {
+                let change = match lock {
+                    Ok(change) => change,
+                    Err(why) => return everything(pkgs, &format!("{LOCK_FILE}: {why}")),
+                };
+                for pkg in pkgs {
+                    if claims_lock(cfg, pkg) {
+                        direct.insert(pkg.name.as_str());
+                        continue;
+                    }
+                    match change.reaches(&pkg.name) {
+                        Some(true) => {
+                            direct.insert(pkg.name.as_str());
+                        }
+                        Some(false) => {}
+                        None => {
+                            let why =
+                                format!("{LOCK_FILE} has no entry for {} on one side", pkg.name);
+                            return everything(pkgs, &why);
+                        }
+                    }
+                }
+            }
             Scope::Workspace => return everything(pkgs, file),
             Scope::Ignored => {}
             Scope::Package(name) => {
@@ -296,6 +350,7 @@ pub fn default_base(root: &Path) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lanes::lockfile::Lock;
     use crate::test::fixture::TempRepo;
     use serde_json::json;
 
@@ -399,7 +454,7 @@ mod tests {
         ] {
             let sel = select(&graph(), &files(&[f]), &TestConfig::default());
             assert_eq!(sel.names.len(), 5, "{f}");
-            assert_eq!(sel.everything_because.as_deref(), Some(f));
+            assert!(sel.everything_because.unwrap().starts_with(f), "{f}");
         }
     }
 
@@ -572,6 +627,144 @@ mod tests {
             pkg("core", "core", &[]),
             pkg("tool", "tool", &["app"]),
         ]
+    }
+
+    /// A lock change between two locks where `core` reads `serde` (or `cc`,
+    /// a build dependency) and `tool` reads `clap`.
+    fn lock_change(before: &[(&str, &str)], after: &[(&str, &str)]) -> Result<LockChange, String> {
+        let crates = "registry+https://github.com/rust-lang/crates.io-index";
+        let text = |versions: &[(&str, &str)]| {
+            let foreign: String = versions
+                .iter()
+                .map(|(n, v)| {
+                    format!(
+                        "[[package]]\nname = \"{n}\"\nversion = \"{v}\"\nsource = \"{crates}\"\n\n"
+                    )
+                })
+                .collect();
+            let member = |name: &str, deps: &[&str]| {
+                let deps: String = deps.iter().map(|d| format!(" \"{d}\",\n")).collect();
+                format!(
+                    "[[package]]\nname = \"{name}\"\nversion = \"0.1.0\"\ndependencies = [\n{deps}]\n\n"
+                )
+            };
+            format!(
+                "version = 4\n\n{foreign}{}{}{}",
+                member("app", &["core"]),
+                member("core", &["cc", "serde"]),
+                member("tool", &["app", "clap"]),
+            )
+        };
+        let (base, head) = (
+            Lock::parse(&text(before)).unwrap(),
+            Lock::parse(&text(after)).unwrap(),
+        );
+        let changed = Lock::changed(&base, &head)?;
+        Ok(LockChange {
+            base,
+            head,
+            changed,
+        })
+    }
+
+    fn versions(
+        serde: &'static str,
+        cc: &'static str,
+        clap: &'static str,
+    ) -> [(&'static str, &'static str); 3] {
+        [("serde", serde), ("cc", cc), ("clap", clap)]
+    }
+
+    #[test]
+    fn a_lock_change_selects_the_packages_whose_closure_it_touches() {
+        let pkgs = rooted();
+        let lock = files(&["Cargo.lock"]);
+        let cfg = TestConfig::default();
+        let clap = lock_change(
+            &versions("1.0.0", "1.0.0", "4.0.0"),
+            &versions("1.0.0", "1.0.0", "4.1.0"),
+        );
+        assert_eq!(names(&select_locked(&pkgs, &lock, &cfg, &clap)), ["tool"]);
+        let serde = lock_change(
+            &versions("1.0.0", "1.0.0", "4.0.0"),
+            &versions("1.0.1", "1.0.0", "4.0.0"),
+        );
+        let sel = select_locked(&pkgs, &lock, &cfg, &serde);
+        assert_eq!(names(&sel), ["app", "core", "tool"]);
+        assert_eq!(sel.everything_because, None);
+    }
+
+    #[test]
+    fn a_build_dependency_only_bump_selects_its_package_and_dependents() {
+        let cc = lock_change(
+            &versions("1.0.0", "1.0.0", "4.0.0"),
+            &versions("1.0.0", "1.1.0", "4.0.0"),
+        );
+        let sel = select_locked(
+            &rooted(),
+            &files(&["Cargo.lock"]),
+            &TestConfig::default(),
+            &cc,
+        );
+        assert_eq!(names(&sel), ["app", "core", "tool"]);
+        assert_eq!(sel.everything_because, None);
+    }
+
+    #[test]
+    fn a_lock_that_cannot_be_narrowed_selects_everything_and_says_why() {
+        let pkgs = vec![
+            pkg("app", "", &["core"]),
+            pkg("core", "core", &[]),
+            pkg("new", "new", &[]),
+        ];
+        let lock = files(&["Cargo.lock"]);
+        let cfg = TestConfig::default();
+        let change = lock_change(
+            &versions("1.0.0", "1.0.0", "4.0.0"),
+            &versions("1.0.0", "1.0.0", "4.1.0"),
+        );
+        let sel = select_locked(&pkgs, &lock, &cfg, &change);
+        assert_eq!(names(&sel), ["app", "core", "new"]);
+        assert!(sel.everything_because.unwrap().contains("no entry for new"));
+        let sel = select_locked(
+            &rooted(),
+            &lock,
+            &cfg,
+            &Err("the head lock does not parse".into()),
+        );
+        assert!(sel.everything_because.unwrap().contains("does not parse"));
+    }
+
+    #[test]
+    fn a_package_that_claims_the_lock_is_selected_on_any_lock_change() {
+        let mut cfg = TestConfig::default();
+        allow(&mut cfg, "core", &["src/**", "../Cargo.lock"]);
+        let clap = lock_change(
+            &versions("1.0.0", "1.0.0", "4.0.0"),
+            &versions("1.0.0", "1.0.0", "4.1.0"),
+        );
+        let sel = select_locked(&rooted(), &files(&["Cargo.lock"]), &cfg, &clap);
+        assert_eq!(names(&sel), ["app", "core", "tool"]);
+        assert_eq!(sel.everything_because, None);
+        let mut root = TestConfig::default();
+        allow(&mut root, "app", &["src/**", "Cargo.lock"]);
+        let sel = select_locked(&rooted(), &files(&["Cargo.lock"]), &root, &clap);
+        assert_eq!(names(&sel), ["app", "tool"]);
+    }
+
+    #[test]
+    fn a_declared_lock_input_still_selects_everything() {
+        let cfg = TestConfig {
+            inputs: vec!["Cargo.lock".into()],
+            ..TestConfig::default()
+        };
+        let clap = lock_change(
+            &versions("1.0.0", "1.0.0", "4.0.0"),
+            &versions("1.0.0", "1.0.0", "4.1.0"),
+        );
+        let sel = select_locked(&rooted(), &files(&["Cargo.lock"]), &cfg, &clap);
+        assert_eq!(names(&sel), ["app", "core", "tool"]);
+        assert_eq!(sel.everything_because.as_deref(), Some("Cargo.lock"));
     }
 
     #[test]

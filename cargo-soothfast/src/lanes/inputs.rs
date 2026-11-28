@@ -8,13 +8,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use super::graph::Graph;
+use super::lockfile::Lock;
 use crate::init::ecosystem::Project;
 use crate::runcache::hashed;
 use crate::store::is_scratch;
 use crate::test::config::TestConfig;
 use crate::test::project::{Pins, toolchain_for};
-use crate::test::select::{Scope, reach};
+use crate::test::select::{Scope, claims_lock, reach};
 use crate::{binstore, glob};
+
+/// The lock file a `rust:` lane reads by its entries.
+pub const LOCK_FILE: &str = "Cargo.lock";
 
 /// A set of files a lane reads.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -38,6 +42,9 @@ pub struct Lane {
     pub id: String,
     pub reads: Vec<Reads>,
     salt: Vec<String>,
+    /// The digest of the `Cargo.lock` entries a Rust lane's packages reach,
+    /// read in place of the whole file.
+    lock: Option<String>,
 }
 
 impl Lane {
@@ -53,6 +60,7 @@ impl Lane {
             id: id.into(),
             reads: reads.into_iter().collect(),
             salt: salt.into_iter().collect(),
+            lock: None,
         }
     }
 }
@@ -78,6 +86,7 @@ pub struct Inputs<'a> {
     salt: Vec<String>,
     rust_stable: String,
     pins: Pins,
+    lock: Option<Lock>,
 }
 
 impl<'a> Inputs<'a> {
@@ -126,7 +135,14 @@ impl<'a> Inputs<'a> {
             salt,
             rust_stable: setup.rust_stable,
             pins,
+            lock: None,
         })
+    }
+
+    /// Reads the head's `Cargo.lock` as a graph, so a `rust:` lane reads only
+    /// the entries its packages reach.
+    pub fn with_lock(self, lock: Option<Lock>) -> Inputs<'a> {
+        Inputs { lock, ..self }
     }
 
     /// The lane that builds and runs `package`, or none when the workspace
@@ -136,10 +152,18 @@ impl<'a> Inputs<'a> {
         if closure.is_empty() || self.rust_stable.is_empty() {
             return None;
         }
+        let lock = (id.starts_with("rust:") && self.lock_by_entries(&closure))
+            .then(|| closure_digest(self.lock.as_ref()?, &closure))
+            .flatten();
+        let salt = [format!("stable={}", self.rust_stable)]
+            .into_iter()
+            .chain(lock.iter().map(|d| format!("lock={d}")))
+            .collect();
         Some(Lane {
             id: id.into(),
             reads: vec![Reads::Closure(closure)],
-            salt: vec![format!("stable={}", self.rust_stable)],
+            salt,
+            lock,
         })
     }
 
@@ -162,14 +186,44 @@ impl<'a> Inputs<'a> {
                 watch: project.test.watch.clone(),
             }],
             salt: settings.map(|(k, v)| format!("{k}={v}")).to_vec(),
+            lock: None,
         })
     }
 
     /// Whether `lane` reads `file`.
     pub fn reads(&self, lane: &Lane, file: &str) -> bool {
+        let digested = lane.lock.is_some() && file == LOCK_FILE;
         !is_scratch(Path::new(file))
             && (self.ci_inputs.iter().any(|g| glob::matches(g, file))
-                || lane.reads.iter().any(|r| self.read_by(r, file)))
+                || (!digested && lane.reads.iter().any(|r| self.read_by(r, file))))
+    }
+
+    /// Whether a Rust lane may read `Cargo.lock` by its entries: only when
+    /// the lock reaches every package as a build-wide file, as test selection
+    /// narrows it, not as a declared input or not at all, and no package of
+    /// `closure` claims the lock as a file it reads.
+    fn lock_by_entries(&self, closure: &BTreeSet<String>) -> bool {
+        let pkgs = self.graph.as_ref().map_or(&[][..], Graph::packages);
+        !self.test.inputs.iter().any(|g| glob::matches(g, LOCK_FILE))
+            && reach(pkgs, &self.test, LOCK_FILE) == Scope::Workspace
+            && !pkgs
+                .iter()
+                .any(|p| closure.contains(&p.name) && claims_lock(&self.test, p))
+    }
+
+    /// What a lane whose fingerprint digests its `Cargo.lock` entries adds to
+    /// its delta: the digest of the same entries in `base`, when they differ.
+    /// `None` when `base` cannot say.
+    pub fn lock_delta(&self, lane: &Lane, base: Option<&Lock>) -> Option<String> {
+        let Some(head) = &lane.lock else {
+            return Some(String::new());
+        };
+        let names = lane.reads.iter().find_map(|r| match r {
+            Reads::Closure(names) => Some(names),
+            _ => None,
+        })?;
+        let base = closure_digest(base?, names)?;
+        Some(if base == *head { String::new() } else { base })
     }
 
     fn read_by(&self, reads: &Reads, file: &str) -> bool {
@@ -206,6 +260,16 @@ impl<'a> Inputs<'a> {
             .collect();
         hashed(&parts)
     }
+}
+
+/// The digest of every entry `names` reach in `lock`, or none when one of
+/// them has no entry of its own.
+fn closure_digest(lock: &Lock, names: &BTreeSet<String>) -> Option<String> {
+    let mut keys = BTreeSet::new();
+    for name in names {
+        keys.extend(lock.closure(name)?);
+    }
+    Some(lock.digest(&keys))
 }
 
 fn under(dir: &str, file: &str) -> bool {
@@ -285,6 +349,120 @@ mod tests {
 
     fn app(repo: &TempRepo) -> String {
         print(repo, TestConfig::default(), "rust:app", "app")
+    }
+
+    /// A lock where `fixtures` reads `serde` and only `sibling` reads `clap`.
+    fn lock_text(serde: &str, clap: &str) -> String {
+        let crates = "registry+https://github.com/rust-lang/crates.io-index";
+        let member = |name: &str, deps: &[&str]| {
+            let deps: String = deps.iter().map(|d| format!(" \"{d}\",\n")).collect();
+            format!(
+                "[[package]]\nname = \"{name}\"\nversion = \"0.1.0\"\ndependencies = [\n{deps}]\n\n"
+            )
+        };
+        let foreign = |name: &str, version: &str| {
+            format!(
+                "[[package]]\nname = \"{name}\"\nversion = \"{version}\"\nsource = \"{crates}\"\n\n"
+            )
+        };
+        [
+            "version = 4\n\n".to_string(),
+            member("app", &["lib"]),
+            foreign("clap", clap),
+            member("fixtures", &["serde"]),
+            member("lib", &["fixtures"]),
+            foreign("serde", serde),
+            member("sibling", &["clap", "lib"]),
+        ]
+        .concat()
+    }
+
+    fn locked(repo: &TempRepo, id: &str, package: &str) -> String {
+        let files = Files::read(&repo.root).unwrap();
+        let text = std::fs::read_to_string(repo.root.join(LOCK_FILE)).unwrap();
+        let inputs = inputs(files.ids(), &repo.root, TestConfig::default())
+            .with_lock(Some(Lock::parse(&text).unwrap()));
+        inputs.fingerprint(&inputs.rust(id, package).unwrap())
+    }
+
+    #[test]
+    fn a_rust_lane_reads_only_the_lock_entries_its_packages_reach() {
+        let repo = repo("lane-fp-lock");
+        repo.write(LOCK_FILE, &lock_text("1.0.0", "4.0.0"));
+        let (app, sibling) = (
+            locked(&repo, "rust:app", "app"),
+            locked(&repo, "rust:sibling", "sibling"),
+        );
+        let docs = locked(&repo, "docs:app", "app");
+        repo.write(LOCK_FILE, &lock_text("1.0.0", "4.1.0"));
+        assert_eq!(app, locked(&repo, "rust:app", "app"));
+        assert_ne!(sibling, locked(&repo, "rust:sibling", "sibling"));
+        assert_ne!(docs, locked(&repo, "docs:app", "app"));
+        repo.write(LOCK_FILE, &lock_text("1.0.1", "4.1.0"));
+        assert_ne!(app, locked(&repo, "rust:app", "app"));
+    }
+
+    #[test]
+    fn a_declared_or_ignored_lock_is_not_read_by_its_entries() {
+        let repo = repo("lane-fp-lock-declared");
+        repo.write(LOCK_FILE, &lock_text("1.0.0", "4.0.0"));
+        let files = Files::read(&repo.root).unwrap();
+        let head = || Some(Lock::parse(&lock_text("1.0.0", "4.0.0")).unwrap());
+        let lane = |test: TestConfig| {
+            let inputs = inputs(files.ids(), &repo.root, test).with_lock(head());
+            let lane = inputs.rust("rust:app", "app").unwrap();
+            (lane.lock.is_some(), inputs.reads(&lane, LOCK_FILE))
+        };
+        assert_eq!(lane(TestConfig::default()), (true, false));
+        let declared = TestConfig {
+            inputs: vec![LOCK_FILE.into()],
+            ..TestConfig::default()
+        };
+        assert_eq!(lane(declared), (false, true));
+        let ignored = TestConfig {
+            ignore: vec![LOCK_FILE.into()],
+            ..TestConfig::default()
+        };
+        assert_eq!(lane(ignored), (false, false));
+    }
+
+    #[test]
+    fn a_lane_whose_package_claims_the_lock_reads_it_whole() {
+        let repo = repo("lane-fp-lock-claimed");
+        repo.write(LOCK_FILE, &lock_text("1.0.0", "4.0.0"));
+        let files = Files::read(&repo.root).unwrap();
+        let mut test = TestConfig::default();
+        test.packages.insert(
+            "fixtures".into(),
+            AllowList {
+                header: String::new(),
+                files: vec!["src/**".into(), "../Cargo.lock".into()],
+            },
+        );
+        let head = Some(Lock::parse(&lock_text("1.0.0", "4.0.0")).unwrap());
+        let inputs = inputs(files.ids(), &repo.root, test).with_lock(head);
+        let app = inputs.rust("rust:app", "app").unwrap();
+        assert!(app.lock.is_none() && inputs.reads(&app, LOCK_FILE));
+    }
+
+    #[test]
+    fn a_lock_delta_names_the_base_entries_only_when_they_differ() {
+        let repo = repo("lane-fp-lock-delta");
+        let files = Files::read(&repo.root).unwrap();
+        let head = Lock::parse(&lock_text("1.0.0", "4.0.0")).unwrap();
+        let inputs = inputs(files.ids(), &repo.root, TestConfig::default()).with_lock(Some(head));
+        let app = inputs.rust("rust:app", "app").unwrap();
+        let same = Lock::parse(&lock_text("1.0.0", "4.1.0")).unwrap();
+        let moved = Lock::parse(&lock_text("0.9.0", "4.0.0")).unwrap();
+        assert_eq!(inputs.lock_delta(&app, Some(&same)), Some(String::new()));
+        assert!(
+            inputs
+                .lock_delta(&app, Some(&moved))
+                .is_some_and(|d| !d.is_empty())
+        );
+        assert_eq!(inputs.lock_delta(&app, None), None);
+        let docs = inputs.rust("docs:app", "app").unwrap();
+        assert_eq!(inputs.lock_delta(&docs, None), Some(String::new()));
     }
 
     #[test]

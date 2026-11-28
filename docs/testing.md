@@ -39,10 +39,27 @@ owns every file no nested member owns, so with a root package a change to
 
 These select every package:
 
-- a change to `Cargo.lock`, `rust-toolchain(.toml)`, `.cargo/config(.toml)`
-  or the root `Cargo.toml`;
+- a change to `rust-toolchain(.toml)`, `.cargo/config(.toml)` or the root
+  `Cargo.toml`;
 - a change to any file outside every package directory;
 - a change to a file an `inputs` glob matches (below).
+
+A change to `Cargo.lock` selects only the packages it reaches, and their
+dependents. The lock is cargo's resolve over every feature, target and
+dependency kind, so the entries a member's own entry reaches, through
+build-dependencies and proc-macros too, are every dependency any build of
+it resolves. A build script or test that reads the lock as a file, such as
+one using `shadow-rs`, `vergen` or `include_str!("../Cargo.lock")`, reads
+all of it: list the lock in that package's `[test.packages.NAME] files`
+(`../Cargo.lock` from a nested member), and any change to the lock selects
+it and its dependents. Otherwise a package is selected when one of those entries changed, at the merge-base or
+at head, so a dependency the change dropped still counts. Every package is
+still selected, with the reason printed, when either side's lock does not
+parse or is missing, when its `version` or a table outside its packages
+changed, or when a package has no entry on one side, as a new member does.
+An entry that moved to another source, such as a git dependency's new
+commit, counts as changed for the packages that read it. Listing `Cargo.lock` under `inputs` makes
+any change to it select every package.
 
 The `[test]` section of `soothfast.toml` tunes this:
 

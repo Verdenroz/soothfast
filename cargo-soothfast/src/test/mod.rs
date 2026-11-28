@@ -17,6 +17,8 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crate::config::{Config, Group, Settings};
+use crate::lanes::inputs::LOCK_FILE;
+use crate::lanes::lockfile::LockChange;
 use crate::{buildstamp, invoke, runcache};
 use cargo::TestBin;
 use config::TestConfig;
@@ -646,7 +648,14 @@ fn changed(
         ));
     }
     let changed = select::changed_files(root, &base)?;
-    Ok(select::select(pkgs, &changed, cfg))
+    let lock = if changed.contains(LOCK_FILE) {
+        invoke::git_in(root, &["merge-base", &base, "HEAD"])
+            .map_err(|e| e.to_string())
+            .and_then(|merge_base| LockChange::read(root, &merge_base))
+    } else {
+        Err("unchanged".into())
+    };
+    Ok(select::select_locked(pkgs, &changed, cfg, &lock))
 }
 
 fn named(args: &TestArgs, pkgs: &[Package]) -> Result<Vec<String>, String> {
