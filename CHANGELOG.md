@@ -14,6 +14,10 @@
 
 - Let a package files claim beat test ignore (#545)
 
+### ⚡ Performance
+
+- ci: Stop the docs check waiting on spec (#546)
+
 
 ## 0.10.0 - 2026-11-27
 
