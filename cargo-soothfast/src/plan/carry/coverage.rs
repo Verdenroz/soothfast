@@ -167,25 +167,30 @@ pub(super) fn tied_to_fresh(carried: &[Gate], claims: &[Claim]) -> BTreeSet<Stri
     }
 }
 
-/// Each of `carried` after the first that holds an item an earlier one
-/// holds, which stale listers can leave in two slices.
+/// Each of `carried` that holds an item another one holds, which stale
+/// listers can leave in two slices. Both run, so neither number is read
+/// from another run than the claims tie it to.
 pub(super) fn overlapping(carried: &[Gate]) -> BTreeSet<String> {
-    let mut seen: BTreeSet<&str> = BTreeSet::new();
-    let mut out = BTreeSet::new();
-    for (lane, baseline, _) in carried {
-        let ids: Vec<&str> = baseline["items"]
+    let ids = |b: &Value| -> Vec<String> {
+        b["items"]
             .as_object()
             .into_iter()
             .flatten()
-            .map(|(id, _)| id.as_str())
-            .collect();
-        if ids.iter().any(|id| seen.contains(id)) {
-            out.insert(lane.to_string());
-        } else {
-            seen.extend(ids);
+            .map(|(id, _)| id.clone())
+            .collect()
+    };
+    let mut holders: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
+    for (lane, baseline, _) in carried {
+        for id in ids(baseline) {
+            holders.entry(id).or_default().insert(lane);
         }
     }
-    out
+    holders
+        .into_values()
+        .filter(|lanes| lanes.len() > 1)
+        .flatten()
+        .map(str::to_string)
+        .collect()
 }
 
 /// The prefixes an import baseline's items were imported under.
@@ -203,7 +208,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn the_second_of_two_slices_holding_one_item_is_dropped() {
+    fn every_slice_holding_an_item_another_holds_is_dropped() {
         let core = json!({"items": {"core::a": {}, "core::s": {}}});
         let cli = json!({"items": {"cli::x": {}, "core::s": {}}});
         let tool = json!({"items": {"tool::t": {}}});
@@ -214,7 +219,7 @@ mod tests {
         ];
         assert_eq!(
             overlapping(&carried),
-            BTreeSet::from(["rust:cli".to_string()])
+            BTreeSet::from(["rust:core", "rust:cli"].map(String::from))
         );
     }
 

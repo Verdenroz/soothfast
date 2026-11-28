@@ -240,7 +240,7 @@ impl Plan {
     }
 
     /// Drops, until none is left, each carried gate that a running gate lists
-    /// an item of, or that holds an item an earlier carried gate holds, since
+    /// an item of, or that holds an item another carried gate holds, since
     /// both would hold it, or that a claim ties to one.
     fn drop_entangled(&mut self, claims: &[Claim]) {
         loop {

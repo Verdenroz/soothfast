@@ -450,6 +450,27 @@ fn a_gate_holding_an_item_a_running_gate_lists_runs_too() {
 }
 
 #[test]
+fn two_slices_holding_one_item_both_run() {
+    let repo = repo("carry-overlap");
+    let p = documented(&[]);
+    let (_dir, store) = pass_all_with(&p, &repo, None, &|lane| {
+        let mut b = measured(lane)?;
+        if lane.starts_with("rust:") {
+            b["items"]["core::s"] = json!({"perfcnt": {"instructions": 1}});
+        }
+        Some(b)
+    });
+    repo.write(
+        "docs/page.md",
+        &claim("core::a.perfcnt.instructions - core::s.perfcnt.instructions < 10"),
+    );
+    let mut p = documented(&[]);
+    pull(&mut p, &repo, &store, None, &["docs/page.md"]);
+    assert!(!p.carries("rust:core") && !p.carries("rust:cli"));
+    assert!(p.carries("import:node"));
+}
+
+#[test]
 fn carried_gates_a_claim_ties_must_come_from_one_stored_run() {
     let repo = repo("carry-claim-runs");
     let p = documented(&[]);
