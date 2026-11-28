@@ -1143,16 +1143,24 @@ changed. While the docs job runs, it reads the gates' baselines, so a gate it
 would otherwise take from this run's legs carries only when its stored pass
 holds the baseline of that gate and the baseline covers the claims: every
 claim in the head's markdown on an item the lane owns, names as unmeasured, or
-holds under its package's name must find its backend and metric in it. A pass
-stored before baselines were kept, a claim the baseline lacks, a walltime
-claim on the gate's items (a stored walltime may come from another runner
-CPU), a claim that subtracts the gate's number from one no carried lane holds
-(other than a `buildcost::` item, or one under the prefix of a carried import
-that lacks it) or from one carried from another stored run, an item the gate's baseline holds
-that a running gate lists or an earlier carried gate holds too, or a markdown
-file that cannot be scanned keeps that gate running, and the docs job then
-merges its fresh legs with the carried ones. Where a fresh leg and a carried
-baseline both hold an item, the fresh leg's number is the one the docs read.
+holds under its package's name must find its backend and metric in it.
+
+These keep the gate running, and the docs job then merges its fresh legs
+with the carried ones:
+
+- a pass stored before baselines were kept, or a claim the baseline lacks;
+- a walltime claim on the gate's items, since a stored walltime may come
+  from another runner CPU;
+- a claim that subtracts the gate's number from one no carried lane holds,
+  unless that item is a `buildcost::` one or lies under the prefix of a
+  carried import that lacks it, or from one carried from another stored run;
+- an item the gate's baseline holds that a running gate lists, or that
+  another carried gate's baseline holds too;
+- a markdown file that cannot be scanned.
+
+Where a fresh leg and a carried baseline both hold an item, the docs read
+the copy the item's registrant saved, and the carried copy when neither
+did.
 
 A markdown-only pull request therefore carries the gates only when no Rust
 lane reads the markdown. A file no package owns, root markdown included, is
