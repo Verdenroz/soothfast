@@ -1,13 +1,36 @@
 # Changelog
 
-## Unreleased (draft vs v0.10.0)
+## 0.11.0 - 2026-11-28
 
 <!-- soothfast:notes -->
-<!-- ### Overview -->
-<!-- What this release means for someone using it. One paragraph. -->
+### Overview
+A minor release that makes pull-request CI skip more work it can prove
+unchanged. A gate lane now carries on its own key while the docs job runs:
+its stored pass keeps the baseline it measured, and the docs check merges
+that carried baseline with the fresh legs, as long as the baseline answers
+every claim on the gate's items. A gate whose items carry a walltime claim,
+a claim tying it to a lane that runs, or an item another package lists stays
+measured fresh. A `Cargo.lock` change now reaches only the packages whose
+resolved closure, at the base or at head, holds a changed entry, in both
+test selection and the Rust lanes' fingerprints, instead of every package.
+The docs check no longer waits for spec generation: when a `site_run` hook
+reads the spec builds, the site builds in a `site` job of its own after the
+spec checks. A package's `[test.packages.NAME] files` claim now beats
+`[test] ignore` in lanes as well as in test selection, and `init` warns
+about an `ignore` entry a claim makes a no-op.
 
-<!-- ### Upgrade notes -->
-<!-- What a consumer has to do. "Nothing" is a useful answer. -->
+### Upgrade notes
+- A package whose build script or tests read `Cargo.lock` as a file (a
+  version stamp, `include_str!`) should list it in its
+  `[test.packages.NAME] files` claim (`../Cargo.lock` from a nested member)
+  so any lock change still selects it. `[test] inputs = ["Cargo.lock"]`
+  makes every lock change select every package, as before.
+- A file a package claims is selected even where `[test] ignore` matches it;
+  narrow the claim to keep a generated directory out. `init --check` names
+  any `ignore` entry this leaves with no effect.
+- Callers of the reusable `run.yml` get the `site` job and the carried
+  baselines with no change to their workflow; rerun `cargo soothfast init`
+  only if `init --check` reports drift.
 <!-- /soothfast:notes -->
 
 ### ✨ Features
