@@ -106,7 +106,7 @@ impl Store {
     }
 
     /// Drops the oldest passes past [`KEEP`] files or [`KEEP_BYTES`], never
-    /// one of the `kept` keys.
+    /// one of the `kept` keys, which count toward neither.
     pub fn prune(&self, kept: &BTreeSet<String>) {
         let Ok(entries) = std::fs::read_dir(&self.dir) else {
             return;
@@ -124,10 +124,10 @@ impl Store {
             path.file_name()
                 .is_some_and(|n| kept.contains(n.to_string_lossy().as_ref()))
         };
-        files.sort_by_key(|(_, path, _)| !is_kept(path));
+        files.retain(|(_, path, _)| !is_kept(path));
         for (i, (_, path, len)) in files.into_iter().enumerate() {
             bytes += len;
-            if (i >= KEEP || bytes > KEEP_BYTES) && !is_kept(&path) {
+            if i >= KEEP || bytes > KEEP_BYTES {
                 let _ = std::fs::remove_file(path);
             }
         }
@@ -197,7 +197,7 @@ mod tests {
         let dir = TempDir::new("lane-store-bytes");
         let s = store(&dir);
         let base = SystemTime::now() - Duration::from_secs(10_000);
-        let big = "x".repeat(KEEP_BYTES as usize / 4);
+        let big = "x".repeat(KEEP_BYTES as usize / 4 + 1);
         for i in 0..4 {
             let path = dir.join(format!("old{i}"));
             std::fs::write(&path, &big).unwrap();
@@ -227,7 +227,7 @@ mod tests {
     }
 
     #[test]
-    fn a_kept_pass_survives_even_past_the_byte_limit() {
+    fn a_kept_pass_survives_and_takes_none_of_the_byte_limit() {
         let dir = TempDir::new("lane-store-kept");
         let s = store(&dir);
         let base = SystemTime::now() - Duration::from_secs(10_000);
@@ -237,7 +237,7 @@ mod tests {
         std::fs::write(dir.join("other"), "x").unwrap();
         s.prune(&BTreeSet::from(["big".to_string()]));
         assert!(path.exists());
-        assert!(!dir.join("other").exists());
+        assert!(dir.join("other").exists());
     }
 
     #[test]
@@ -285,14 +285,14 @@ mod tests {
         let dir = TempDir::new("lane-store-prune");
         let s = store(&dir);
         let base = SystemTime::now() - Duration::from_secs(10_000);
-        for i in 0..KEEP {
+        for i in 0..=KEEP {
             let path = dir.join(format!("old{i}"));
             std::fs::write(&path, "x").unwrap();
             set_modified(&path, base + Duration::from_secs(i as u64));
         }
         s.record("docs", "fresh", &pass("abc"));
         s.prune(&BTreeSet::from(["fresh".to_string()]));
-        assert_eq!(std::fs::read_dir(&*dir).unwrap().count(), KEEP);
+        assert_eq!(std::fs::read_dir(&*dir).unwrap().count(), KEEP + 1);
         assert!(dir.join("fresh").exists());
         assert!(!dir.join("old0").exists());
     }
