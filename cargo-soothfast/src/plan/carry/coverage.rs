@@ -8,6 +8,7 @@ use serde_json::Value;
 use soothfast_docs::claims::{self, Claim};
 use soothfast_docs::markdown;
 
+use crate::baseline_merge::IMPORTED_KEY;
 use crate::invoke;
 use crate::lanes::slice::LISTERS_KEY;
 use crate::unmeasured::{self, Unmeasured};
@@ -43,14 +44,16 @@ fn owns(lane: &str, baseline: &Value, unmeasured: &[Unmeasured], item: &str) -> 
         || unmeasured
             .iter()
             .any(|e| e.package == package && e.names(item))
-        || (package.replace('-', "_") == invoke::id_pkg(item) && !listed_elsewhere(baseline, item))
+        || (package.replace('-', "_") == invoke::id_pkg(item)
+            && !listed_elsewhere(baseline, package, item))
 }
 
-/// Whether the slice `baseline` records that only other packages list `item`.
-fn listed_elsewhere(baseline: &Value, item: &str) -> bool {
+/// Whether the slice `baseline` of `package` records that only other
+/// packages list `item`.
+fn listed_elsewhere(baseline: &Value, package: &str, item: &str) -> bool {
     baseline[LISTERS_KEY][item]
         .as_array()
-        .is_some_and(|by| !by.is_empty())
+        .is_some_and(|by| !by.is_empty() && by.iter().all(|p| p.as_str() != Some(package)))
 }
 
 /// Whether `baseline` holds every metric the `claims` read of the items the
@@ -108,34 +111,13 @@ pub(super) fn listed_by(baseline: &Value, running: &BTreeSet<&str>) -> bool {
 /// baseline and the run that stored it.
 pub(super) type Gate<'a> = (&'a str, &'a Value, &'a str);
 
-/// The gates that run here: their packages, and whether an import does,
-/// whose items' prefix the plan cannot tell.
-pub(super) struct Running<'a> {
-    pub packages: BTreeSet<&'a str>,
-    pub imports: bool,
-}
-
-impl Running<'_> {
-    /// Whether a gate that runs here may measure `item`.
-    fn may_measure(&self, item: &str) -> bool {
-        self.imports
-            || self
-                .packages
-                .iter()
-                .any(|p| p.replace('-', "_") == invoke::id_pkg(item))
-    }
-}
-
 /// The lanes of `carried` that must run after all: a claim subtracting one
-/// item from another reads both from one run, so a carried lane it ties to a
-/// gate of `running` that may measure the other item, or to a carried lane of
-/// another stored run, runs too. An item nothing measures ties nothing. A
-/// lane whose unmeasured list does not read runs, as [`resolves`] has it.
-pub(super) fn tied_to_fresh(
-    carried: &[Gate],
-    running: &Running,
-    claims: &[Claim],
-) -> BTreeSet<String> {
+/// item from another reads both from one run, so a carried lane it ties to an
+/// item no carried lane holds, or to a carried lane of another stored run,
+/// runs too. Only an item nothing can measure ties nothing: a `buildcost::`
+/// one, or one under the prefix of a carried import that lacks it. A lane
+/// whose unmeasured list does not read runs, as [`resolves`] has it.
+pub(super) fn tied_to_fresh(carried: &[Gate], claims: &[Claim]) -> BTreeSet<String> {
     let mut dropped = BTreeSet::new();
     let mut lanes: Vec<(&str, &Value, &str, Vec<Unmeasured>)> = Vec::new();
     for (lane, b, run) in carried {
@@ -153,6 +135,15 @@ pub(super) fn tied_to_fresh(
                 .find(|(lane, b, _, e)| !dropped.contains(*lane) && owns(lane, b, e, item))
                 .map(|(lane, _, run, _)| (lane.to_string(), *run))
         };
+        let prefixes: BTreeSet<&str> = lanes
+            .iter()
+            .filter(|(lane, ..)| lane.starts_with("import:") && !dropped.contains(*lane))
+            .flat_map(|(_, b, ..)| imported_prefixes(b))
+            .collect();
+        let measurable = |item: &str| {
+            !item.starts_with("buildcost::")
+                && !prefixes.iter().any(|p| item.starts_with(&format!("{p}::")))
+        };
         let mut more = BTreeSet::new();
         for claim in claims.iter().filter(|c| c.minus.is_some()) {
             let items = std::iter::once(&claim.item).chain(claim.minus.iter().map(|m| &m.item));
@@ -160,7 +151,7 @@ pub(super) fn tied_to_fresh(
             let owners: Vec<(String, &str)> = items
                 .filter_map(|i| {
                     let found = owner(i);
-                    fresh |= found.is_none() && running.may_measure(i);
+                    fresh |= found.is_none() && measurable(i);
                     found
                 })
                 .collect();
@@ -176,6 +167,15 @@ pub(super) fn tied_to_fresh(
     }
 }
 
+/// The prefixes an import baseline's items were imported under.
+fn imported_prefixes(baseline: &Value) -> impl Iterator<Item = &str> {
+    let items = baseline["items"].as_object().into_iter().flatten();
+    baseline[IMPORTED_KEY]
+        .as_str()
+        .into_iter()
+        .chain(items.filter_map(|(_, v)| v["imported"].as_str()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,11 +186,7 @@ mod tests {
         let good = json!({"owners": {"core": ["core::a"]}, "items": {"core::a": {}}});
         let bad = json!({"owners": {"cli": ["cli::x"]}, "unmeasured": [{"package": 1}]});
         let carried = [("rust:core", &good, "1"), ("rust:cli", &bad, "1")];
-        let running = Running {
-            packages: BTreeSet::new(),
-            imports: false,
-        };
-        let dropped = tied_to_fresh(&carried, &running, &[]);
+        let dropped = tied_to_fresh(&carried, &[]);
         assert_eq!(dropped, BTreeSet::from(["rust:cli".to_string()]));
     }
 }

@@ -289,7 +289,11 @@ fn measured(lane: &str) -> Option<Value> {
     let (package, id) = match lane {
         "rust:core" => ("core", "core::a"),
         "rust:cli" => ("cli", "cli::x"),
-        "import:node" => return Some(json!({"items": {"node::t": {"walltime": {"p99_ns": 5}}}})),
+        "import:node" => {
+            return Some(
+                json!({"items": {"node::t": {"imported": "node", "walltime": {"p99_ns": 5}}}}),
+            );
+        }
         _ => return None,
     };
     Some(json!({
@@ -402,6 +406,14 @@ fn a_gate_tied_by_a_claim_to_a_gate_that_runs_runs_too() {
         ),
         (
             "core::a.perfcnt.instructions - buildcost::x.perfcnt.instructions < 10",
+            true,
+        ),
+        (
+            "core::a.perfcnt.instructions - util::x.perfcnt.instructions < 10",
+            false,
+        ),
+        (
+            "core::a.perfcnt.instructions - node::gone.walltime.p99_ns < 10",
             true,
         ),
     ] {
