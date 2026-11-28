@@ -870,16 +870,19 @@ stale generated spec or SDK where `ci spec` checks one. `[ci] enforce =
 ["spec"]` makes a finding fail the job; `"spec"` is the only kind it
 accepts.
 
-When the repository has a docs package, the site is built in the docs job
-and has no job of its own. That job has the gate's merged baseline, so the
-pages and a `site_run` hook can read the run's measured numbers. The site is
-built even when the docs check failed, so its result still reaches the
-verdict. `docs check` reads nothing the spec jobs built, so the docs job waits
-for them only when `[ci] site_run` hooks the site build. Then the spec checks
-run in a job of their own, `check-docs`, and each uploads the routes
-executable and rustdoc JSON it built, which the docs job merges into its
-stores, so a hook that renders routes pages compiles nothing. Without a hook
-the spec jobs run beside the docs job. The bench build job uploads the bench
+When the repository has a docs package, the site is built from the docs
+job's merged baseline, so the pages and a `site_run` hook can read the run's
+measured numbers. The site is built even when the docs check failed, so its
+result still reaches the verdict, but only a passing docs check deploys it or
+appends a trend point. Without a hook the docs job builds the site itself and
+the spec jobs run beside it. `docs check` reads nothing the spec jobs built,
+so when `[ci] site_run` hooks the site build, the site moves to a `site` job
+of its own and the docs check never waits for spec generation. The spec
+checks the hook reads then run in `check-docs`, and each uploads the routes
+executable and rustdoc JSON it built. The `site` job waits for them and for
+the docs job, takes the merged baseline the docs job uploads, and merges the
+spec builds into its stores, so a hook that renders routes pages compiles
+nothing. The bench build job uploads the bench
 executables it built as well, so the coverage badges `report render` writes
 list the bench items without building the bench target again.
 
@@ -890,8 +893,8 @@ workspace with none keeps its test, gate and docs jobs in the workflow itself.
 ### Deploying the site
 
 `[ci] pages = true` in the root `soothfast.toml` publishes the site to GitHub
-Pages on every push to the default branch. The docs job, which builds the
-site, uploads it as the Pages artifact. A second job in the caller,
+Pages on every push to the default branch. The job that builds the site, the
+docs job or the `site` job, uploads it as the Pages artifact. A second job in the caller,
 which calls the reusable `pages.yml`, then publishes the artifact. That job
 checks nothing out, runs no repository code and holds only `pages: write` and
 `id-token: write`, so no token that can write to the repository is involved.
@@ -899,8 +902,8 @@ The deploy is its own workflow because a reusable workflow's permissions are
 checked before it starts: inside `run.yml` it would make every caller grant
 `pages: write`, with the setting on or off.
 
-It needs three things: a `[site]` table, a docs package (the docs job is what
-builds the site), and the repository's Pages source set to "GitHub Actions".
+It needs three things: a `[site]` table, a docs package (the site builds from
+the docs job's baseline), and the repository's Pages source set to "GitHub Actions".
 `cargo soothfast init` adds the `pages` job to the caller when the setting is
 on, and `init --check` reports the caller as drifted until it has been rerun. A failing docs check deploys nothing.
 
@@ -1173,7 +1176,16 @@ from the merge commit.
 
 A file no package owns (a container file, a workflow, a top-level script) is
 an input of every Rust lane unless `[test] ignore` lists it, so a repository
-gets the most from carrying by keeping `[test] ignore` accurate.
+gets the most from carrying by keeping `[test] ignore` accurate. `[test]
+ignore` is the list that keeps non-member files, such as root markdown, docs
+and ops paths, out of the Rust lanes. A lane reads every file of its packages,
+whatever their `[test.packages.NAME] files` lists leave out, but a file a
+package claims there is still an input of that package's lanes when `ignore`
+covers it, since its tests read it.
+
+The docs lane reads every markdown file whatever `[test] ignore` says, so an
+ignored `.md` edit still moves it. An ignored file under `[site] docs_dir`
+that is not markdown moves only the site lane.
 
 A fingerprint cannot see everything, and a lane carries a pass over these
 gaps: inputs outside the repository or fetched from the network, environment

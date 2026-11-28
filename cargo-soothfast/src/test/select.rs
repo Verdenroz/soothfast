@@ -97,30 +97,67 @@ pub enum Scope<'a> {
     Workspace,
 }
 
-/// What a change to `file` reaches. A declared input wins over `ignore`,
-/// `ignore` wins over a build-wide file, and a build-wide file or the
-/// package's own manifest wins over the owning package's allow-list.
+/// What a change to `file` reaches. A declared input wins over everything,
+/// then a file the owning package lists in its `files` claim wins over
+/// `ignore`, reaching every package when it is build-wide. `ignore` wins over
+/// a build-wide file, and a build-wide file or the package's own manifest wins
+/// over the owning package's allow-list.
 pub fn classify<'a>(pkgs: &'a [Package], cfg: &TestConfig, file: &str) -> Scope<'a> {
+    classify_with(pkgs, cfg, file, true)
+}
+
+/// [`classify`] without the allow-lists narrowing a package to the files it
+/// lists: a lane builds every file of its packages, but a claim still beats
+/// `ignore`.
+pub fn reach<'a>(pkgs: &'a [Package], cfg: &TestConfig, file: &str) -> Scope<'a> {
+    classify_with(pkgs, cfg, file, false)
+}
+
+fn classify_with<'a>(pkgs: &'a [Package], cfg: &TestConfig, file: &str, narrow: bool) -> Scope<'a> {
     if matches_any(&cfg.inputs, file) {
         return Scope::Workspace;
     }
+    let global = GLOBAL_FILES.contains(&file);
     if matches_any(&cfg.ignore, file) {
-        return Scope::Ignored;
+        let claimed = (!cfg.packages.is_empty())
+            .then(|| owned(pkgs, file))
+            .flatten()
+            .filter(|(pkg, rel)| claims(cfg, pkg, rel));
+        return match claimed {
+            Some(_) if global => Scope::Workspace,
+            Some((pkg, _)) => Scope::Package(&pkg.name),
+            None => Scope::Ignored,
+        };
     }
-    if GLOBAL_FILES.contains(&file) {
+    if global {
         return Scope::Workspace;
     }
-    let Some(pkg) = owner(pkgs, file) else {
+    let Some((pkg, rel)) = owned(pkgs, file) else {
         return Scope::Workspace;
-    };
-    let rel = match pkg.dir.as_str() {
-        "" => file,
-        dir => &file[dir.len() + 1..],
     };
     match cfg.packages.get(&pkg.name) {
-        Some(list) if rel != "Cargo.toml" && !matches_any(&list.files, rel) => Scope::Ignored,
+        Some(list) if narrow && rel != "Cargo.toml" && !matches_any(&list.files, rel) => {
+            Scope::Ignored
+        }
         _ => Scope::Package(&pkg.name),
     }
+}
+
+/// The package that owns `file`, and the path relative to its dir.
+fn owned<'a, 'f>(pkgs: &'a [Package], file: &'f str) -> Option<(&'a Package, &'f str)> {
+    owner(pkgs, file).map(|pkg| {
+        let rel = match pkg.dir.as_str() {
+            "" => file,
+            dir => &file[dir.len() + 1..],
+        };
+        (pkg, rel)
+    })
+}
+
+fn claims(cfg: &TestConfig, pkg: &Package, rel: &str) -> bool {
+    cfg.packages
+        .get(&pkg.name)
+        .is_some_and(|list| matches_any(&list.files, rel))
 }
 
 /// Select the packages `changed` (root-relative paths) can affect, a
@@ -410,6 +447,45 @@ mod tests {
     }
 
     #[test]
+    fn a_package_files_claim_wins_over_ignore() {
+        let mut cfg = TestConfig {
+            ignore: vec!["**/*.md".into()],
+            ..TestConfig::default()
+        };
+        allow(&mut cfg, "core", &["src/**", "NOTES.md"]);
+        let sel = select(&graph(), &files(&["core/NOTES.md"]), &cfg);
+        assert_eq!(names(&sel), ["cli", "core", "server"]);
+    }
+
+    #[test]
+    fn an_ignored_file_no_package_claims_selects_nothing() {
+        let mut cfg = TestConfig {
+            ignore: vec!["**/*.md".into()],
+            ..TestConfig::default()
+        };
+        allow(&mut cfg, "core", &["src/**"]);
+        let sel = select(
+            &graph(),
+            &files(&["core/NOTES.md", "server/NOTES.md"]),
+            &cfg,
+        );
+        assert!(sel.names.is_empty());
+        assert_eq!(sel.everything_because, None);
+    }
+
+    #[test]
+    fn a_declared_input_wins_over_a_claim_and_ignore() {
+        let mut cfg = TestConfig {
+            ignore: vec!["**/*.md".into()],
+            inputs: vec!["core/NOTES.md".into()],
+            ..TestConfig::default()
+        };
+        allow(&mut cfg, "core", &["NOTES.md"]);
+        let sel = select(&graph(), &files(&["core/NOTES.md"]), &cfg);
+        assert_eq!(sel.names.len(), 5);
+    }
+
+    #[test]
     fn a_file_outside_every_package_selects_everything() {
         let sel = select(&graph(), &files(&["README.md"]), &TestConfig::default());
         assert_eq!(sel.names.len(), 5);
@@ -675,19 +751,51 @@ mod tests {
     }
 
     #[test]
-    fn inputs_ignore_and_build_wide_files_keep_their_precedence_over_a_list() {
+    fn inputs_build_wide_files_and_an_unclaimed_ignore_beat_a_list() {
         let mut cfg = TestConfig {
             inputs: vec!["fixtures/**".into()],
-            ignore: vec!["src/generated/**".into()],
+            ignore: vec!["generated/**".into(), "src/generated/**".into()],
             ..TestConfig::default()
         };
         allow(&mut cfg, "app", &["src/**"]);
         let pkgs = rooted();
         assert_eq!(classify(&pkgs, &cfg, "fixtures/a.json"), Scope::Workspace);
-        assert_eq!(classify(&pkgs, &cfg, "src/generated/x.rs"), Scope::Ignored);
+        assert_eq!(classify(&pkgs, &cfg, "generated/x.rs"), Scope::Ignored);
+        assert_eq!(
+            classify(&pkgs, &cfg, "src/generated/x.rs"),
+            Scope::Package("app")
+        );
         for global in ["Cargo.toml", "Cargo.lock", ".cargo/config.toml"] {
             assert_eq!(classify(&pkgs, &cfg, global), Scope::Workspace, "{global}");
         }
+    }
+
+    #[test]
+    fn a_claimed_build_wide_file_still_reaches_every_package() {
+        let mut cfg = TestConfig {
+            ignore: vec!["Cargo.lock".into()],
+            ..TestConfig::default()
+        };
+        assert_eq!(classify(&rooted(), &cfg, "Cargo.lock"), Scope::Ignored);
+        allow(&mut cfg, "app", &["Cargo.lock"]);
+        assert_eq!(classify(&rooted(), &cfg, "Cargo.lock"), Scope::Workspace);
+    }
+
+    #[test]
+    fn reach_keeps_a_claim_over_ignore_but_not_the_lists_narrowing() {
+        let mut cfg = TestConfig {
+            ignore: vec!["**/generated/**".into()],
+            ..TestConfig::default()
+        };
+        allow(&mut cfg, "core", &["src/**"]);
+        let pkgs = rooted();
+        assert_eq!(classify(&pkgs, &cfg, "core/notes.txt"), Scope::Ignored);
+        assert_eq!(reach(&pkgs, &cfg, "core/notes.txt"), Scope::Package("core"));
+        assert_eq!(
+            reach(&pkgs, &cfg, "core/src/generated/x.rs"),
+            Scope::Package("core")
+        );
+        assert_eq!(reach(&pkgs, &cfg, "src/generated/x.rs"), Scope::Ignored);
     }
 
     #[test]

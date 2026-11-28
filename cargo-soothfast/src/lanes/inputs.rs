@@ -14,7 +14,7 @@ use crate::runcache::hashed;
 use crate::store::is_scratch;
 use crate::test::config::TestConfig;
 use crate::test::project::{Pins, toolchain_for};
-use crate::test::select::{Scope, classify};
+use crate::test::select::{Scope, classify, reach};
 use crate::{binstore, glob};
 
 /// The lock file a `rust:` lane reads by its entries.
@@ -91,8 +91,9 @@ pub struct Inputs<'a> {
 
 impl<'a> Inputs<'a> {
     /// `files` is every file of the tree by blob id. `test` is the `[test]`
-    /// table: its allow-lists are dropped, since a lane reads every file of
-    /// the packages it builds. Without a tool name no lane has a fingerprint.
+    /// table: a lane reads every file of the packages it builds, and a file a
+    /// package claims even when `ignore` covers it. Without a tool name no
+    /// lane has a fingerprint.
     pub fn new(
         files: &'a BTreeMap<String, String>,
         graph: Option<Graph>,
@@ -129,10 +130,7 @@ impl<'a> Inputs<'a> {
         Some(Inputs {
             files,
             graph,
-            test: TestConfig {
-                packages: BTreeMap::new(),
-                ..test
-            },
+            test,
             ci_inputs,
             salt,
             rust_stable: setup.rust_stable,
@@ -228,7 +226,7 @@ impl<'a> Inputs<'a> {
         match reads {
             Reads::Closure(names) => {
                 let pkgs = self.graph.as_ref().map_or(&[][..], Graph::packages);
-                match classify(pkgs, &self.test, file) {
+                match reach(pkgs, &self.test, file) {
                     Scope::Workspace => true,
                     Scope::Package(name) => names.contains(name),
                     Scope::Ignored => false,
@@ -493,6 +491,31 @@ mod tests {
     }
 
     #[test]
+    fn a_claimed_ignored_file_moves_the_lane_of_its_package() {
+        let repo = repo("lane-fp-claim");
+        let ignoring = || {
+            let mut test = TestConfig {
+                ignore: vec!["**/*.txt".into()],
+                ..TestConfig::default()
+            };
+            test.packages.insert(
+                "lib".into(),
+                AllowList {
+                    header: String::new(),
+                    files: vec!["data.txt".into()],
+                },
+            );
+            test
+        };
+        let before = print(&repo, ignoring(), "rust:app", "app");
+        repo.write("lib/data.txt", "x");
+        assert_ne!(before, print(&repo, ignoring(), "rust:app", "app"));
+        let before = print(&repo, ignoring(), "rust:app", "app");
+        repo.write("lib/other.txt", "x");
+        assert_eq!(before, print(&repo, ignoring(), "rust:app", "app"));
+    }
+
+    #[test]
     fn a_package_allow_list_does_not_narrow_a_lane() {
         let repo = repo("lane-fp-allow");
         let narrow = || {
@@ -644,6 +667,21 @@ mod tests {
         let site = Lane::union("check:site", &[&docs], vec![Reads::Under("book".into())]);
         assert!(inputs.reads(&site, "book/intro.txt"));
         assert!(!inputs.reads(&docs, "book/intro.txt"));
+    }
+
+    #[test]
+    fn an_ignored_markdown_file_moves_the_docs_lane_and_no_rust_lane() {
+        let repo = repo("lane-fp-ignored-md");
+        let files = Files::read(&repo.root).unwrap();
+        let test = TestConfig {
+            ignore: vec!["docs/**".into()],
+            ..TestConfig::default()
+        };
+        let inputs = inputs(files.ids(), &repo.root, test);
+        let rust = inputs.rust("rust:app", "app").unwrap();
+        let docs = Lane::union("docs", &[&rust], vec![Reads::Markdown]);
+        assert!(!inputs.reads(&rust, "docs/page.md"));
+        assert!(inputs.reads(&docs, "docs/page.md"));
     }
 
     #[test]
