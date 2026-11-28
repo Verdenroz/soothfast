@@ -3,7 +3,8 @@
 //! toolchain with zero new dependencies.
 //!
 //! Extension seams, from cheapest to deepest:
-//! - `[site]` config in `soothfast.toml` (name, nav, extra_css/extra_js);
+//! - `[site]` config in `soothfast.toml` (name, nav, extra_css/extra_js,
+//!   exclude);
 //! - `theme_dir`: overlay any theme file by relative path — one partial,
 //!   one CSS token file, or the whole template set (`theme` module);
 //! - `SitePlugin`: pipeline events for markdown/HTML rewriting, template
