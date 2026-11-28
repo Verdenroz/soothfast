@@ -502,3 +502,148 @@ fn repeated_plan_files_add_up() {
     assert_eq!(planned["core"].len(), 2);
     assert_eq!(planned["app"].len(), 1);
 }
+
+fn carried_file(package: &str, id: &str) -> (String, Value) {
+    let doc = json!({
+        "version": 1,
+        "carried": [package],
+        "owners": { package: [id] },
+        "items": { id: item() },
+        "noise_pct": 2.0,
+    });
+    (format!("{package}.json"), doc)
+}
+
+#[test]
+fn a_carried_package_merges_beside_fresh_shards_without_being_unaccounted() {
+    let mut files: Vec<_> = (1..=3).map(shard_file).collect();
+    files.push(carried_file("cli", "cli::a"));
+    let both = vec!["core".to_string(), "cli".to_string()];
+    let merged = merge(&files, 3, &both).unwrap();
+    assert!(merged["items"].get("cli::a").is_some());
+    assert_eq!(merged["owners"]["cli"], json!(["cli::a"]));
+    assert!(merged.get("noise_pct").is_none());
+    assert_eq!(merged["unmeasured"], json!([]));
+}
+
+#[test]
+fn every_package_carried_merges_with_no_leg() {
+    let files = [
+        carried_file("core", "core::a"),
+        carried_file("cli", "cli::a"),
+    ];
+    let both = vec!["core".to_string(), "cli".to_string()];
+    let merged = merge(&files, 3, &both).unwrap();
+    assert_eq!(merged["items"].as_object().unwrap().len(), 2);
+    assert_eq!(merged["unmeasured"], json!([]));
+}
+
+#[test]
+fn a_carried_import_never_supplies_noise_or_build() {
+    let import = json!({
+        "version": 1,
+        "carried": [],
+        "imported": "node",
+        "items": { "node::t": item() },
+        "noise_pct": 9.0,
+        "build": {"secs": 1},
+    });
+    let files = [
+        ("import-node.json".to_string(), import),
+        carried_file("core", "core::a"),
+    ];
+    let merged = merge(&files, 3, &["core".to_string()]).unwrap();
+    assert_eq!(merged["noise_pct"], 2.0);
+    assert!(merged.get("build").is_none());
+}
+
+/// A fresh leg of `cli` and a carried slice of `core` that both hold the
+/// shared `core::s`, each saved by `fresh` and `carried`.
+fn shared(fresh: &str, carried: &str) -> Vec<(String, Value)> {
+    let copy =
+        |by: &str, allocs: u64| json!({"alloc": {"allocs": allocs, "bytes": 0}, "saved_by": by});
+    let leg = json!({
+        "version": 1,
+        "owners": {"cli": ["cli::x", "core::s"]},
+        "items": {"cli::x": item(), "core::s": copy(fresh, 9)},
+        "assertions": [{"id": "core::s", "kind": "alloc", "detail": "fresh", "ok": false}],
+    });
+    let slice = json!({
+        "version": 1,
+        "carried": ["core"],
+        "owners": {"core": ["core::a", "core::s"]},
+        "items": {"core::a": item(), "core::s": copy(carried, 0)},
+        "assertions": [{"id": "core::s", "kind": "alloc", "detail": "carried", "ok": true}],
+    });
+    vec![("core.json".into(), slice), ("head.json".into(), leg)]
+}
+
+#[test]
+fn the_registrants_copy_of_a_shared_item_stands_whichever_file_holds_it() {
+    let both = vec!["core".to_string(), "cli".to_string()];
+    let merged = merge(&shared("cli", "core"), 1, &both).unwrap();
+    assert_eq!(merged["items"]["core::s"]["saved_by"], "core");
+    assert_eq!(merged["assertions"].as_array().unwrap().len(), 1);
+    assert_eq!(merged["assertions"][0]["detail"], "carried");
+    let against = crate::docs_claims::Against::new(&merged).unwrap();
+    assert!(matches!(
+        against.evaluate("core::s.alloc.allocs <= 0"),
+        crate::docs_claims::Reading::Decided(crate::docs_claims::Outcome::Holds(_))
+    ));
+    let merged = merge(&shared("core", "cli"), 1, &both).unwrap();
+    assert_eq!(merged["items"]["core::s"]["saved_by"], "core");
+    assert_eq!(merged["assertions"][0]["detail"], "fresh");
+}
+
+#[test]
+fn a_shared_item_no_one_registers_keeps_its_carried_copy() {
+    let mut files = shared("cli", "tool");
+    for (_, doc) in &mut files {
+        let copy = doc["items"]["core::s"].take();
+        doc["items"]["util::s"] = copy;
+        doc["assertions"] = json!([]);
+        for ids in doc["owners"].as_object_mut().unwrap().values_mut() {
+            for id in ids.as_array_mut().unwrap() {
+                if id == "core::s" {
+                    *id = json!("util::s");
+                }
+            }
+        }
+    }
+    let both = vec!["core".to_string(), "cli".to_string()];
+    let merged = merge(&files, 1, &both).unwrap();
+    assert_eq!(merged["items"]["util::s"]["saved_by"], "tool");
+}
+
+#[test]
+fn two_carried_files_holding_one_item_are_corrupt() {
+    let files = vec![carried_file("core", "x::a"), carried_file("cli", "x::a")];
+    assert!(matches!(
+        merge(&files, 3, &packages()),
+        Err(MergeError::Corrupt(_))
+    ));
+}
+
+#[test]
+fn a_package_not_carried_is_still_accounted_for() {
+    let files = [carried_file("cli", "cli::a")];
+    let merged = merge(&files, 1, &packages()).unwrap();
+    assert_eq!(merged["unmeasured"][0]["package"], "core");
+}
+
+#[test]
+fn a_fresh_leg_decides_noise_and_build_over_a_carried_file() {
+    let (label, mut leg) = shard_file(1);
+    leg["noise_pct"] = json!(1.0);
+    leg["build"] = json!({"seconds": 1});
+    let (carried_label, mut carried) = carried_file("cli", "cli::a");
+    carried["build"] = json!({"seconds": 99});
+    let both = vec!["core".to_string(), "cli".to_string()];
+    let files = [(carried_label.clone(), carried.clone()), (label, leg)];
+    let merged = merge(&files, 3, &both).unwrap();
+    assert_eq!(merged["noise_pct"], 1.0);
+    assert_eq!(merged["build"], json!({"seconds": 1}));
+    let alone = merge(&[(carried_label, carried)], 3, &["cli".to_string()]).unwrap();
+    assert_eq!(alone["noise_pct"], 2.0);
+    assert_eq!(alone["build"], json!({"seconds": 99}));
+}
