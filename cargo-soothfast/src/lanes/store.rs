@@ -11,12 +11,13 @@ use crate::runcache::{self, hashed};
 /// Passes kept before the oldest are dropped.
 const KEEP: usize = 2048;
 
-/// Bytes the passes may take together. A pass holds its lane's baseline, and
-/// the plan job restores the whole store on every run.
+/// Bytes the passes of earlier saves may take together; a save's own passes
+/// come on top. A pass holds its lane's baseline, and the plan job restores
+/// the whole store on every run.
 const KEEP_BYTES: u64 = 32 << 20;
 
 /// Bytes one pass may take with its baseline; past this it is stored without
-/// one, so a single lane cannot evict the rest of the store.
+/// one, which bounds what a save adds on top of [`KEEP_BYTES`].
 const PASS_BYTES: usize = (KEEP_BYTES / 4) as usize;
 
 /// The key a lane's pass is stored under. `base_delta` names how the base

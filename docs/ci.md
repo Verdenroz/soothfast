@@ -1146,10 +1146,12 @@ claim in the head's markdown on an item the lane owns, names as unmeasured, or
 holds under its package's name must find its backend and metric in it. A pass
 stored before baselines were kept, a claim the baseline lacks, a walltime
 claim on the gate's items (a stored walltime may come from another runner
-CPU), a claim that subtracts the gate's number from one a running lane
-measures or one carried from another stored run, or a markdown
+CPU), a claim that subtracts the gate's number from one no carried lane holds
+or from one carried from another stored run, an item the gate's baseline holds
+that a running gate lists or an earlier carried gate holds too, or a markdown
 file that cannot be scanned keeps that gate running, and the docs job then
-merges its fresh legs with the carried ones.
+merges its fresh legs with the carried ones. Where a fresh leg and a carried
+baseline both hold an item, the fresh leg's number is the one the docs read.
 
 A markdown-only pull request therefore carries the gates only when no Rust
 lane reads the markdown. A file no package owns, root markdown included, is
