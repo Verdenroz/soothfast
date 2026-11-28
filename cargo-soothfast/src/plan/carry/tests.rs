@@ -438,6 +438,32 @@ fn a_gate_holding_an_item_a_running_gate_lists_runs_too() {
 }
 
 #[test]
+fn carried_gates_a_claim_ties_must_come_from_one_stored_run() {
+    let repo = repo("carry-claim-runs");
+    let p = documented(&[]);
+    let (_dir, store) = pass_all_with(&p, &repo, None, &measured);
+    repo.write(
+        "docs/page.md",
+        &claim("core::a.perfcnt.instructions - cli::x.perfcnt.instructions < 10"),
+    );
+    let mut p = documented(&[]);
+    pull(&mut p, &repo, &store, None, &["docs/page.md"]);
+    assert!(p.carries("rust:core") && p.carries("rust:cli"));
+    let all = units(&p, &repo, None).all;
+    let cli = all.iter().find(|u| u.lane.id == "rust:cli").unwrap();
+    let other_run = Pass {
+        commit: PASSED.into(),
+        run: "2".into(),
+        baseline: measured("rust:cli"),
+    };
+    store.record("rust:cli", &cli.key, &other_run);
+    let mut p = documented(&[]);
+    pull(&mut p, &repo, &store, None, &["docs/page.md"]);
+    assert!(!p.carries("rust:core") && !p.carries("rust:cli"));
+    assert!(p.carries("import:node"));
+}
+
+#[test]
 fn an_unreadable_claim_set_keeps_every_gate_running() {
     let repo = repo("carry-claims-unread");
     let p = documented(&[]);

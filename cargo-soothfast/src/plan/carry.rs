@@ -62,6 +62,7 @@ struct Units {
 pub(super) struct Carried {
     pub lane: String,
     pub commit: String,
+    run: String,
     shown: Vec<Shown>,
     baseline: Option<Value>,
 }
@@ -223,6 +224,7 @@ impl Plan {
                 Some(Carried {
                     lane: u.lane.id.clone(),
                     commit: pass.commit,
+                    run: pass.run,
                     shown: u.shown.clone(),
                     baseline,
                 })
@@ -244,17 +246,17 @@ impl Plan {
                 .map(String::as_str)
                 .filter(|p| !self.carries(&format!("rust:{p}")))
                 .collect();
-            let gates: Vec<(&str, &Value)> = self
+            let gates: Vec<coverage::Gate> = self
                 .carried
                 .iter()
-                .filter_map(|c| Some((c.lane.as_str(), c.baseline.as_ref()?)))
+                .filter_map(|c| Some((c.lane.as_str(), c.baseline.as_ref()?, c.run.as_str())))
                 .collect();
             let mut out = coverage::tied_to_fresh(&gates, claims);
             out.extend(
                 gates
                     .iter()
-                    .filter(|(_, b)| coverage::listed_by(b, &running))
-                    .map(|(lane, _)| lane.to_string()),
+                    .filter(|(_, b, _)| coverage::listed_by(b, &running))
+                    .map(|(lane, ..)| lane.to_string()),
             );
             if out.is_empty() {
                 return;

@@ -84,16 +84,20 @@ pub(super) fn listed_by(baseline: &Value, running: &BTreeSet<&str>) -> bool {
         .any(|p| running.contains(p))
 }
 
-/// The lanes of `carried` (each with its stored baseline) that must run after
-/// all: a claim subtracting one item from another reads both from one run,
-/// so a carried lane it ties to a lane that runs here runs too. A lane whose
-/// unmeasured list does not read runs, as [`resolves`] has it.
-pub(super) fn tied_to_fresh(carried: &[(&str, &Value)], claims: &[Claim]) -> BTreeSet<String> {
+/// A carried gate as [`tied_to_fresh`] reads it: its lane, its stored
+/// baseline and the run that stored it.
+pub(super) type Gate<'a> = (&'a str, &'a Value, &'a str);
+
+/// The lanes of `carried` that must run after all: a claim subtracting one
+/// item from another reads both from one run, so a carried lane it ties to a
+/// lane that runs here, or to a carried lane of another stored run, runs too.
+/// A lane whose unmeasured list does not read runs, as [`resolves`] has it.
+pub(super) fn tied_to_fresh(carried: &[Gate], claims: &[Claim]) -> BTreeSet<String> {
     let mut dropped = BTreeSet::new();
-    let mut lanes: Vec<(&str, &Value, Vec<Unmeasured>)> = Vec::new();
-    for (lane, b) in carried {
+    let mut lanes: Vec<(&str, &Value, &str, Vec<Unmeasured>)> = Vec::new();
+    for (lane, b, run) in carried {
         match unmeasured::read(b) {
-            Ok(entries) => lanes.push((lane, b, entries)),
+            Ok(entries) => lanes.push((lane, b, run, entries)),
             Err(_) => {
                 dropped.insert(lane.to_string());
             }
@@ -103,15 +107,16 @@ pub(super) fn tied_to_fresh(carried: &[(&str, &Value)], claims: &[Claim]) -> BTr
         let owner = |item: &str| {
             lanes
                 .iter()
-                .find(|(lane, b, e)| !dropped.contains(*lane) && owns(lane, b, e, item))
-                .map(|(lane, ..)| lane.to_string())
+                .find(|(lane, b, _, e)| !dropped.contains(*lane) && owns(lane, b, e, item))
+                .map(|(lane, _, run, _)| (lane.to_string(), *run))
         };
         let mut more = BTreeSet::new();
         for claim in claims.iter().filter(|c| c.minus.is_some()) {
             let items = std::iter::once(&claim.item).chain(claim.minus.iter().map(|m| &m.item));
-            let owners: Vec<Option<String>> = items.map(|i| owner(i)).collect();
-            if owners.iter().any(Option::is_none) {
-                more.extend(owners.into_iter().flatten());
+            let owners: Vec<Option<(String, &str)>> = items.map(|i| owner(i)).collect();
+            let runs: BTreeSet<&str> = owners.iter().flatten().map(|(_, run)| *run).collect();
+            if owners.iter().any(Option::is_none) || runs.len() > 1 {
+                more.extend(owners.into_iter().flatten().map(|(lane, _)| lane));
             }
         }
         if more.is_empty() {
@@ -130,7 +135,7 @@ mod tests {
     fn a_lane_whose_unmeasured_list_does_not_read_is_dropped() {
         let good = json!({"owners": {"core": ["core::a"]}, "items": {"core::a": {}}});
         let bad = json!({"owners": {"cli": ["cli::x"]}, "unmeasured": [{"package": 1}]});
-        let carried = [("rust:core", &good), ("rust:cli", &bad)];
+        let carried = [("rust:core", &good, "1"), ("rust:cli", &bad, "1")];
         let dropped = tied_to_fresh(&carried, &[]);
         assert_eq!(dropped, BTreeSet::from(["rust:cli".to_string()]));
     }
