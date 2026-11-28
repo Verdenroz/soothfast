@@ -47,8 +47,30 @@ pub fn read(root: &Path) -> Result<Entries, String> {
     if !path.exists() {
         return Ok(Entries::new());
     }
-    let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-    let doc: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    parse(&std::fs::read_to_string(&path).map_err(|e| e.to_string())?)
+}
+
+/// The entries committed at `rev` beside `root`; none when `rev` has no
+/// lockfile.
+pub fn at(root: &Path, rev: &str) -> Result<Entries, String> {
+    let spec = format!("{rev}:./{LOCKFILE}");
+    let listed = crate::invoke::git_in(root, &["ls-tree", "--name-only", rev, "--", LOCKFILE])
+        .map_err(|e| e.to_string())?;
+    if listed.trim().is_empty() {
+        return Ok(Entries::new());
+    }
+    parse(&crate::invoke::git_in(root, &["show", &spec]).map_err(|e| e.to_string())?)
+}
+
+/// Whether `head` only drops entries of `base`, keeping every other one
+/// exactly as it was: the one change to the lock a bot may land, since an
+/// accept added or changed stays a human decision.
+pub fn only_removes(base: &Entries, head: &Entries) -> bool {
+    head.len() < base.len() && head.iter().all(|(id, entry)| base.get(id) == Some(entry))
+}
+
+fn parse(text: &str) -> Result<Entries, String> {
+    let doc: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let mut entries = Entries::new();
     let Some(map) = doc["entries"].as_object() else {
         return Ok(entries);
@@ -170,6 +192,25 @@ pub fn prune_absorbed(entries: &Entries, run: &Run) -> (Entries, Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_pure_removal_counts() {
+        let base: Entries = [("a", entry("b1", "h1", &[])), ("b", entry("b2", "h2", &[]))]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect();
+        let mut head = base.clone();
+        head.remove("a");
+        assert!(only_removes(&base, &head));
+        assert!(!only_removes(&base, &base));
+        let mut changed = head.clone();
+        changed.get_mut("b").unwrap().head_fingerprint = "other".into();
+        assert!(!only_removes(&base, &changed));
+        let mut added = head.clone();
+        added.insert("c".into(), entry("b3", "h3", &[]));
+        added.remove("b");
+        assert!(!only_removes(&base, &added));
+    }
     use crate::invoke::ItemMetrics;
 
     fn entry(base_fp: &str, head_fp: &str, metrics: &[(&str, f64)]) -> Entry {

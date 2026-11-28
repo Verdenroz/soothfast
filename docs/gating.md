@@ -860,6 +860,11 @@ of `FAIL`:
 ACPT  mylib::bt_no_trade_risk_metrics instructions 288000.0 -> 412345.0 (+43.2%) per soothfast-gate.lock: "risk block now runs on zero-trade paths (bug fix)"
 ```
 
+An entry stays until a baseline saved on the default branch measures the
+item at the fingerprint it was accepted at. That save drops the entry, and
+the default branch's regeneration lands the shrunken lock, since the accept
+can no longer match any gate.
+
 Two things keep this from becoming a second, quieter tolerance:
 
 - **The ceiling is one-sided, anchored at the accepted value, not a band

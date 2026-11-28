@@ -10,7 +10,7 @@ use crate::ci::regen::changelog_listed;
 use crate::config::Config;
 use crate::init::bot::Landing;
 use crate::spec_config::Mode;
-use crate::{invoke, sdk_config, spec_config, workspace};
+use crate::{gate_lock, invoke, sdk_config, spec_config, workspace};
 
 const BRANCH_PREFIX: &str = "bot/";
 const CONFIG_NAME: &str = "soothfast.toml";
@@ -55,11 +55,15 @@ pub struct Allowed {
     pub dirs: Vec<String>,
     /// The `[bot] landing_paths` globs.
     pub globs: Vec<String>,
+    /// Whether `soothfast-gate.lock` may change: only when the change drops
+    /// absorbed entries and touches no other.
+    pub lock: bool,
 }
 
 impl Allowed {
     fn allows(&self, path: &str) -> bool {
-        self.files.contains(path)
+        (self.lock && path == gate_lock::LOCKFILE)
+            || self.files.contains(path)
             || self.dirs.iter().any(|d| {
                 path.strip_prefix(d.as_str())
                     .is_some_and(|rest| rest.starts_with('/'))
@@ -154,7 +158,7 @@ pub fn generated_push(root: &Path, base: &str, hook: &[String]) -> bool {
         if authors.lines().any(|author| author != bot) {
             return Ok(false);
         }
-        let allowed = allowed(root, &config)?;
+        let allowed = allowed(root, &config, base)?;
         let changed = committed(root, base, &[])?;
         let hooked = match hook.is_empty() {
             true => BTreeSet::new(),
@@ -200,12 +204,13 @@ fn read(root: &Path, base: &str, pr: &PullRequest) -> Result<bool, String> {
         return Ok(false);
     }
     let changed = committed(root, base, &[])?;
-    let allowed = allowed(root, &config)?;
+    let allowed = allowed(root, &config, base)?;
     Ok(is_landing(pr, &bot, &allowed, &changed))
 }
 
-/// What regeneration can write under `root`, plus `[bot] landing_paths`.
-fn allowed(root: &Path, config: &Config) -> Result<Allowed, String> {
+/// What regeneration can write under `root`, plus `[bot] landing_paths`, and
+/// whether the lock only lost entries since `base`'s merge-base.
+fn allowed(root: &Path, config: &Config, base: &str) -> Result<Allowed, String> {
     let (members, gated, captured) = match root.join("Cargo.toml").is_file() {
         true => (
             workspace::member_dirs(Some(root)).map_err(|e| e.to_string())?,
@@ -220,7 +225,19 @@ fn allowed(root: &Path, config: &Config) -> Result<Allowed, String> {
     allowed
         .files
         .extend(captured.into_iter().flat_map(|c| c.pages));
+    allowed.lock = lock_only_shrank(root, base).unwrap_or(false);
     Ok(allowed)
+}
+
+/// Whether the lock at HEAD only drops entries the lock at `base`'s
+/// merge-base holds. A lock either side cannot read lands nothing.
+fn lock_only_shrank(root: &Path, base: &str) -> Result<bool, String> {
+    let merge_base =
+        invoke::git_in(root, &["merge-base", base, "HEAD"]).map_err(|e| e.to_string())?;
+    Ok(gate_lock::only_removes(
+        &gate_lock::at(root, &merge_base)?,
+        &gate_lock::at(root, "HEAD")?,
+    ))
 }
 
 /// The files the commits since `base`'s merge-base change, relative to
@@ -334,6 +351,7 @@ mod tests {
                 .into(),
             dirs: vec!["crates/api/sdk/python".into()],
             globs: vec!["TREND.md".into()],
+            ..Allowed::default()
         };
         assert_eq!(allowed, expected);
         let bare = Allowed::of(&root, &members[1..], Vec::new(), false).unwrap();
@@ -429,6 +447,57 @@ mod tests {
         assert!(!generated_push(&repo.root, "HEAD^", &[]));
         let config = pushed("landing-push-config", &["CHANGELOG.md", "soothfast.toml"]);
         assert!(!generated_push(&config.root, "HEAD^", &[]));
+    }
+
+    /// `pushed` with a lock of `before` entries at the base and `after` at the
+    /// bot's commit.
+    fn pushed_lock(name: &str, before: &[&str], after: &[(&str, &str)]) -> TempRepo {
+        let lock = |ids: &[(&str, &str)]| -> gate_lock::Entries {
+            ids.iter()
+                .map(|(id, head)| {
+                    let entry = gate_lock::Entry {
+                        base_fingerprint: "b".into(),
+                        head_fingerprint: head.to_string(),
+                        ..gate_lock::Entry::default()
+                    };
+                    (id.to_string(), entry)
+                })
+                .collect()
+        };
+        let base: Vec<(&str, &str)> = before.iter().map(|id| (*id, "h")).collect();
+        let repo = TempRepo::new(name);
+        repo.write(
+            "soothfast.toml",
+            "[bot]\nlanding_paths = [\"CHANGELOG.md\"]\n",
+        );
+        repo.write("CHANGELOG.md", "one\n");
+        gate_lock::write(&repo.root, &lock(&base)).unwrap();
+        repo.git(&["add", "-A"]);
+        repo.commit();
+        repo.write("CHANGELOG.md", "two\n");
+        gate_lock::write(&repo.root, &lock(after)).unwrap();
+        repo.git(&["add", "-A"]);
+        repo.git(&[
+            "-c",
+            "user.name=soothfast-bot[bot]",
+            "-c",
+            "user.email=bot@example.com",
+            "commit",
+            "-q",
+            "-m",
+            "land",
+        ]);
+        repo
+    }
+
+    #[test]
+    fn a_lock_that_only_lost_entries_lands_with_the_generated_files() {
+        let shrank = pushed_lock("landing-lock-shrank", &["a", "b"], &[("b", "h")]);
+        assert!(generated_push(&shrank.root, "HEAD^", &[]));
+        let changed = pushed_lock("landing-lock-changed", &["a", "b"], &[("b", "other")]);
+        assert!(!generated_push(&changed.root, "HEAD^", &[]));
+        let added = pushed_lock("landing-lock-added", &["a"], &[("a", "h"), ("c", "h")]);
+        assert!(!generated_push(&added.root, "HEAD^", &[]));
     }
 
     #[test]
