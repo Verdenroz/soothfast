@@ -115,12 +115,16 @@ fn a_patched_entry_reaches_the_members_that_read_it() {
     let git = |rev: &str| {
         let source = format!("git+https://example.com/serde?branch=main#{rev}");
         Lock::parse(&lock(&[
+            ("cli", "0.1.0", None, &[]),
             ("core", "0.1.0", None, &["serde"]),
             ("serde", "1.0.0", Some(&source), &[]),
         ]))
         .unwrap()
     };
-    assert!(Lock::changed(&git("aaa"), &git("bbb")).is_err());
+    let (base, head) = (git("aaa"), git("bbb"));
+    assert!(reaches(&base, &head, "core"));
+    assert!(!reaches(&base, &head, "cli"));
+    assert_eq!(Lock::changed(&base, &head).unwrap().len(), 3);
 }
 
 #[test]

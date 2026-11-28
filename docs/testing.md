@@ -56,9 +56,9 @@ it and its dependents. Otherwise a package is selected when one of those entries
 at head, so a dependency the change dropped still counts. Every package is
 still selected, with the reason printed, when either side's lock does not
 parse or is missing, when its `version` or a table outside its packages
-changed, when an entry kept its name and version but moved to another
-source (a git dependency's new commit), or when a package has no entry on
-one side, as a new member does. Listing `Cargo.lock` under `inputs` makes
+changed, or when a package has no entry on one side, as a new member does.
+An entry that moved to another source, such as a git dependency's new
+commit, counts as changed for the packages that read it. Listing `Cargo.lock` under `inputs` makes
 any change to it select every package.
 
 The `[test]` section of `soothfast.toml` tunes this:

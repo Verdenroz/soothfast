@@ -136,19 +136,11 @@ impl Lock {
     }
 
     /// The entries that differ between `base` and `head`, or why the change
-    /// reaches every package: a changed header, or an entry whose name and
-    /// version stayed while its source moved.
+    /// reaches every package: a changed header. An entry that moved source is
+    /// a removed key and an added one, so both sides' closures see it.
     pub fn changed(base: &Lock, head: &Lock) -> Result<BTreeSet<Key>, String> {
         if base.header != head.header {
             return Err("Cargo.lock's version or a table outside its packages changed".into());
-        }
-        if let Some((name, version)) = only_in(base, head)
-            .intersection(&only_in(head, base))
-            .next()
-        {
-            return Err(format!(
-                "Cargo.lock moved {name} {version} to another source"
-            ));
         }
         let differs = |a: &Lock, b: &Lock| -> Vec<Key> {
             a.entries
@@ -204,15 +196,6 @@ impl LockChange {
     pub fn reaches(&self, member: &str) -> Option<bool> {
         Lock::reaches(&self.base, &self.head, member, &self.changed)
     }
-}
-
-/// The name and version of each entry of `a` that `b` lacks.
-fn only_in<'a>(a: &'a Lock, b: &Lock) -> BTreeSet<(&'a str, &'a str)> {
-    a.entries
-        .keys()
-        .filter(|k| !b.entries.contains_key(*k))
-        .map(|k| (k.name.as_str(), k.version.as_str()))
-        .collect()
 }
 
 /// A quoted TOML string as cargo writes it: no escapes.
