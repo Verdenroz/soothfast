@@ -8,7 +8,10 @@
 //! treats the whole file as changed.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
+use super::inputs::LOCK_FILE;
+use crate::invoke;
 use crate::runcache::hashed;
 
 /// One `[[package]]` entry's identity: name, version and source, with no
@@ -83,6 +86,13 @@ impl Lock {
             }
         }
         resolve(header, raws)
+    }
+
+    /// The lock committed at `rev` in the repository at `root`.
+    pub fn at(root: &Path, rev: &str) -> Result<Lock, String> {
+        let text = invoke::git_in(root, &["show", &format!("{rev}:{LOCK_FILE}")])
+            .map_err(|_| format!("{rev} has no {LOCK_FILE}"))?;
+        Lock::parse(&text).map_err(|e| format!("the {LOCK_FILE} at {rev} does not parse: {e}"))
     }
 
     /// The entries `member`, a workspace package, reaches, its own included;
@@ -163,6 +173,36 @@ impl Lock {
     ) -> Option<bool> {
         let (from_base, from_head) = (base.closure(member)?, head.closure(member)?);
         Some(from_base.union(&from_head).any(|k| changed.contains(k)))
+    }
+}
+
+/// Both sides of a `Cargo.lock` change and the entries it changed.
+pub struct LockChange {
+    pub base: Lock,
+    pub head: Lock,
+    pub changed: BTreeSet<Key>,
+}
+
+impl LockChange {
+    /// The lock at `merge_base` against the one in the work tree at `root`,
+    /// or why the change must reach every package.
+    pub fn read(root: &Path, merge_base: &str) -> Result<LockChange, String> {
+        let head = std::fs::read_to_string(root.join(LOCK_FILE))
+            .map_err(|e| format!("cannot read the head lock: {e}"))?;
+        let base = Lock::at(root, merge_base)?;
+        let head = Lock::parse(&head).map_err(|e| format!("the head lock does not parse: {e}"))?;
+        let changed = Lock::changed(&base, &head)?;
+        Ok(LockChange {
+            base,
+            head,
+            changed,
+        })
+    }
+
+    /// Whether the change reaches `member`; `None` when either side has no
+    /// entry for it.
+    pub fn reaches(&self, member: &str) -> Option<bool> {
+        Lock::reaches(&self.base, &self.head, member, &self.changed)
     }
 }
 

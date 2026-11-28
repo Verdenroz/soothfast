@@ -10,7 +10,6 @@
 pub mod delta;
 pub mod graph;
 pub mod inputs;
-#[allow(dead_code)]
 pub mod lockfile;
 pub mod save;
 pub mod store;

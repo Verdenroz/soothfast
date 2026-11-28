@@ -409,8 +409,7 @@ fn head_lock(root: &Path, files: &std::collections::BTreeMap<String, String>) ->
 
 /// The merge-base's `Cargo.lock` as a graph, or none when it cannot be read.
 fn base_lock_at(root: &Path, merge_base: Option<&str>) -> Option<Lock> {
-    let text = invoke::git_in(root, &["show", &format!("{}:{LOCK_FILE}", merge_base?)]).ok()?;
-    Lock::parse(&text).ok()
+    Lock::at(root, merge_base?).ok()
 }
 
 #[cfg(test)]

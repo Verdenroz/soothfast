@@ -186,3 +186,34 @@ fn the_closure_digest_is_pinned() {
     let digest = lock.digest(&lock.closure("app").unwrap());
     assert_eq!(digest, "bc6ac9174234979e");
 }
+
+#[test]
+fn a_change_reads_the_merge_base_against_the_work_tree() {
+    let repo = crate::test::fixture::TempRepo::new("lockfile-change");
+    repo.write("a.rs", "1");
+    repo.git(&["add", "."]);
+    repo.commit();
+    let bare = repo.git(&["rev-parse", "HEAD"]);
+    repo.write(
+        "Cargo.lock",
+        &lock(&[
+            ("core", "0.1.0", None, &["serde"]),
+            ("serde", "1.0.0", Some(CRATES), &[]),
+        ]),
+    );
+    let err = LockChange::read(&repo.root, &bare).err().unwrap();
+    assert!(err.contains("has no Cargo.lock"), "{err}");
+    repo.git(&["add", "."]);
+    repo.commit();
+    let base = repo.git(&["rev-parse", "HEAD"]);
+    repo.write(
+        "Cargo.lock",
+        &lock(&[
+            ("core", "0.1.0", None, &["serde"]),
+            ("serde", "1.0.1", Some(CRATES), &[]),
+        ]),
+    );
+    let change = LockChange::read(&repo.root, &base).unwrap();
+    assert_eq!(change.reaches("core"), Some(true));
+    assert_eq!(change.changed.len(), 3);
+}
