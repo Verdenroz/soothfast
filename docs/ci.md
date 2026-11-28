@@ -1114,6 +1114,12 @@ file matching `[ci] inputs`. Then, by kind:
   `Cargo.toml`, `Cargo.lock`, toolchain and cargo config files, `[test]
   inputs`) and every file of the package and of each workspace package it
   reaches through a dependency of any kind, dev-dependencies included. A
+  `rust:*` lane reads `Cargo.lock` by its entries instead: the digest of the
+  entries its packages reach, so a lock change outside that closure leaves
+  it carried. When the lock changed, its delta also names the merge-base's
+  digest of the same entries if that differs. A lock that does not parse,
+  or a package with no entry, falls back to the whole file, and the check
+  lanes always read the whole file. A
   `[test.packages.NAME]` allow-list does not narrow this, and `[test]
   ignore` applies as it does to tests. The jobs install a floating
   `stable`, so the plan fetches the checksum of its release manifest
