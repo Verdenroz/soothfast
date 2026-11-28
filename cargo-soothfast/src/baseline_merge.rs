@@ -22,8 +22,8 @@ const SHARD_KEY: &str = "shard";
 pub const LISTED_KEY: &str = "listed";
 /// The packages a carried file holds the items of (none for an import), taken
 /// from a stored pass instead of a gate leg of this run. It adds items, owners
-/// and assertions, an item a leg of this run also holds taking the leg's
-/// copy; a Rust one's `noise_pct` and `build` count only when no gate leg is
+/// and assertions; where a leg of this run holds the same item, the copy its
+/// registrant saved stands, else the carried one. A Rust one's `noise_pct` and `build` count only when no gate leg is
 /// present, and an import's never do.
 pub const CARRIED_KEY: &str = "carried";
 /// The import prefix of an import gate's file, which is no shard of the gate.
@@ -309,6 +309,7 @@ fn merge_on(
         .iter()
         .filter(|(_, doc)| !is_carried(doc))
         .chain(files.iter().filter(|(_, doc)| is_carried(doc)));
+    let listers = listers(files);
     let mut fresh_ids: BTreeSet<&str> = BTreeSet::new();
     for (label, doc) in fresh_first {
         let mut shadowed: BTreeSet<&str> = BTreeSet::new();
@@ -367,9 +368,14 @@ fn merge_on(
             }
         }
         for (id, v) in file_items {
-            if is_carried(doc) && fresh_ids.contains(id.as_str()) {
-                shadowed.insert(id);
-                continue;
+            if is_carried(doc) && fresh_ids.remove(id.as_str()) {
+                if fresh_wins(&listers, id, &all_items[id]) {
+                    fresh_ids.insert(id);
+                    shadowed.insert(id);
+                    continue;
+                }
+                origin.remove(id);
+                assertions.retain(|a: &Value| a["id"].as_str() != Some(id.as_str()));
             }
             if let Some(first) = origin.insert(id.clone(), label) {
                 return Err(corrupt(label, format!("{id} is in {first} too")));
@@ -462,6 +468,38 @@ fn merge_on(
 /// The entries for the shards of `pkg` that saved nothing of it. Their items
 /// are named from the other shards' listings and owners of `pkg`, and from
 /// the `plan` the bench build listed; with none to read, no item is.
+/// Every package each item of `files` is listed by, from their owners and
+/// listings.
+fn listers(files: &[(String, Value)]) -> BTreeMap<&str, Vec<String>> {
+    let mut by_id: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    for (_, doc) in files {
+        for key in [unmeasured::OWNERS_KEY, LISTED_KEY] {
+            for (package, ids) in doc[key].as_object().into_iter().flatten() {
+                for id in ids
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                {
+                    by_id.entry(id).or_default().insert(package.clone());
+                }
+            }
+        }
+    }
+    by_id
+        .into_iter()
+        .map(|(id, by)| (id, by.into_iter().collect()))
+        .collect()
+}
+
+/// Whether a fresh leg's copy `fresh` of `id` beats a carried file's: only
+/// when the item's registrant saved it. Otherwise the carried copy stands,
+/// as the one the owners it came with name.
+fn fresh_wins(listers: &BTreeMap<&str, Vec<String>>, id: &str, fresh: &Value) -> bool {
+    let by = listers.get(id).map_or(&[][..], Vec::as_slice);
+    unmeasured::registrant(id, by).is_some_and(|r| fresh["saved_by"].as_str() == Some(r.as_str()))
+}
+
 fn unaccounted(
     pkg: &str,
     shards: &BTreeMap<u64, Saved>,
