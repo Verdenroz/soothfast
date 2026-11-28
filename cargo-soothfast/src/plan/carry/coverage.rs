@@ -114,9 +114,10 @@ pub(super) type Gate<'a> = (&'a str, &'a Value, &'a str);
 /// The lanes of `carried` that must run after all: a claim subtracting one
 /// item from another reads both from one run, so a carried lane it ties to an
 /// item no carried lane holds, or to a carried lane of another stored run,
-/// runs too. Only an item nothing can measure ties nothing: a `buildcost::`
-/// one, or one under the prefix of a carried import that lacks it. A lane
-/// whose unmeasured list does not read runs, as [`resolves`] has it.
+/// runs too. The exceptions are a `buildcost::` item and one under the prefix
+/// of a carried import that lacks it, which no gate measures; any other item,
+/// a removed one included, ties. A lane whose unmeasured list does not read
+/// runs, as [`resolves`] has it.
 pub(super) fn tied_to_fresh(carried: &[Gate], claims: &[Claim]) -> BTreeSet<String> {
     let mut dropped = BTreeSet::new();
     let mut lanes: Vec<(&str, &Value, &str, Vec<Unmeasured>)> = Vec::new();

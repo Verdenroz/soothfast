@@ -17,7 +17,7 @@ const KEEP: usize = 2048;
 const KEEP_BYTES: u64 = 32 << 20;
 
 /// Bytes one pass may take with its baseline; past this it is stored without
-/// one, which bounds what a save adds on top of [`KEEP_BYTES`].
+/// one, so a save adds at most this much per lane on top of [`KEEP_BYTES`].
 const PASS_BYTES: usize = (KEEP_BYTES / 4) as usize;
 
 /// The key a lane's pass is stored under. `base_delta` names how the base
