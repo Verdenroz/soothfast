@@ -8,7 +8,8 @@ use serde_json::Value;
 use soothfast_docs::claims::{self, Claim};
 use soothfast_docs::markdown;
 
-use crate::unmeasured;
+use crate::invoke;
+use crate::unmeasured::{self, Unmeasured};
 
 /// Every claim of the markdown files in `files`, or none when one cannot be
 /// read, since a claim unseen could be the one the baseline lacks. A claim
@@ -27,15 +28,29 @@ pub(super) fn read(root: &Path, files: &BTreeMap<String, String>) -> Option<Vec<
     Some(all)
 }
 
-/// Whether `baseline` holds every metric the `claims` read of the items the
-/// lane owns: a Rust lane's `owners`, or an import lane's items.
-pub(super) fn resolves(lane: &str, baseline: &Value, claims: &[Claim]) -> bool {
-    let owns = |item: &str| match lane.strip_prefix("rust:") {
-        Some(package) => unmeasured::owned_by(baseline, package)
-            .iter()
-            .any(|i| i == item),
-        None => baseline["items"].get(item).is_some(),
+/// Whether the lane `lane`, whose stored baseline is `baseline`, accounts for
+/// `item`: a Rust lane's `owners`, the items its unmeasured entries name, or
+/// an item under its package's name; an import lane's items.
+fn owns(lane: &str, baseline: &Value, unmeasured: &[Unmeasured], item: &str) -> bool {
+    let Some(package) = lane.strip_prefix("rust:") else {
+        return baseline["items"].get(item).is_some();
     };
+    unmeasured::owned_by(baseline, package)
+        .iter()
+        .any(|i| i == item)
+        || unmeasured
+            .iter()
+            .any(|e| e.package == package && e.names(item))
+        || package.replace('-', "_") == invoke::id_pkg(item)
+}
+
+/// Whether `baseline` holds every metric the `claims` read of the items the
+/// lane accounts for.
+pub(super) fn resolves(lane: &str, baseline: &Value, claims: &[Claim]) -> bool {
+    let Ok(entries) = unmeasured::read(baseline) else {
+        return false;
+    };
+    let owns = |item: &str| owns(lane, baseline, &entries, item);
     claims.iter().all(|claim| {
         let minus = claim.minus.iter().map(|m| (&m.item, &m.backend, &m.metric));
         let operands = std::iter::once((&claim.item, &claim.backend, &claim.metric)).chain(minus);

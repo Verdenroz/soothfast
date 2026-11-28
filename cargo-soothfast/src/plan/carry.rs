@@ -363,7 +363,11 @@ impl Plan {
                 continue;
             };
             let mut doc = baseline.clone();
-            doc[CARRIED_KEY] = if kind == "rust" { json!([name]) } else { json!([]) };
+            doc[CARRIED_KEY] = if kind == "rust" {
+                json!([name])
+            } else {
+                json!([])
+            };
             listed.push_str(&carried.lane);
             listed.push('\n');
             let path = dir.join(format!("{kind}-{name}.json"));

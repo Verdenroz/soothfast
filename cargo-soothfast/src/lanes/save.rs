@@ -71,7 +71,10 @@ fn measured(id: &str, legs: usize, baselines: &[Baseline]) -> Option<Value> {
         return slice::rust(package, &docs, legs);
     }
     let stem = format!("import-{}", id.strip_prefix("import:")?);
-    fresh.into_iter().find(|(s, _)| *s == stem).map(|(_, doc)| doc.clone())
+    fresh
+        .into_iter()
+        .find(|(s, _)| *s == stem)
+        .map(|(_, doc)| doc.clone())
 }
 
 #[cfg(test)]
@@ -297,7 +300,9 @@ mod tests {
         let baselines = [("import-node".to_string(), stale)];
         let passed = plain_passes(&results);
         assert_eq!(save(&lanes, &passed, &baselines, &store, &pass()), Ok(1));
-        let node = store.lookup("import:node", &lane_key("import:node")).unwrap();
+        let node = store
+            .lookup("import:node", &lane_key("import:node"))
+            .unwrap();
         assert_eq!(node.baseline, None);
     }
 

@@ -283,7 +283,8 @@ fn documented(checks: &[(&'static str, Option<&str>)]) -> Plan {
 }
 
 /// A stored baseline of `lane` that measures `core::a` or `cli::x`, or the
-/// import lane's `node::t`, on `perfcnt.instructions`.
+/// import lane's `node::t`, on `perfcnt.instructions`, and leaves `core::u`,
+/// `away::u` or `cli::u` unmeasured.
 fn measured(lane: &str) -> Option<Value> {
     let (package, id) = match lane {
         "rust:core" => ("core", "core::a"),
@@ -294,6 +295,12 @@ fn measured(lane: &str) -> Option<Value> {
     Some(json!({
         "owners": {package: [id]},
         "items": {id: {"perfcnt": {"instructions": 5}}},
+        "unmeasured": [{
+            "package": package,
+            "reason": "no-measurement",
+            "detail": "d",
+            "items": if package == "core" { json!(["core::u", "away::u"]) } else { json!(["cli::u"]) },
+        }],
     }))
 }
 
@@ -365,6 +372,9 @@ fn a_gate_runs_when_a_claim_reads_a_metric_its_baseline_lacks() {
             false,
         ),
         ("other::z.perfcnt.instructions < 10", true),
+        ("core::b.perfcnt.instructions < 10", false),
+        ("core::u.perfcnt.instructions < 10", false),
+        ("away::u.perfcnt.instructions < 10", false),
     ] {
         repo.write("docs/page.md", &claim(expr));
         let mut p = documented(&[]);
@@ -409,7 +419,10 @@ fn the_carried_slices_are_written_with_the_package_they_stand_for() {
 fn a_plan_that_carries_nothing_still_writes_its_carried_list() {
     let out = TempDir::new("carry-write-none");
     lanes().write_baselines(&out).unwrap();
-    assert_eq!(std::fs::read_to_string(out.join("carried.txt")).unwrap(), "");
+    assert_eq!(
+        std::fs::read_to_string(out.join("carried.txt")).unwrap(),
+        ""
+    );
     assert_eq!(std::fs::read_dir(&*out).unwrap().count(), 1);
 }
 

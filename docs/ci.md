@@ -1142,8 +1142,8 @@ include every gate's, so it runs whenever a gate's inputs or a markdown file
 changed. While the docs job runs, it reads the gates' baselines, so a gate it
 would otherwise take from this run's legs carries only when its stored pass
 holds the baseline of that gate and the baseline covers the claims: every
-claim in the head's markdown on an item the lane owns must find its backend
-and metric in it. A pass stored before baselines were kept, a claim the
+claim in the head's markdown on an item the lane owns, names as unmeasured, or
+holds under its package's name must find its backend and metric in it. A pass stored before baselines were kept, a claim the
 baseline lacks, or a markdown file that cannot be scanned keeps that gate
 running, and the docs job then merges its fresh legs with the carried ones.
 
