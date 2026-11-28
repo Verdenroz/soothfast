@@ -182,6 +182,15 @@ owns every file no nested member owns, so with a root package a change to
 <span class="tok-ty">env    </span>=<span class="tok-str"> [&quot;DATABASE_URL&quot;]           # variables whose values change the result</span>
 <span class="tok-ty">retries </span>=<span class="tok-num"> 2                         # reruns of a failed test binary</span></code></pre></figure>
 <p><code>inputs</code> wins over <code>ignore</code>. Ignore only files no test reads.</p>
+<p>A file the owning package lists in its <code>[test.packages.NAME] files</code> claim
+(below) wins over <code>ignore</code>: it selects that package and its dependents even
+where <code>ignore</code> matches it, and every package when it is a build-wide file.
+The claim beats only <code>ignore</code>. Otherwise <code>inputs</code> wins first, then <code>ignore</code>,
+then the build-wide files, then the owning package's list.</p>
+<p>An <code>ignore</code> does not carve a path out of a matching <code>files</code> claim: a claim
+of <code>src/**</code> selects an ignored <code>src/generated/x.rs</code>. To exclude a generated
+directory, narrow the claim: move the directory out of the claimed glob, or
+list its sibling subdirectories instead.</p>
 <p><code>retries</code> (default 0) reruns each failed test binary alone, through its own
 <code>cargo test -p PKG --lib</code> (or <code>--bin</code>, <code>--test</code>, <code>--bench NAME</code>), up to that
 many times. A binary that passes a rerun is flaky: the summary lists it on a
@@ -202,12 +211,13 @@ workspace root, can list the files that matter instead of ignoring the rest:</p>
 <span class="tok-ty">files </span>=<span class="tok-str"> [&quot;src/**&quot;, &quot;tests/**&quot;, &quot;benches/**&quot;, &quot;examples/**&quot;, &quot;build.rs&quot;, &quot;docs/**&quot;]</span></code></pre></figure>
 <p>The globs are relative to the package's manifest directory. A file the
 package owns that matches none of them selects nothing and is left out of
-the package's key, so a new file at the workspace root no longer re-runs
-the root package's tests. <code>inputs</code> still wins over the list, <code>ignore</code> still
-subtracts from it, and the files that select every package (<code>Cargo.toml</code>,
-<code>Cargo.lock</code>, the toolchain and cargo config) select every package whatever
-it lists, and a package's own <code>Cargo.toml</code> always counts for it. A nested
-member's files belong to the member, not to the root's list. A package without a table keeps every file it owns.</p>
+the package's key, so a new file at the workspace root no longer re-runs the
+root package's tests. <code>inputs</code> still wins over the list, <code>ignore</code> still
+subtracts what it does not list, and the files that select every package
+(<code>Cargo.toml</code>, <code>Cargo.lock</code>, the toolchain and cargo config) select every
+package whatever it lists, and a package's own <code>Cargo.toml</code> always counts
+for it. A nested member's files belong to the member, not to the root's
+list. A package without a table keeps every file it owns.</p>
 <p>List everything the package's tests read from inside its directory:
 fixtures, goldens, data files, and the generated <code>tests/soothfast_docs/</code>
 and <code>examples/soothfast_capture/</code> targets (<code>tests/**</code> and <code>examples/**</code>

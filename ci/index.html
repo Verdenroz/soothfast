@@ -1071,7 +1071,15 @@ other. A pass the pull request stored is carried from its head commit, never
 from the merge commit.</p>
 <p>A file no package owns (a container file, a workflow, a top-level script) is
 an input of every Rust lane unless <code>[test] ignore</code> lists it, so a repository
-gets the most from carrying by keeping <code>[test] ignore</code> accurate.</p>
+gets the most from carrying by keeping <code>[test] ignore</code> accurate. <code>[test]
+ignore</code> is the list that keeps non-member files, such as root markdown, docs
+and ops paths, out of the Rust lanes. A lane reads every file of its packages,
+whatever their <code>[test.packages.NAME] files</code> lists leave out, but a file a
+package claims there is still an input of that package's lanes when <code>ignore</code>
+covers it, since its tests read it.</p>
+<p>The docs lane reads every markdown file whatever <code>[test] ignore</code> says, so an
+ignored <code>.md</code> edit still moves it. An ignored file under <code>[site] docs_dir</code>
+that is not markdown moves only the site lane.</p>
 <p>A fingerprint cannot see everything, and a lane carries a pass over these
 gaps: inputs outside the repository or fetched from the network, environment
 variables set only on the lane jobs, the runner image (only its labels are
