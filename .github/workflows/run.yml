@@ -76,6 +76,7 @@ jobs:
       checks_docs_any: ${{ steps.plan.outputs.checks_docs_any }}
       checks_expect: ${{ steps.plan.outputs.checks_expect }}
       site_in_docs: ${{ steps.plan.outputs.site_in_docs }}
+      site_job: ${{ steps.plan.outputs.site_job }}
       site_deploy: ${{ steps.plan.outputs.site_deploy }}
       trend_url: ${{ steps.plan.outputs.trend_url }}
       landing: ${{ steps.plan.outputs.landing }}
@@ -324,13 +325,13 @@ jobs:
           name: soothfast-baseline-rust-attempt-${{ github.run_attempt }}
           path: .soothfast/baselines/head.json
           if-no-files-found: ignore
-      # A gate job of its own reads the packed stores, and the docs job's site
-      # build lists the bench items for its coverage badges.
+      # A gate job of its own reads the packed stores, and the site build, in
+      # the docs job or the site job, lists the bench items for its coverage badges.
       - name: Pack the stores
-        if: always() && (env.GATES_HERE != 'true' || needs.plan.outputs.site_in_docs == 'true')
+        if: always() && (env.GATES_HERE != 'true' || needs.plan.outputs.site_in_docs == 'true' || needs.plan.outputs.site_job == 'true')
         run: if [ -d "$RUNNER_TEMP/store" ]; then tar -C "$RUNNER_TEMP/store" -cf "$RUNNER_TEMP/store.tar" .; fi
       - name: Upload the stores
-        if: always() && (env.GATES_HERE != 'true' || needs.plan.outputs.site_in_docs == 'true')
+        if: always() && (env.GATES_HERE != 'true' || needs.plan.outputs.site_in_docs == 'true' || needs.plan.outputs.site_job == 'true')
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: soothfast-store-bench
@@ -590,7 +591,7 @@ jobs:
   # Stores the lanes a pull request or the default branch passed, under the run's own ref, for later runs to carry.
   lane-store:
     name: Save lane passes
-    needs: [plan, build-bench, gate-rust, gate, docs, check, check-docs]
+    needs: [plan, build-bench, gate-rust, gate, docs, site, check, check-docs]
     if: >-
       ${{ !cancelled() && needs.plan.result == 'success' && (github.event_name == 'pull_request'
       || (github.event_name == 'push'
@@ -945,7 +946,7 @@ jobs:
 
   docs:
     name: Docs check
-    needs: [plan, build-rustdoc, build-bench, gate-rust, gate, check-docs]
+    needs: [plan, build-rustdoc, build-bench, gate-rust, gate]
     if: ${{ !cancelled() && github.event_name != 'schedule' && needs.plan.outputs.docs == 'true' }}
     runs-on: ${{ fromJSON(needs.plan.outputs.runs_on) }}
     permissions:
@@ -1049,15 +1050,6 @@ jobs:
             mkdir -p .soothfast
             tar -xf "$RUNNER_TEMP/store-in/store.tar" -C .soothfast
           fi
-      # A site hook reads the executables and rustdoc JSON the spec jobs
-      # built, so this job compiles neither again.
-      - name: Download the spec jobs' builds
-        if: needs.plan.outputs.checks_docs_any == 'true'
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: soothfast-store-spec-*
-          path: ${{ runner.temp }}/spec-stores
       - name: Download the bench build
         if: ${{ !cancelled() && needs.plan.outputs.site_in_docs == 'true' }}
         continue-on-error: true
@@ -1065,10 +1057,10 @@ jobs:
         with:
           name: soothfast-store-bench
           path: ${{ runner.temp }}/spec-stores/bench
-      # The executable store is keyed by the compiler, and the spec and bench jobs build on stable.
-      - name: Merge the spec and bench builds
+      # The executable store is keyed by the compiler, and the bench job builds on stable.
+      - name: Merge the bench build
         id: spec-stores
-        if: ${{ !cancelled() && (needs.plan.outputs.checks_docs_any == 'true' || needs.plan.outputs.site_in_docs == 'true') }}
+        if: ${{ !cancelled() && needs.plan.outputs.site_in_docs == 'true' }}
         env:
           CLI: ${{ steps.soothfast.outputs.bin }}
         run: |
@@ -1106,6 +1098,14 @@ jobs:
         run: |
           cargo soothfast ci docs --baselines "$RUNNER_TEMP/baselines" \
             --expect-shards "$SHARDS" --plan "$RUNNER_TEMP/plan/plan.json"
+      - name: Upload the merged baseline for the site job
+        if: ${{ !cancelled() && needs.plan.outputs.site_job == 'true' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: soothfast-docs-head-attempt-${{ github.run_attempt }}
+          path: .soothfast/baselines/head.json
+          if-no-files-found: ignore
+          retention-days: 1
       # The site is built here because this job has the merged baseline, so
       # its pages carry the run's measured numbers. It builds even when the
       # docs check failed, so the verdict still gets a site result.
@@ -1115,7 +1115,8 @@ jobs:
       # The built site carries the series, so the next run fetches it back from Pages.
       - name: Append the trend point
         if: >-
-          needs.plan.outputs.trend_url != '' && github.event_name == 'push'
+          needs.plan.outputs.site_in_docs == 'true'
+          && needs.plan.outputs.trend_url != '' && github.event_name == 'push'
           && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         env:
           TREND_URL: ${{ needs.plan.outputs.trend_url }}
@@ -1134,7 +1135,8 @@ jobs:
       # pages.yml publishes this artifact.
       - name: Upload the site
         if: >-
-          needs.plan.outputs.site_deploy == 'true' && github.event_name == 'push'
+          needs.plan.outputs.site_in_docs == 'true'
+          && needs.plan.outputs.site_deploy == 'true' && github.event_name == 'push'
           && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
@@ -1144,6 +1146,163 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: soothfast-result-docs-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/soothfast-results
+          if-no-files-found: ignore
+
+  # The site build when a `site_run` hook reads the spec jobs' builds. It
+  # waits for them and for the docs job's merged baseline, and the docs check
+  # waits for neither.
+  site:
+    name: site
+    needs: [plan, docs, check-docs]
+    if: ${{ !cancelled() && github.event_name != 'schedule' && needs.plan.outputs.site_job == 'true' }}
+    runs-on: ${{ fromJSON(needs.plan.outputs.runs_on) }}
+    permissions:
+      contents: read
+    steps:
+      - uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          repository: Verdenroz/soothfast
+          ref: ${{ inputs.soothfast_ref }}
+          path: .soothfast-action
+          sparse-checkout: |
+            action
+            action.yml
+            Cargo.toml
+          persist-credentials: false
+      - id: soothfast
+        uses: ./.soothfast-action/action/install
+      - name: Install the pinned rustdoc toolchain
+        run: ./.soothfast-action/action/rustdoc-toolchain.sh
+      - name: Download the built stores
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: soothfast-store-rustdoc
+          path: ${{ runner.temp }}/store-in
+      - name: Unpack the built stores
+        id: store
+        run: |
+          if [ -f "$RUNNER_TEMP/store-in/store.tar" ]; then
+            mkdir -p .soothfast
+            tar -xf "$RUNNER_TEMP/store-in/store.tar" -C .soothfast
+            echo "CARGO_INCREMENTAL=0" >>"$GITHUB_ENV"
+            echo "hit=true" >>"$GITHUB_OUTPUT"
+          fi
+      # Without the built stores, the docs job's rustdoc cache and the rustdoc
+      # target, read only.
+      - if: steps.store.outputs.hit != 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rustdoc
+          save-if: "false"
+      - name: Name the docs job's rustdoc cache
+        if: steps.store.outputs.hit != 'true'
+        id: rustdoc-key
+        env:
+          RUNNER_OS_NAME: ${{ runner.os }}
+          RUNNER_ARCH_NAME: ${{ runner.arch }}
+        run: echo "prefix=soothfast-rustdoc-docs--${RUNNER_OS_NAME}-${RUNNER_ARCH_NAME}" >>"$GITHUB_OUTPUT"
+      - name: Restore the docs job's rustdoc JSON
+        if: steps.store.outputs.hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .soothfast/rustdoc
+          key: ${{ steps.rustdoc-key.outputs.prefix }}-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            ${{ steps.rustdoc-key.outputs.prefix }}-${{ github.ref_name }}-
+            ${{ steps.rustdoc-key.outputs.prefix }}-${{ github.event.pull_request.base.ref || github.ref_name }}-
+            ${{ steps.rustdoc-key.outputs.prefix }}-${{ github.event.repository.default_branch }}-
+      # The hook reads the executables and rustdoc JSON the spec jobs built,
+      # so this job compiles neither again.
+      - name: Download the spec jobs' builds
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: soothfast-store-spec-*
+          path: ${{ runner.temp }}/spec-stores
+      - name: Download the bench build
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: soothfast-store-bench
+          path: ${{ runner.temp }}/spec-stores/bench
+      # The executable store is keyed by the compiler, and the spec and bench jobs build on stable.
+      - name: Merge the spec and bench builds
+        id: spec-stores
+        env:
+          CLI: ${{ steps.soothfast.outputs.bin }}
+        run: |
+          shopt -s nullglob globstar
+          for tar in "$RUNNER_TEMP"/spec-stores/**/store.tar; do
+            dir=$(mktemp -d)
+            tar -xf "$tar" -C "$dir"
+            "$CLI" cache merge --from "$dir"
+            rm -rf "$dir"
+            hit=true
+          done
+          if [ "${hit:-}" = true ]; then
+            rustup toolchain install stable --profile minimal
+            echo "hit=true" >>"$GITHUB_OUTPUT"
+          fi
+      # The docs job's merged baseline, so the pages carry the run's measured
+      # numbers. A re-run of this job alone finds it under an earlier attempt.
+      - name: Download the merged baseline
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: soothfast-docs-head-attempt-*
+          path: ${{ runner.temp }}/docs-head
+      - name: Keep the latest attempt's baseline
+        run: |
+          ./.soothfast-action/action/latest-attempt.sh "$RUNNER_TEMP/docs-head"
+          # A lone artifact lands in the path itself, several in a directory each.
+          shopt -s nullglob
+          for head in "$RUNNER_TEMP"/docs-head/head.json "$RUNNER_TEMP"/docs-head/*/head.json; do
+            mkdir -p .soothfast/baselines
+            cp "$head" .soothfast/baselines/head.json
+          done
+      # Like the docs job's later steps, these follow a passing docs check.
+      - name: Append the trend point
+        if: >-
+          needs.docs.result == 'success'
+          && needs.plan.outputs.trend_url != '' && github.event_name == 'push'
+          && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          TREND_URL: ${{ needs.plan.outputs.trend_url }}
+          CLI: ${{ steps.soothfast.outputs.bin }}
+        run: ./.soothfast-action/action/trend-series.sh
+      - name: Build the site
+        if: ${{ !cancelled() }}
+        env:
+          SPEC_BUILDS: ${{ steps.spec-stores.outputs.hit }}
+        run: |
+          # The compiler and CARGO_INCREMENTAL the spec and bench jobs built under, which the store keys name.
+          if [ "$SPEC_BUILDS" = true ]; then
+            export RUSTUP_TOOLCHAIN=stable CARGO_INCREMENTAL=0
+          fi
+          cargo soothfast ci site --out "$RUNNER_TEMP/soothfast-site"
+      # pages.yml publishes this artifact.
+      - name: Upload the site
+        if: >-
+          needs.docs.result == 'success'
+          && needs.plan.outputs.site_deploy == 'true' && github.event_name == 'push'
+          && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: ${{ runner.temp }}/soothfast-site
+      - name: Upload the site result
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: soothfast-result-site-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/soothfast-results
           if-no-files-found: ignore
 
@@ -1192,7 +1351,7 @@ jobs:
             && needs.plan.outputs.generated != 'true' }}
           regen: ${{ inputs.bot }}
 
-  # The spec checks a `site_run` hook reads, split out so the docs job waits
+  # The spec checks a `site_run` hook reads, split out so the site job waits
   # for these and not for every check.
   check-docs:
     name: ${{ matrix.slug }}
@@ -1235,7 +1394,7 @@ jobs:
 
   verdict:
     name: verdict
-    needs: [plan, test, test-projects, build-bench, gate-rust, gate, docs, check, check-docs]
+    needs: [plan, test, test-projects, build-bench, gate-rust, gate, docs, site, check, check-docs]
     if: always() && github.event_name == 'pull_request'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
     environment: soothfast-bot

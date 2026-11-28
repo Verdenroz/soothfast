@@ -1,9 +1,9 @@
 name: soothfast-pages
 
-# Publishes the Pages artifact the docs job of run.yml uploaded earlier in
-# the same run. A caller invokes it only when `[ci] pages = true`, so no
-# other caller has to grant `pages: write`. `cargo soothfast init` writes
-# the call.
+# Publishes the Pages artifact the docs or site job of run.yml uploaded
+# earlier in the same run. A caller invokes it only when
+# `[ci] pages = true`, so no other caller has to grant `pages: write`.
+# `cargo soothfast init` writes the call.
 on:
   workflow_call:
 
