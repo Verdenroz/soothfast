@@ -539,6 +539,25 @@ fn every_package_carried_merges_with_no_leg() {
 }
 
 #[test]
+fn a_carried_import_never_supplies_noise_or_build() {
+    let import = json!({
+        "version": 1,
+        "carried": [],
+        "imported": "node",
+        "items": { "node::t": item() },
+        "noise_pct": 9.0,
+        "build": {"secs": 1},
+    });
+    let files = [
+        ("import-node.json".to_string(), import),
+        carried_file("core", "core::a"),
+    ];
+    let merged = merge(&files, 3, &["core".to_string()]).unwrap();
+    assert_eq!(merged["noise_pct"], 2.0);
+    assert!(merged.get("build").is_none());
+}
+
+#[test]
 fn a_carried_item_a_leg_also_holds_is_corrupt() {
     let mut files = vec![shard_file(1)];
     files.push(carried_file("cli", &owned_by(1, 3)));

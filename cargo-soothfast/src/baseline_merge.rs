@@ -21,8 +21,9 @@ const SHARD_KEY: &str = "shard";
 /// Every item each package's bench binary lists, whichever shard owns it.
 pub const LISTED_KEY: &str = "listed";
 /// The packages a carried file holds the items of (none for an import), taken
-/// from a stored pass instead of a gate leg of this run. It adds items, owners and assertions;
-/// its `noise_pct` and `build` count only when no gate leg is present.
+/// from a stored pass instead of a gate leg of this run. It adds items, owners
+/// and assertions; a Rust one's `noise_pct` and `build` count only when no
+/// gate leg is present, and an import's never do.
 pub const CARRIED_KEY: &str = "carried";
 /// The import prefix of an import gate's file, which is no shard of the gate.
 pub const IMPORTED_KEY: &str = "imported";
@@ -315,8 +316,10 @@ fn merge_on(
                 .as_array()
                 .and_then(|p| p.iter().map(Value::as_str).collect::<Option<Vec<_>>>())
                 .ok_or_else(|| corrupt(label, "`carried` is not a list of packages".into()))?;
+            if !packages.is_empty() {
+                carried_meta.push(doc);
+            }
             carried.extend(packages);
-            carried_meta.push(doc);
         } else if is_rust(doc) {
             let shard = match doc.get(SHARD_KEY) {
                 None => Shard { index: 1, count: 1 },
