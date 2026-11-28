@@ -16,6 +16,7 @@
 
 ### ⚡ Performance
 
+- ci: Carry a gate on its own key under docs (#549)
 - ci: Stop the docs check waiting on spec (#546)
 
 
