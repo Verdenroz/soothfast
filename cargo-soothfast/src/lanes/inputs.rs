@@ -154,8 +154,7 @@ impl<'a> Inputs<'a> {
         if closure.is_empty() || self.rust_stable.is_empty() {
             return None;
         }
-        let lock = id
-            .starts_with("rust:")
+        let lock = (id.starts_with("rust:") && self.lock_by_entries())
             .then(|| closure_digest(self.lock.as_ref()?, &closure))
             .flatten();
         let salt = [format!("stable={}", self.rust_stable)]
@@ -199,6 +198,15 @@ impl<'a> Inputs<'a> {
         !is_scratch(Path::new(file))
             && (self.ci_inputs.iter().any(|g| glob::matches(g, file))
                 || (!digested && lane.reads.iter().any(|r| self.read_by(r, file))))
+    }
+
+    /// Whether a Rust lane may read `Cargo.lock` by its entries: only when
+    /// the lock reaches every package as a build-wide file, as test selection
+    /// narrows it, and not as a declared input or not at all.
+    fn lock_by_entries(&self) -> bool {
+        let pkgs = self.graph.as_ref().map_or(&[][..], Graph::packages);
+        !self.test.inputs.iter().any(|g| glob::matches(g, LOCK_FILE))
+            && classify(pkgs, &self.test, LOCK_FILE) == Scope::Workspace
     }
 
     /// What a lane whose fingerprint digests its `Cargo.lock` entries adds to
@@ -390,6 +398,30 @@ mod tests {
         assert_ne!(docs, locked(&repo, "docs:app", "app"));
         repo.write(LOCK_FILE, &lock_text("1.0.1", "4.1.0"));
         assert_ne!(app, locked(&repo, "rust:app", "app"));
+    }
+
+    #[test]
+    fn a_declared_or_ignored_lock_is_not_read_by_its_entries() {
+        let repo = repo("lane-fp-lock-declared");
+        repo.write(LOCK_FILE, &lock_text("1.0.0", "4.0.0"));
+        let files = Files::read(&repo.root).unwrap();
+        let head = || Some(Lock::parse(&lock_text("1.0.0", "4.0.0")).unwrap());
+        let lane = |test: TestConfig| {
+            let inputs = inputs(files.ids(), &repo.root, test).with_lock(head());
+            let lane = inputs.rust("rust:app", "app").unwrap();
+            (lane.lock.is_some(), inputs.reads(&lane, LOCK_FILE))
+        };
+        assert_eq!(lane(TestConfig::default()), (true, false));
+        let declared = TestConfig {
+            inputs: vec![LOCK_FILE.into()],
+            ..TestConfig::default()
+        };
+        assert_eq!(lane(declared), (false, true));
+        let ignored = TestConfig {
+            ignore: vec![LOCK_FILE.into()],
+            ..TestConfig::default()
+        };
+        assert_eq!(lane(ignored), (false, false));
     }
 
     #[test]
