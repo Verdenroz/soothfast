@@ -179,3 +179,10 @@ fn a_member_with_no_entry_has_no_closure() {
     let changed = Lock::changed(&base, &base).unwrap();
     assert_eq!(Lock::reaches(&base, &base, "gone", &changed), None);
 }
+
+#[test]
+fn the_closure_digest_is_pinned() {
+    let lock = workspace("1.0.0", "4.0.0");
+    let digest = lock.digest(&lock.closure("app").unwrap());
+    assert_eq!(digest, "bc6ac9174234979e");
+}
