@@ -71,6 +71,18 @@ pub(super) fn resolves(lane: &str, baseline: &Value, claims: &[Claim]) -> bool {
     })
 }
 
+/// Whether a claim reads the walltime of an item the lane accounts for. A
+/// stored walltime may come from another runner CPU than the claim's bound
+/// was set on, so such a gate is measured fresh.
+pub(super) fn walltime_claimed(lane: &str, baseline: &Value, claims: &[Claim]) -> bool {
+    let entries = unmeasured::read(baseline).unwrap_or_default();
+    claims.iter().any(|claim| {
+        std::iter::once((&claim.item, &claim.backend))
+            .chain(claim.minus.iter().map(|m| (&m.item, &m.backend)))
+            .any(|(item, backend)| backend == "walltime" && owns(lane, baseline, &entries, item))
+    })
+}
+
 /// Whether a package of `running` lists an item the slice `baseline` holds,
 /// so its fresh leg would hold the item too.
 pub(super) fn listed_by(baseline: &Value, running: &BTreeSet<&str>) -> bool {

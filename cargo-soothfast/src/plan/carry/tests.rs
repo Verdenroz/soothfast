@@ -404,10 +404,6 @@ fn a_gate_tied_by_a_claim_to_a_gate_that_runs_runs_too() {
             "core::a.perfcnt.instructions - buildcost::x.perfcnt.instructions < 10",
             true,
         ),
-        (
-            "node::t.walltime.p99_ns - core::a.perfcnt.instructions < 10",
-            true,
-        ),
     ] {
         repo.write("docs/page.md", &claim(expr));
         let mut p = documented(&[]);
@@ -465,6 +461,31 @@ fn carried_gates_a_claim_ties_must_come_from_one_stored_run() {
     pull(&mut p, &repo, &store, None, &["docs/page.md"]);
     assert!(!p.carries("rust:core") && !p.carries("rust:cli"));
     assert!(p.carries("import:node"));
+}
+
+#[test]
+fn a_gate_with_a_walltime_claim_runs_while_the_docs_job_does() {
+    let repo = repo("carry-walltime");
+    let baselines = |lane: &str| {
+        let mut b = measured(lane)?;
+        if lane == "rust:core" {
+            b["items"]["core::a"]["walltime"] = json!({"p99_ns": 5});
+        }
+        Some(b)
+    };
+    let p = documented(&[]);
+    let (_dir, store) = pass_all_with(&p, &repo, None, &baselines);
+    for (expr, core, node) in [
+        ("core::a.walltime.p99_ns < 10", false, true),
+        ("node::t.walltime.p99_ns < 10", true, false),
+        ("core::a.perfcnt.instructions < 10", true, true),
+    ] {
+        repo.write("docs/page.md", &claim(expr));
+        let mut p = documented(&[]);
+        pull(&mut p, &repo, &store, None, &["docs/page.md"]);
+        assert_eq!(p.carries("rust:core"), core, "{expr}");
+        assert_eq!(p.carries("import:node"), node, "{expr}");
+    }
 }
 
 #[test]

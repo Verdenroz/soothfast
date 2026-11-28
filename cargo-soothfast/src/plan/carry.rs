@@ -172,7 +172,8 @@ impl Plan {
 
     /// A gate lane carries on its own key. While the docs job still runs, it
     /// also needs a stored baseline that measures every claim of its items,
-    /// and no claim may subtract its numbers from a lane that runs.
+    /// no claim may read its walltime, and none may subtract its numbers from
+    /// a lane that runs.
     fn decide(
         &mut self,
         inputs: &Inputs,
@@ -215,7 +216,10 @@ impl Plan {
                 let baseline = match (docs_runs && gate, pass.baseline) {
                     (false, _) => None,
                     (true, Some(b))
-                        if claims.is_some_and(|c| coverage::resolves(&u.lane.id, &b, c)) =>
+                        if claims.is_some_and(|c| {
+                            coverage::resolves(&u.lane.id, &b, c)
+                                && !coverage::walltime_claimed(&u.lane.id, &b, c)
+                        }) =>
                     {
                         Some(b)
                     }
