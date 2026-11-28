@@ -171,10 +171,26 @@ owns every file no nested member owns, so with a root package a change to
 <code>ignore</code> covers those paths.</p>
 <p>These select every package:</p>
 <ul>
-<li>a change to <code>Cargo.lock</code>, <code>rust-toolchain(.toml)</code>, <code>.cargo/config(.toml)</code> or the root <code>Cargo.toml</code>;</li>
+<li>a change to <code>rust-toolchain(.toml)</code>, <code>.cargo/config(.toml)</code> or the root <code>Cargo.toml</code>;</li>
 <li>a change to any file outside every package directory;</li>
 <li>a change to a file an <code>inputs</code> glob matches (below).</li>
 </ul>
+<p>A change to <code>Cargo.lock</code> selects only the packages it reaches, and their
+dependents. The lock is cargo's resolve over every feature, target and
+dependency kind, so the entries a member's own entry reaches, through
+build-dependencies and proc-macros too, are every dependency any build of
+it resolves. A build script or test that reads the lock as a file, such as
+one using <code>shadow-rs</code>, <code>vergen</code> or <code>include_str!(&quot;../Cargo.lock&quot;)</code>, reads
+all of it: list the lock in that package's <code>[test.packages.NAME] files</code>
+(<code>../Cargo.lock</code> from a nested member), and any change to the lock selects
+it and its dependents. Otherwise a package is selected when one of those entries changed, at the merge-base or
+at head, so a dependency the change dropped still counts. Every package is
+still selected, with the reason printed, when either side's lock does not
+parse or is missing, when its <code>version</code> or a table outside its packages
+changed, or when a package has no entry on one side, as a new member does.
+An entry that moved to another source, such as a git dependency's new
+commit, counts as changed for the packages that read it. Listing <code>Cargo.lock</code> under <code>inputs</code> makes
+any change to it select every package.</p>
 <p>The <code>[test]</code> section of <code>soothfast.toml</code> tunes this:</p>
 <figure class="code"><figcaption class="code-bar"><span class="code-lang">toml</span><button class="code-copy" type="button" data-copy>Copy</button></figcaption><pre><code><span class="tok-kw">[test]</span>
 <span class="tok-ty">ignore </span>=<span class="tok-str"> [&quot;docs/**&quot;, &quot;*.md&quot;]        # changes here select nothing</span>
