@@ -47,8 +47,12 @@ These select every package:
 A change to `Cargo.lock` selects only the packages it reaches, and their
 dependents. The lock is cargo's resolve over every feature, target and
 dependency kind, so the entries a member's own entry reaches, through
-build-dependencies and proc-macros too, are all any build of it reads. A
-package is selected when one of those entries changed, at the merge-base or
+build-dependencies and proc-macros too, are every dependency any build of
+it resolves. A build script or test that reads the lock as a file, such as
+one using `shadow-rs`, `vergen` or `include_str!("../Cargo.lock")`, reads
+all of it: list the lock in that package's `[test.packages.NAME] files`
+(`../Cargo.lock` from a nested member), and any change to the lock selects
+it and its dependents. Otherwise a package is selected when one of those entries changed, at the merge-base or
 at head, so a dependency the change dropped still counts. Every package is
 still selected, with the reason printed, when either side's lock does not
 parse or is missing, when its `version` or a table outside its packages

@@ -3,7 +3,9 @@
 //!
 //! The lock is cargo's resolve over every feature, target and dependency
 //! kind, so the entries reachable from a member's own entry are a superset of
-//! what any build of that member reads. Only the subset of the format cargo
+//! the dependencies any build of that member resolves. A build script or test
+//! that reads the lock as a file reads all of it, which a package declares
+//! with a `files` claim on it. Only the subset of the format cargo
 //! writes is read: anything else is a parse failure, and the caller then
 //! treats the whole file as changed.
 

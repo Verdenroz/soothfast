@@ -14,7 +14,7 @@ use crate::runcache::hashed;
 use crate::store::is_scratch;
 use crate::test::config::TestConfig;
 use crate::test::project::{Pins, toolchain_for};
-use crate::test::select::{Scope, reach};
+use crate::test::select::{Scope, claims_lock, reach};
 use crate::{binstore, glob};
 
 /// The lock file a `rust:` lane reads by its entries.
@@ -152,7 +152,7 @@ impl<'a> Inputs<'a> {
         if closure.is_empty() || self.rust_stable.is_empty() {
             return None;
         }
-        let lock = (id.starts_with("rust:") && self.lock_by_entries())
+        let lock = (id.starts_with("rust:") && self.lock_by_entries(&closure))
             .then(|| closure_digest(self.lock.as_ref()?, &closure))
             .flatten();
         let salt = [format!("stable={}", self.rust_stable)]
@@ -200,11 +200,15 @@ impl<'a> Inputs<'a> {
 
     /// Whether a Rust lane may read `Cargo.lock` by its entries: only when
     /// the lock reaches every package as a build-wide file, as test selection
-    /// narrows it, and not as a declared input or not at all.
-    fn lock_by_entries(&self) -> bool {
+    /// narrows it, not as a declared input or not at all, and no package of
+    /// `closure` claims the lock as a file it reads.
+    fn lock_by_entries(&self, closure: &BTreeSet<String>) -> bool {
         let pkgs = self.graph.as_ref().map_or(&[][..], Graph::packages);
         !self.test.inputs.iter().any(|g| glob::matches(g, LOCK_FILE))
             && reach(pkgs, &self.test, LOCK_FILE) == Scope::Workspace
+            && !pkgs
+                .iter()
+                .any(|p| closure.contains(&p.name) && claims_lock(&self.test, p))
     }
 
     /// What a lane whose fingerprint digests its `Cargo.lock` entries adds to
@@ -420,6 +424,25 @@ mod tests {
             ..TestConfig::default()
         };
         assert_eq!(lane(ignored), (false, false));
+    }
+
+    #[test]
+    fn a_lane_whose_package_claims_the_lock_reads_it_whole() {
+        let repo = repo("lane-fp-lock-claimed");
+        repo.write(LOCK_FILE, &lock_text("1.0.0", "4.0.0"));
+        let files = Files::read(&repo.root).unwrap();
+        let mut test = TestConfig::default();
+        test.packages.insert(
+            "fixtures".into(),
+            AllowList {
+                header: String::new(),
+                files: vec!["src/**".into(), "../Cargo.lock".into()],
+            },
+        );
+        let head = Some(Lock::parse(&lock_text("1.0.0", "4.0.0")).unwrap());
+        let inputs = inputs(files.ids(), &repo.root, test).with_lock(head);
+        let app = inputs.rust("rust:app", "app").unwrap();
+        assert!(app.lock.is_none() && inputs.reads(&app, LOCK_FILE));
     }
 
     #[test]

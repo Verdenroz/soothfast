@@ -160,6 +160,15 @@ fn claims(cfg: &TestConfig, pkg: &Package, rel: &str) -> bool {
         .is_some_and(|list| matches_any(&list.files, rel))
 }
 
+/// Whether `pkg`'s `files` claim lists the workspace `Cargo.lock`, which a
+/// build script or test of it reads as a file (`../Cargo.lock` from a nested
+/// member), so any change to the lock reaches it.
+pub fn claims_lock(cfg: &TestConfig, pkg: &Package) -> bool {
+    let depth = pkg.dir.split('/').filter(|s| !s.is_empty()).count();
+    let rel = format!("{}{LOCK_FILE}", "../".repeat(depth));
+    claims(cfg, pkg, &rel)
+}
+
 /// Select the packages `changed` (root-relative paths) can affect, a
 /// changed `Cargo.lock` reaching every package.
 #[cfg(test)]
@@ -172,8 +181,9 @@ pub fn select(pkgs: &[Package], changed: &BTreeSet<String>, cfg: &TestConfig) ->
     )
 }
 
-/// [`select`], a changed `Cargo.lock` reaching the packages whose resolved
-/// closure, on either side, holds a changed entry. Every package is selected
+/// Like `select`, a changed `Cargo.lock` reaching the packages whose resolved
+/// closure, on either side, holds a changed entry, or whose `files` claim
+/// lists the lock. Every package is selected
 /// when `lock` says why, or a package has no entry on one side.
 pub fn select_locked(
     pkgs: &[Package],
@@ -190,6 +200,10 @@ pub fn select_locked(
                     Err(why) => return everything(pkgs, &format!("{LOCK_FILE}: {why}")),
                 };
                 for pkg in pkgs {
+                    if claims_lock(cfg, pkg) {
+                        direct.insert(pkg.name.as_str());
+                        continue;
+                    }
                     match change.reaches(&pkg.name) {
                         Some(true) => {
                             direct.insert(pkg.name.as_str());
@@ -696,6 +710,23 @@ mod tests {
             &Err("the head lock does not parse".into()),
         );
         assert!(sel.everything_because.unwrap().contains("does not parse"));
+    }
+
+    #[test]
+    fn a_package_that_claims_the_lock_is_selected_on_any_lock_change() {
+        let mut cfg = TestConfig::default();
+        allow(&mut cfg, "core", &["src/**", "../Cargo.lock"]);
+        let clap = lock_change(
+            &versions("1.0.0", "1.0.0", "4.0.0"),
+            &versions("1.0.0", "1.0.0", "4.1.0"),
+        );
+        let sel = select_locked(&rooted(), &files(&["Cargo.lock"]), &cfg, &clap);
+        assert_eq!(names(&sel), ["app", "core", "tool"]);
+        assert_eq!(sel.everything_because, None);
+        let mut root = TestConfig::default();
+        allow(&mut root, "app", &["src/**", "Cargo.lock"]);
+        let sel = select_locked(&rooted(), &files(&["Cargo.lock"]), &root, &clap);
+        assert_eq!(names(&sel), ["app", "tool"]);
     }
 
     #[test]
