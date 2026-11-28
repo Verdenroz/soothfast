@@ -1151,9 +1151,10 @@ A markdown-only pull request therefore carries the gates only when no Rust
 lane reads the markdown. A file no package owns, root markdown included, is
 an input of every Rust lane unless `[test] ignore` lists it, so list it.
 
-The lane store is scoped per ref, and a carried baseline never crosses refs:
-a pull request restores only its own ref's passes, its base's and the default
-branch's, and where a key exists in both the base's copy wins.
+The lane store is scoped per ref, so a carried baseline flows only from the
+base or default branch into a pull request, never from one pull request to
+another: a pull request restores only its own ref's passes, its base's and the
+default branch's, and where a key exists in both the base's copy wins.
 
 Tests are not lanes: they keep their own stored passes.
 
