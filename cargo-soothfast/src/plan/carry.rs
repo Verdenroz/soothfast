@@ -251,7 +251,16 @@ impl Plan {
                 .iter()
                 .filter_map(|c| Some((c.lane.as_str(), c.baseline.as_ref()?, c.run.as_str())))
                 .collect();
-            let mut out = coverage::tied_to_fresh(&gates, claims);
+            let imports = self
+                .projects
+                .iter()
+                .zip(names(&self.projects))
+                .any(|(p, name)| p.bench.is_some() && !self.carries(&format!("import:{name}")));
+            let fresh = coverage::Running {
+                packages: running.clone(),
+                imports,
+            };
+            let mut out = coverage::tied_to_fresh(&gates, &fresh, claims);
             out.extend(
                 gates
                     .iter()

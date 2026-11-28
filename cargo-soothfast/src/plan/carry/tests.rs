@@ -401,6 +401,10 @@ fn a_gate_tied_by_a_claim_to_a_gate_that_runs_runs_too() {
             true,
         ),
         (
+            "core::a.perfcnt.instructions - buildcost::x.perfcnt.instructions < 10",
+            true,
+        ),
+        (
             "node::t.walltime.p99_ns - core::a.perfcnt.instructions < 10",
             true,
         ),

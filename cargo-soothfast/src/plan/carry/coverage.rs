@@ -88,11 +88,34 @@ pub(super) fn listed_by(baseline: &Value, running: &BTreeSet<&str>) -> bool {
 /// baseline and the run that stored it.
 pub(super) type Gate<'a> = (&'a str, &'a Value, &'a str);
 
+/// The gates that run here: their packages, and whether an import does,
+/// whose items' prefix the plan cannot tell.
+pub(super) struct Running<'a> {
+    pub packages: BTreeSet<&'a str>,
+    pub imports: bool,
+}
+
+impl Running<'_> {
+    /// Whether a gate that runs here may measure `item`.
+    fn may_measure(&self, item: &str) -> bool {
+        self.imports
+            || self
+                .packages
+                .iter()
+                .any(|p| p.replace('-', "_") == invoke::id_pkg(item))
+    }
+}
+
 /// The lanes of `carried` that must run after all: a claim subtracting one
 /// item from another reads both from one run, so a carried lane it ties to a
-/// lane that runs here, or to a carried lane of another stored run, runs too.
-/// A lane whose unmeasured list does not read runs, as [`resolves`] has it.
-pub(super) fn tied_to_fresh(carried: &[Gate], claims: &[Claim]) -> BTreeSet<String> {
+/// gate of `running` that may measure the other item, or to a carried lane of
+/// another stored run, runs too. An item nothing measures ties nothing. A
+/// lane whose unmeasured list does not read runs, as [`resolves`] has it.
+pub(super) fn tied_to_fresh(
+    carried: &[Gate],
+    running: &Running,
+    claims: &[Claim],
+) -> BTreeSet<String> {
     let mut dropped = BTreeSet::new();
     let mut lanes: Vec<(&str, &Value, &str, Vec<Unmeasured>)> = Vec::new();
     for (lane, b, run) in carried {
@@ -113,10 +136,17 @@ pub(super) fn tied_to_fresh(carried: &[Gate], claims: &[Claim]) -> BTreeSet<Stri
         let mut more = BTreeSet::new();
         for claim in claims.iter().filter(|c| c.minus.is_some()) {
             let items = std::iter::once(&claim.item).chain(claim.minus.iter().map(|m| &m.item));
-            let owners: Vec<Option<(String, &str)>> = items.map(|i| owner(i)).collect();
-            let runs: BTreeSet<&str> = owners.iter().flatten().map(|(_, run)| *run).collect();
-            if owners.iter().any(Option::is_none) || runs.len() > 1 {
-                more.extend(owners.into_iter().flatten().map(|(lane, _)| lane));
+            let mut fresh = false;
+            let owners: Vec<(String, &str)> = items
+                .filter_map(|i| {
+                    let found = owner(i);
+                    fresh |= found.is_none() && running.may_measure(i);
+                    found
+                })
+                .collect();
+            let runs: BTreeSet<&str> = owners.iter().map(|(_, run)| *run).collect();
+            if fresh || runs.len() > 1 {
+                more.extend(owners.into_iter().map(|(lane, _)| lane));
             }
         }
         if more.is_empty() {
@@ -136,7 +166,11 @@ mod tests {
         let good = json!({"owners": {"core": ["core::a"]}, "items": {"core::a": {}}});
         let bad = json!({"owners": {"cli": ["cli::x"]}, "unmeasured": [{"package": 1}]});
         let carried = [("rust:core", &good, "1"), ("rust:cli", &bad, "1")];
-        let dropped = tied_to_fresh(&carried, &[]);
+        let running = Running {
+            packages: BTreeSet::new(),
+            imports: false,
+        };
+        let dropped = tied_to_fresh(&carried, &running, &[]);
         assert_eq!(dropped, BTreeSet::from(["rust:cli".to_string()]));
     }
 }
