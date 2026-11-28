@@ -237,3 +237,22 @@ fn a_workspace_below_the_top_level_reads_its_own_lock_on_both_sides() {
     let change = LockChange::read(&repo.root.join("ws"), &base).unwrap();
     assert_eq!(change.reaches("core"), Some(true));
 }
+
+#[test]
+fn one_version_from_two_sources_that_stays_put_is_narrowed() {
+    let git = "git+https://example.com/serde?branch=main#aaa";
+    let with = |clap: &str| {
+        Lock::parse(&lock(&[
+            ("cli", "0.1.0", None, &["clap"]),
+            ("clap", clap, Some(CRATES), &[]),
+            ("core", "0.1.0", None, &[&format!("serde 1.0.0 ({CRATES})")]),
+            ("serde", "1.0.0", Some(CRATES), &[]),
+            ("serde", "1.0.0", Some(git), &[]),
+            ("tool", "0.1.0", None, &[&format!("serde 1.0.0 ({git})")]),
+        ]))
+        .unwrap()
+    };
+    let (base, head) = (with("4.0.0"), with("4.1.0"));
+    assert!(reaches(&base, &head, "cli"));
+    assert!(!reaches(&base, &head, "core"));
+}
