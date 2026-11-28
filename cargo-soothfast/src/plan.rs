@@ -359,9 +359,10 @@ impl Plan {
         self.docs && self.checks.iter().any(|c| c.kind == "site")
     }
 
-    /// Whether the docs job waits for the spec jobs. Only a `site_run` hook
-    /// on the site build reads their builds; `docs check` never does.
-    fn docs_reads_specs(&self) -> bool {
+    /// Whether the site builds in a job of its own after the spec jobs. Only
+    /// a `site_run` hook reads their builds; `docs check` never does, so the
+    /// docs job does not wait for them.
+    fn site_job(&self) -> bool {
         self.site_in_docs() && self.site_hook && !self.carries("docs")
     }
 
@@ -377,16 +378,16 @@ impl Plan {
         checks::matrix(checks, self.graph.as_ref(), &self.group)
     }
 
-    /// The checks the docs job waits for.
-    fn docs_checks(&self) -> impl Iterator<Item = &Check> {
-        let reads = self.docs_reads_specs();
+    /// The checks the site job waits for.
+    fn site_checks(&self) -> impl Iterator<Item = &Check> {
+        let reads = self.site_job();
         self.pending_checks()
             .filter(move |c| reads && c.kind == "spec")
     }
 
-    /// The checks that get a job of their own, apart from the docs job's.
+    /// The checks that get a job of their own, apart from the site job's.
     fn matrix_checks(&self) -> impl Iterator<Item = &Check> {
-        let reads = self.docs_reads_specs();
+        let reads = self.site_job();
         self.pending_checks()
             .filter(move |c| !(reads && c.kind == "spec"))
     }
@@ -561,7 +562,7 @@ impl Plan {
         let packages = self.packages().join(" ");
         let tests = self.test_matrix();
         format!(
-            "matrix={}\nprojects={}\nrust={}\ntest={}\npackages={packages}\ndocs={}\ndocs_package={docs_package}\ndocs_binds_rust={}\ntest_matrix={}\ntest_projects={}\ntest_all={}\ntest_expect={}\nshards={}\nruns_on={}\nlanding={}\nchecks={}\nchecks_any={}\nchecks_docs={}\nchecks_docs_any={}\nchecks_expect={}\nsite_in_docs={}\nsite_deploy={}\ntrend_url={}\n",
+            "matrix={}\nprojects={}\nrust={}\ntest={}\npackages={packages}\ndocs={}\ndocs_package={docs_package}\ndocs_binds_rust={}\ntest_matrix={}\ntest_projects={}\ntest_all={}\ntest_expect={}\nshards={}\nruns_on={}\nlanding={}\nchecks={}\nchecks_any={}\nchecks_docs={}\nchecks_docs_any={}\nchecks_expect={}\nsite_in_docs={}\nsite_job={}\nsite_deploy={}\ntrend_url={}\n",
             self.matrix(false),
             !self.matrix(false)["include"]
                 .as_array()
@@ -579,14 +580,15 @@ impl Plan {
             self.landing,
             self.check_matrix(self.matrix_checks()),
             self.matrix_checks().next().is_some(),
-            self.check_matrix(self.docs_checks()),
-            self.docs_checks().next().is_some(),
+            self.check_matrix(self.site_checks()),
+            self.site_checks().next().is_some(),
             self.checks
                 .iter()
                 .map(Check::name)
                 .collect::<Vec<_>>()
                 .join(" "),
-            self.site_in_docs() && !self.carries("docs"),
+            self.site_in_docs() && !self.carries("docs") && !self.site_job(),
+            self.site_job(),
             self.site_deploy(),
             self.trend_url
                 .as_deref()
@@ -753,7 +755,7 @@ pub(in crate::plan) mod tests {
         assert_eq!(matrix["include"].as_array().unwrap().len(), 1);
         let pure = plan(None, vec![]).outputs();
         assert!(pure.contains("projects=false\nrust=false\n"), "{pure}");
-        let checks = "checks={\"include\":[]}\nchecks_any=false\nchecks_docs={\"include\":[]}\nchecks_docs_any=false\nchecks_expect=\nsite_in_docs=false\nsite_deploy=false\ntrend_url=\n";
+        let checks = "checks={\"include\":[]}\nchecks_any=false\nchecks_docs={\"include\":[]}\nchecks_docs_any=false\nchecks_expect=\nsite_in_docs=false\nsite_job=false\nsite_deploy=false\ntrend_url=\n";
         assert!(pure.ends_with(checks), "{pure}");
     }
 
@@ -771,12 +773,12 @@ pub(in crate::plan) mod tests {
         p.docs = true;
         p.pages = true;
         let with_docs = p.outputs();
-        let moved = "checks={\"include\":[]}\nchecks_any=false\nchecks_docs={\"include\":[]}\nchecks_docs_any=false\nchecks_expect=site\nsite_in_docs=true\nsite_deploy=true\ntrend_url=\n";
+        let moved = "checks={\"include\":[]}\nchecks_any=false\nchecks_docs={\"include\":[]}\nchecks_docs_any=false\nchecks_expect=site\nsite_in_docs=true\nsite_job=false\nsite_deploy=true\ntrend_url=\n";
         assert!(with_docs.ends_with(moved), "{with_docs}");
     }
 
     #[test]
-    fn the_docs_job_waits_for_spec_checks_only_when_a_hook_reads_them() {
+    fn a_hook_moves_the_site_to_a_job_that_waits_for_the_spec_checks() {
         let check = |kind, package: Option<&str>| Check {
             kind,
             package: package.map(String::from),
@@ -797,17 +799,19 @@ pub(in crate::plan) mod tests {
                 .map(|e| e["slug"].as_str().unwrap().to_string())
                 .collect()
         };
-        assert!(slugs(p.check_matrix(p.docs_checks())).is_empty());
+        assert!(slugs(p.check_matrix(p.site_checks())).is_empty());
         assert_eq!(
             slugs(p.check_matrix(p.matrix_checks())),
             ["spec-a", "proto-a"]
         );
         p.site_hook = true;
-        assert_eq!(slugs(p.check_matrix(p.docs_checks())), ["spec-a"]);
+        assert_eq!(slugs(p.check_matrix(p.site_checks())), ["spec-a"]);
         assert_eq!(slugs(p.check_matrix(p.matrix_checks())), ["proto-a"]);
         let out = p.outputs();
         assert!(
-            out.contains("checks_docs_any=true\nchecks_expect=site spec-a proto-a\n"),
+            out.contains(
+                "checks_docs_any=true\nchecks_expect=site spec-a proto-a\nsite_in_docs=false\nsite_job=true\n"
+            ),
             "{out}"
         );
     }
@@ -1105,7 +1109,7 @@ pub(in crate::plan) mod tests {
             "{out}"
         );
         assert!(
-            out.ends_with("landing=true\nchecks={\"include\":[]}\nchecks_any=false\nchecks_docs={\"include\":[]}\nchecks_docs_any=false\nchecks_expect=\nsite_in_docs=false\nsite_deploy=false\ntrend_url=\n"),
+            out.ends_with("landing=true\nchecks={\"include\":[]}\nchecks_any=false\nchecks_docs={\"include\":[]}\nchecks_docs_any=false\nchecks_expect=\nsite_in_docs=false\nsite_job=false\nsite_deploy=false\ntrend_url=\n"),
             "{out}"
         );
     }
