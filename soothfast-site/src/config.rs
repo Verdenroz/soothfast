@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 /// One nav group in the sidebar: a titled list of markdown pages.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct NavGroup {
     /// Group heading shown above the pages ("Guide", "API reference", ...).
     pub title: String,
@@ -20,6 +21,7 @@ pub struct NavGroup {
 /// with the full light+dark Material role set derived from each seed
 /// (see `crate::color::role_from_seed`).
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct ThemeConfig {
     /// Seed hex for `--primary` (brand/interactive color).
     pub primary: Option<String>,
@@ -43,6 +45,7 @@ impl ThemeConfig {
 
 /// The `[site]` section of `soothfast.toml`, with defaults for every field.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct SiteConfig {
     /// Site name shown in the header wordmark.
     pub name: String,
