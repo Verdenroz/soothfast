@@ -76,6 +76,7 @@ jobs:
       checks_docs_any: ${{ steps.plan.outputs.checks_docs_any }}
       checks_expect: ${{ steps.plan.outputs.checks_expect }}
       site_in_docs: ${{ steps.plan.outputs.site_in_docs }}
+      site_job: ${{ steps.plan.outputs.site_job }}
       site_deploy: ${{ steps.plan.outputs.site_deploy }}
       trend_url: ${{ steps.plan.outputs.trend_url }}
       landing: ${{ steps.plan.outputs.landing }}

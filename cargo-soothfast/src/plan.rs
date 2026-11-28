@@ -760,6 +760,23 @@ pub(in crate::plan) mod tests {
     }
 
     #[test]
+    fn run_yml_forwards_every_output_the_plan_prints() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.github/workflows/run.yml");
+        let workflow = std::fs::read_to_string(&path).unwrap();
+        let out = plan(Some(&["a"]), vec![]).outputs();
+        for key in out
+            .lines()
+            .filter_map(|l| l.split_once('=').map(|(k, _)| k))
+        {
+            let line = format!("      {key}: ${{{{ steps.plan.outputs.{key} }}}}\n");
+            assert!(
+                workflow.contains(&line),
+                "run.yml's plan job does not forward {key}"
+            );
+        }
+    }
+
+    #[test]
     fn the_docs_job_builds_the_site_when_there_is_one() {
         let site = || Check {
             kind: "site",
