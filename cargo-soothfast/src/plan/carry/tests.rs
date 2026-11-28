@@ -432,9 +432,11 @@ fn a_gate_sharing_an_item_runs_while_the_docs_job_does() {
     let p = documented(&[]);
     let (_dir, store) = pass_all_with(&p, &repo, None, &|lane| {
         let mut b = measured(lane)?;
+        if lane.starts_with("rust:") {
+            b["listers"] = json!({"core::s": ["cli", "core"]});
+        }
         if lane == "rust:core" {
             b["items"]["core::s"] = json!({"perfcnt": {"instructions": 1}});
-            b["listers"] = json!({"core::s": ["cli", "core"]});
         }
         Some(b)
     });
@@ -444,8 +446,8 @@ fn a_gate_sharing_an_item_runs_while_the_docs_job_does() {
     repo.write("docs/page.md", "2");
     let mut p = documented(&[]);
     pull(&mut p, &repo, &store, None, &["docs/page.md"]);
-    assert!(!p.carries("rust:core"));
-    assert!(p.carries("rust:cli") && p.carries("import:node"));
+    assert!(!p.carries("rust:core") && !p.carries("rust:cli"));
+    assert!(p.carries("import:node"));
 }
 
 #[test]

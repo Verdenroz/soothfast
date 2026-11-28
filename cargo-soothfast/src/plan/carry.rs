@@ -171,10 +171,11 @@ impl Plan {
     }
 
     /// A gate lane carries on its own key. While the docs job still runs, it
-    /// also needs a stored baseline that measures every claim of its items and
-    /// shares none with another package, no claim may read its walltime, and none may subtract its numbers from
-    /// an item no carried lane holds, save a `buildcost::` item or one under a
-    /// carried import's prefix.
+    /// also needs a stored baseline that measures every claim of its items
+    /// and, by the stored run's listings, lists or holds no item another
+    /// package lists. No claim may read its walltime, and none may subtract
+    /// its numbers from an item no carried lane holds, save a `buildcost::`
+    /// item or one under a carried import's prefix.
     fn decide(
         &mut self,
         inputs: &Inputs,

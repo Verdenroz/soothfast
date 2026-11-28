@@ -21,10 +21,11 @@ const SHARD_KEY: &str = "shard";
 /// Every item each package's bench binary lists, whichever shard owns it.
 pub const LISTED_KEY: &str = "listed";
 /// The packages a carried file holds the items of (none for an import), taken
-/// from a stored pass instead of a gate leg of this run. It adds items, owners
-/// and assertions; where a leg of this run holds the same item, the copy its
-/// registrant saved stands, else the carried one. A Rust one's `noise_pct` and `build` count only when no gate leg is
-/// present, and an import's never do.
+/// from a stored pass instead of a gate leg of this run. It adds items,
+/// owners and assertions; where a leg of this run holds the same item, the
+/// copy its registrant saved stands, else the carried one. A Rust one's
+/// `noise_pct` and `build` count only when no gate leg is present, and an
+/// import's never do.
 pub const CARRIED_KEY: &str = "carried";
 /// The import prefix of an import gate's file, which is no shard of the gate.
 pub const IMPORTED_KEY: &str = "imported";
@@ -465,9 +466,6 @@ fn merge_on(
     Ok(out)
 }
 
-/// The entries for the shards of `pkg` that saved nothing of it. Their items
-/// are named from the other shards' listings and owners of `pkg`, and from
-/// the `plan` the bench build listed; with none to read, no item is.
 /// Every package each item of `files` is listed by, from their owners and
 /// listings.
 fn listers(files: &[(String, Value)]) -> BTreeMap<&str, Vec<String>> {
@@ -500,6 +498,9 @@ fn fresh_wins(listers: &BTreeMap<&str, Vec<String>>, id: &str, fresh: &Value) ->
     unmeasured::registrant(id, by).is_some_and(|r| fresh["saved_by"].as_str() == Some(r.as_str()))
 }
 
+/// The entries for the shards of `pkg` that saved nothing of it. Their items
+/// are named from the other shards' listings and owners of `pkg`, and from
+/// the `plan` the bench build listed; with none to read, no item is.
 fn unaccounted(
     pkg: &str,
     shards: &BTreeMap<u64, Saved>,
