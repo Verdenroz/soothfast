@@ -1105,6 +1105,7 @@ jobs:
           name: soothfast-docs-head-attempt-${{ github.run_attempt }}
           path: .soothfast/baselines/head.json
           if-no-files-found: ignore
+          retention-days: 1
       # The site is built here because this job has the merged baseline, so
       # its pages carry the run's measured numbers. It builds even when the
       # docs check failed, so the verdict still gets a site result.
@@ -1225,13 +1226,23 @@ jobs:
             rustup toolchain install stable --profile minimal
             echo "hit=true" >>"$GITHUB_OUTPUT"
           fi
-      # The docs job's merged baseline, so the pages carry the run's measured numbers.
+      # The docs job's merged baseline, so the pages carry the run's measured
+      # numbers. A re-run of this job alone finds it under an earlier attempt.
       - name: Download the merged baseline
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: soothfast-docs-head-attempt-${{ github.run_attempt }}
-          path: .soothfast/baselines
+          pattern: soothfast-docs-head-attempt-*
+          path: ${{ runner.temp }}/docs-head
+      - name: Keep the latest attempt's baseline
+        run: |
+          ./.soothfast-action/action/latest-attempt.sh "$RUNNER_TEMP/docs-head"
+          # A lone artifact lands in the path itself, several in a directory each.
+          shopt -s nullglob
+          for head in "$RUNNER_TEMP"/docs-head/head.json "$RUNNER_TEMP"/docs-head/*/head.json; do
+            mkdir -p .soothfast/baselines
+            cp "$head" .soothfast/baselines/head.json
+          done
       # Like the docs job's later steps, these follow a passing docs check.
       - name: Append the trend point
         if: >-
@@ -1243,6 +1254,7 @@ jobs:
           CLI: ${{ steps.soothfast.outputs.bin }}
         run: ./.soothfast-action/action/trend-series.sh
       - name: Build the site
+        if: ${{ !cancelled() }}
         env:
           SPEC_BUILDS: ${{ steps.spec-stores.outputs.hit }}
         run: |
