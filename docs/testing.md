@@ -65,7 +65,9 @@ then the build-wide files, then the owning package's list.
 An `ignore` does not carve a path out of a matching `files` claim: a claim
 of `src/**` selects an ignored `src/generated/x.rs`. To exclude a generated
 directory, narrow the claim: move the directory out of the claimed glob, or
-list its sibling subdirectories instead.
+list its sibling subdirectories instead. `cargo soothfast init` and
+`init --check` warn about an `ignore` entry every file of which a package's
+claim lists, since that entry then removes nothing.
 
 `retries` (default 0) reruns each failed test binary alone, through its own
 `cargo test -p PKG --lib` (or `--bin`, `--test`, `--bench NAME`), up to that
