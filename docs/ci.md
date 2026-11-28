@@ -1117,9 +1117,11 @@ file matching `[ci] inputs`. Then, by kind:
   `rust:*` lane reads `Cargo.lock` by its entries instead: the digest of the
   entries its packages reach, so a lock change outside that closure leaves
   it carried. When the lock changed, its delta also names the merge-base's
-  digest of the same entries if that differs. A lock that does not parse,
-  or a package with no entry, falls back to the whole file, and the check
-  lanes always read the whole file. A
+  digest of the same entries if that differs, or the merge-base's whole
+  lock when that digest cannot be read. A head lock that does not parse, a
+  package with no entry, or a lock `[test] inputs` lists falls back to the
+  whole file, an ignored lock is not read, and the check lanes always read
+  the whole file. A
   `[test.packages.NAME]` allow-list does not narrow this, and `[test]
   ignore` applies as it does to tests. The jobs install a floating
   `stable`, so the plan fetches the checksum of its release manifest
