@@ -102,17 +102,17 @@ mod tests {
 
     fn workspace() -> (Vec<Package>, Features) {
         let pkgs = vec![
-            pkg("finance-query", &["serde"]),
-            pkg("server", &["finance-query"]),
-            pkg("docs-check", &[]),
+            pkg("lib", &["serde"]),
+            pkg("server", &["lib"]),
+            pkg("docs", &[]),
         ];
         let features = Features::from([
             (
-                "finance-query".into(),
+                "lib".into(),
                 BTreeSet::from(["full".into(), "polars".into()]),
             ),
             ("server".into(), BTreeSet::from(["full".into()])),
-            ("docs-check".into(), BTreeSet::new()),
+            ("docs".into(), BTreeSet::new()),
         ]);
         (pkgs, features)
     }
@@ -124,32 +124,32 @@ mod tests {
     #[test]
     fn a_docs_only_selection_drops_the_library_features() {
         let (pkgs, features) = workspace();
-        let args = argv(&["--features", "finance-query/full", "--release"]);
-        let (out, dropped) = narrow(&args, &["docs-check".into()], &pkgs, &features);
+        let args = argv(&["--features", "lib/full", "--release"]);
+        let (out, dropped) = narrow(&args, &["docs".into()], &pkgs, &features);
         assert_eq!(out, ["--release"]);
-        assert_eq!(dropped, ["finance-query/full"]);
+        assert_eq!(dropped, ["lib/full"]);
     }
 
     #[test]
     fn a_spec_for_a_selected_package_or_its_dependency_stays() {
         let (pkgs, features) = workspace();
-        let args = argv(&["--features=finance-query/full,serde/derive,docs-check/x"]);
+        let args = argv(&["--features=lib/full,serde/derive,docs/x"]);
         let (out, dropped) = narrow(&args, &["server".into()], &pkgs, &features);
-        assert_eq!(out, ["--features", "finance-query/full"]);
-        assert_eq!(dropped, ["serde/derive", "docs-check/x"]);
-        let (out, _) = narrow(&args, &["finance-query".into()], &pkgs, &features);
-        assert_eq!(out, ["--features", "finance-query/full,serde/derive"]);
+        assert_eq!(out, ["--features", "lib/full"]);
+        assert_eq!(dropped, ["serde/derive", "docs/x"]);
+        let (out, _) = narrow(&args, &["lib".into()], &pkgs, &features);
+        assert_eq!(out, ["--features", "lib/full,serde/derive"]);
     }
 
     #[test]
     fn a_bare_feature_stays_while_a_selected_package_declares_it() {
         let (pkgs, features) = workspace();
         let args = argv(&["-F", "full polars"]);
-        let both = ["server".to_string(), "docs-check".to_string()];
+        let both = ["server".to_string(), "docs".to_string()];
         let (out, dropped) = narrow(&args, &both, &pkgs, &features);
         assert_eq!(out, ["-F", "full"]);
         assert_eq!(dropped, ["polars"]);
-        let (out, dropped) = narrow(&argv(&["-Ffull"]), &["docs-check".into()], &pkgs, &features);
+        let (out, dropped) = narrow(&argv(&["-Ffull"]), &["docs".into()], &pkgs, &features);
         assert!(out.is_empty());
         assert_eq!(dropped, ["full"]);
     }
@@ -162,7 +162,7 @@ mod tests {
             "--no-default-features",
             "--profile=release",
         ]);
-        let (out, dropped) = narrow(&args, &["docs-check".into()], &pkgs, &features);
+        let (out, dropped) = narrow(&args, &["docs".into()], &pkgs, &features);
         assert_eq!(out, args);
         assert!(dropped.is_empty());
     }
