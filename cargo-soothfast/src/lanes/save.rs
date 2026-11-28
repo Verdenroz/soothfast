@@ -38,7 +38,7 @@ pub fn save(
         }
         entries.push((id, key, records));
     }
-    let mut saved = 0;
+    let mut saved = BTreeSet::new();
     for (id, key, records) in entries {
         let complete = !records.is_empty()
             && records
@@ -54,10 +54,11 @@ pub fn save(
                     ..pass.clone()
                 },
             );
-            saved += 1;
+            saved.insert(key.to_string());
         }
     }
-    Ok(saved)
+    store.prune(&saved);
+    Ok(saved.len())
 }
 
 /// What the lane `id`, whose gate left `legs` results, measured. A carried

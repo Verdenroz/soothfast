@@ -1,5 +1,6 @@
 //! The passes the default branch recorded, one small file each.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -13,6 +14,10 @@ const KEEP: usize = 2048;
 /// Bytes the passes may take together. A pass holds its lane's baseline, and
 /// the plan job restores the whole store on every run.
 const KEEP_BYTES: u64 = 32 << 20;
+
+/// Bytes one pass may take with its baseline; past this it is stored without
+/// one, so a single lane cannot evict the rest of the store.
+const PASS_BYTES: usize = (KEEP_BYTES / 4) as usize;
 
 /// The key a lane's pass is stored under. `base_delta` names how the base
 /// the pass was judged against differs from the current one; it is empty
@@ -77,21 +82,32 @@ impl Store {
         })
     }
 
-    /// Store a pass of `lane` under `key`.
+    /// Store a pass of `lane` under `key`, without its baseline when that
+    /// would take more than [`PASS_BYTES`].
     ///
     /// Best effort: a pass that cannot be written costs a run, nothing else.
     pub fn record(&self, lane: &str, key: &str, pass: &Pass) {
-        let mut doc = json!({"lane": lane, "commit": pass.commit, "run": pass.run});
+        let bare = json!({"lane": lane, "commit": pass.commit, "run": pass.run});
+        let mut text = format!("{bare}\n");
         if let Some(baseline) = &pass.baseline {
+            let mut doc = bare;
             doc["baseline"] = baseline.clone();
+            let full = format!("{doc}\n");
+            if full.len() <= PASS_BYTES {
+                text = full;
+            } else {
+                eprintln!(
+                    "lanes: {lane}'s baseline takes {} bytes, past the {PASS_BYTES} a pass may; storing the pass without it",
+                    full.len()
+                );
+            }
         }
-        if std::fs::write(self.dir.join(key), format!("{doc}\n")).is_ok() {
-            self.prune();
-        }
+        let _ = std::fs::write(self.dir.join(key), text);
     }
 
-    /// Drops the oldest passes past [`KEEP`] files or [`KEEP_BYTES`].
-    fn prune(&self) {
+    /// Drops the oldest passes past [`KEEP`] files or [`KEEP_BYTES`], never
+    /// one of the `kept` keys.
+    pub fn prune(&self, kept: &BTreeSet<String>) {
         let Ok(entries) = std::fs::read_dir(&self.dir) else {
             return;
         };
@@ -104,9 +120,14 @@ impl Store {
             .collect();
         files.sort_by_key(|(time, ..)| std::cmp::Reverse(*time));
         let mut bytes = 0;
+        let is_kept = |path: &PathBuf| {
+            path.file_name()
+                .is_some_and(|n| kept.contains(n.to_string_lossy().as_ref()))
+        };
+        files.sort_by_key(|(_, path, _)| !is_kept(path));
         for (i, (_, path, len)) in files.into_iter().enumerate() {
             bytes += len;
-            if i >= KEEP || bytes > KEEP_BYTES {
+            if (i >= KEEP || bytes > KEEP_BYTES) && !is_kept(&path) {
                 let _ = std::fs::remove_file(path);
             }
         }
@@ -183,9 +204,40 @@ mod tests {
             set_modified(&path, base + Duration::from_secs(i));
         }
         s.record("docs", "fresh", &pass("abc"));
+        s.prune(&BTreeSet::from(["fresh".to_string()]));
         assert!(dir.join("fresh").exists());
         assert!(dir.join("old3").exists());
         assert!(!dir.join("old0").exists());
+    }
+
+    #[test]
+    fn an_oversized_baseline_is_dropped_and_its_pass_survives_pruning() {
+        let dir = TempDir::new("lane-store-oversized");
+        let s = store(&dir);
+        std::fs::write(dir.join("old"), "x").unwrap();
+        let huge = Pass {
+            baseline: Some(json!({"items": {"a": "x".repeat(PASS_BYTES)}})),
+            ..pass("abc")
+        };
+        let k = key("rust:core", "f1", "");
+        s.record("rust:core", &k, &huge);
+        s.prune(&BTreeSet::from([k.clone()]));
+        assert_eq!(s.lookup("rust:core", &k), Some(pass("abc")));
+        assert!(dir.join("old").exists());
+    }
+
+    #[test]
+    fn a_kept_pass_survives_even_past_the_byte_limit() {
+        let dir = TempDir::new("lane-store-kept");
+        let s = store(&dir);
+        let base = SystemTime::now() - Duration::from_secs(10_000);
+        let path = dir.join("big");
+        std::fs::write(&path, "x".repeat(KEEP_BYTES as usize + 1)).unwrap();
+        set_modified(&path, base);
+        std::fs::write(dir.join("other"), "x").unwrap();
+        s.prune(&BTreeSet::from(["big".to_string()]));
+        assert!(path.exists());
+        assert!(!dir.join("other").exists());
     }
 
     #[test]
@@ -239,6 +291,7 @@ mod tests {
             set_modified(&path, base + Duration::from_secs(i as u64));
         }
         s.record("docs", "fresh", &pass("abc"));
+        s.prune(&BTreeSet::from(["fresh".to_string()]));
         assert_eq!(std::fs::read_dir(&*dir).unwrap().count(), KEEP);
         assert!(dir.join("fresh").exists());
         assert!(!dir.join("old0").exists());
