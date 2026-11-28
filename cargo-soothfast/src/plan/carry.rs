@@ -229,13 +229,37 @@ impl Plan {
             })
             .collect();
         if let Some(claims) = claims.filter(|_| docs_runs) {
+            self.drop_entangled(claims);
+        }
+    }
+
+    /// Drops, until none is left, each carried gate that a running gate lists
+    /// an item of, since both would hold it, or that a claim ties to one.
+    fn drop_entangled(&mut self, claims: &[Claim]) {
+        loop {
+            let running: BTreeSet<&str> = self
+                .rust
+                .iter()
+                .flat_map(|r| &r.packages)
+                .map(String::as_str)
+                .filter(|p| !self.carries(&format!("rust:{p}")))
+                .collect();
             let gates: Vec<(&str, &Value)> = self
                 .carried
                 .iter()
                 .filter_map(|c| Some((c.lane.as_str(), c.baseline.as_ref()?)))
                 .collect();
-            let tied = coverage::tied_to_fresh(&gates, claims);
-            self.carried.retain(|c| !tied.contains(&c.lane));
+            let mut out = coverage::tied_to_fresh(&gates, claims);
+            out.extend(
+                gates
+                    .iter()
+                    .filter(|(_, b)| coverage::listed_by(b, &running))
+                    .map(|(lane, _)| lane.to_string()),
+            );
+            if out.is_empty() {
+                return;
+            }
+            self.carried.retain(|c| !out.contains(&c.lane));
         }
     }
 

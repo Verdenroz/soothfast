@@ -9,6 +9,7 @@ use soothfast_docs::claims::{self, Claim};
 use soothfast_docs::markdown;
 
 use crate::invoke;
+use crate::lanes::slice::LISTERS_KEY;
 use crate::unmeasured::{self, Unmeasured};
 
 /// Every claim of the markdown files in `files`, or none when one cannot be
@@ -68,6 +69,19 @@ pub(super) fn resolves(lane: &str, baseline: &Value, claims: &[Claim]) -> bool {
                 claims::values(&single, baseline).is_ok()
             })
     })
+}
+
+/// Whether a package of `running` lists an item the slice `baseline` holds,
+/// so its fresh leg would hold the item too.
+pub(super) fn listed_by(baseline: &Value, running: &BTreeSet<&str>) -> bool {
+    baseline[LISTERS_KEY]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(id, _)| baseline["items"].get(id.as_str()).is_some())
+        .flat_map(|(_, by)| by.as_array().into_iter().flatten())
+        .filter_map(Value::as_str)
+        .any(|p| running.contains(p))
 }
 
 /// The lanes of `carried` (each with its stored baseline) that must run after

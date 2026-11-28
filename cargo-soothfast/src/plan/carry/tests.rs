@@ -415,6 +415,29 @@ fn a_gate_tied_by_a_claim_to_a_gate_that_runs_runs_too() {
 }
 
 #[test]
+fn a_gate_holding_an_item_a_running_gate_lists_runs_too() {
+    let repo = repo("carry-shared-item");
+    let p = documented(&[]);
+    let (_dir, store) = pass_all_with(&p, &repo, None, &|lane| {
+        let mut b = measured(lane)?;
+        if lane == "rust:core" {
+            b["items"]["core::s"] = json!({"perfcnt": {"instructions": 1}});
+            b["listers"] = json!({"core::s": ["cli", "core"]});
+        }
+        Some(b)
+    });
+    repo.write("docs/page.md", "2");
+    let mut p = documented(&[]);
+    pull(&mut p, &repo, &store, None, &["docs/page.md"]);
+    assert!(p.carries("rust:core") && p.carries("rust:cli"));
+    repo.write("cli/src/lib.rs", "2");
+    let mut p = documented(&[]);
+    pull(&mut p, &repo, &store, None, &["cli/src/lib.rs"]);
+    assert!(!p.carries("rust:core"));
+    assert!(p.carries("import:node"));
+}
+
+#[test]
 fn an_unreadable_claim_set_keeps_every_gate_running() {
     let repo = repo("carry-claims-unread");
     let p = documented(&[]);

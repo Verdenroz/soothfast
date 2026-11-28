@@ -1,16 +1,25 @@
 //! The part of a run's baselines that one gate lane measured.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use serde_json::{Map, Value, json};
 
+use crate::baseline_merge::LISTED_KEY;
+use crate::invoke;
 use crate::unmeasured::{self, OWNERS_KEY};
+
+/// The slice key naming, for each item the package lists or that carries its
+/// name, every package of the run that lists it, when another one does.
+pub const LISTERS_KEY: &str = "listers";
 
 /// What the `legs` of a gate (one baseline per shard) measured of `package`,
 /// as a baseline of its own. `None` unless exactly `expect` legs account for
 /// the package by their owners, since a missing leg would carry a partial run,
 /// and `None` when a leg holds an assertion with no id, which no package can
-/// claim. An item several packages list is kept only by the one that
-/// registers it, so two slices never hold the same item.
+/// claim. An item several packages list, in any leg, is kept only by the one
+/// that registers it, so two slices never hold the same item.
 pub fn rust(package: &str, legs: &[&Value], expect: usize) -> Option<Value> {
+    let listers = listers(legs);
     let owning: Vec<&&Value> = legs
         .iter()
         .filter(|leg| leg[OWNERS_KEY][package].is_array())
@@ -31,7 +40,7 @@ pub fn rust(package: &str, legs: &[&Value], expect: usize) -> Option<Value> {
     let mut entries = Vec::new();
     let mut assertions = Vec::new();
     for leg in &owning {
-        let ids = kept(leg, package);
+        let ids = kept(leg, package, &listers);
         for id in &ids {
             if let Some(item) = leg["items"].get(id) {
                 items.insert(id.clone(), item.clone());
@@ -61,6 +70,17 @@ pub fn rust(package: &str, legs: &[&Value], expect: usize) -> Option<Value> {
         "unmeasured": entries,
         OWNERS_KEY: { package: owned },
     });
+    let others: Map<String, Value> = listers
+        .iter()
+        .filter(|(id, by)| {
+            (by.contains(package) || invoke::id_pkg(id) == package.replace('-', "_"))
+                && by.iter().any(|p| p != package)
+        })
+        .map(|(id, by)| (id.clone(), json!(by)))
+        .collect();
+    if !others.is_empty() {
+        slice[LISTERS_KEY] = Value::Object(others);
+    }
     for key in ["noise_pct", "build", "created_unix"] {
         if let Some(v) = owning.iter().find_map(|leg| leg.get(key)) {
             slice[key] = v.clone();
@@ -69,18 +89,41 @@ pub fn rust(package: &str, legs: &[&Value], expect: usize) -> Option<Value> {
     Some(slice)
 }
 
+/// Every package each item of `legs` is listed by, from their owners and
+/// listings together.
+fn listers(legs: &[&Value]) -> BTreeMap<String, BTreeSet<String>> {
+    let mut by_id: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for leg in legs {
+        for key in [OWNERS_KEY, LISTED_KEY] {
+            for (package, ids) in leg[key].as_object().into_iter().flatten() {
+                for id in ids
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                {
+                    by_id
+                        .entry(id.to_string())
+                        .or_default()
+                        .insert(package.clone());
+                }
+            }
+        }
+    }
+    by_id
+}
+
 /// The items of `leg` that `package` owns and keeps: a shared item goes to
 /// its registrant, or to the first lister when none registers it.
-fn kept(leg: &Value, package: &str) -> Vec<String> {
-    let shared = unmeasured::shared(leg);
+fn kept(leg: &Value, package: &str, listers: &BTreeMap<String, BTreeSet<String>>) -> Vec<String> {
     unmeasured::owned_by(leg, package)
         .into_iter()
         .filter(|id| {
-            shared.get(id).is_none_or(|listers| {
-                unmeasured::registrant(id, listers)
-                    .or(listers.first())
+            let by: Vec<String> = listers.get(id).into_iter().flatten().cloned().collect();
+            by.len() < 2
+                || unmeasured::registrant(id, &by)
+                    .or(by.first())
                     .is_some_and(|p| p == package)
-            })
         })
         .collect()
 }
@@ -140,6 +183,21 @@ mod tests {
             }
         }
         assert_eq!(seen.len(), 4);
+    }
+
+    #[test]
+    fn sharing_is_read_across_legs() {
+        let one = leg(
+            &[("core", &["core::a", "core::s"])],
+            &["core::a", "core::s"],
+        );
+        let two = leg(&[("cli", &["cli::x", "core::s"])], &["cli::x"]);
+        let core = rust("core", &[&one, &two], 1).unwrap();
+        let cli = rust("cli", &[&one, &two], 1).unwrap();
+        assert_eq!(core["owners"]["core"], json!(["core::a", "core::s"]));
+        assert_eq!(cli["owners"]["cli"], json!(["cli::x"]));
+        assert_eq!(core[LISTERS_KEY], json!({"core::s": ["cli", "core"]}));
+        assert_eq!(cli[LISTERS_KEY], json!({"core::s": ["cli", "core"]}));
     }
 
     #[test]
