@@ -350,8 +350,12 @@ impl Plan {
     }
 
     /// A baseline file in `dir` for each carried gate the docs job reads, which
-    /// `baseline merge` takes beside the legs of this run.
+    /// `baseline merge` takes beside the legs of this run, and a list of
+    /// those lanes. The list is written even when empty, so a re-run's
+    /// artifact replaces an earlier attempt's carried files.
     pub(super) fn write_baselines(&self, dir: &Path) -> Result<(), String> {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut listed = String::new();
         for carried in &self.carried {
             let (Some(baseline), Some((kind, name))) =
                 (&carried.baseline, carried.lane.split_once(':'))
@@ -359,15 +363,15 @@ impl Plan {
                 continue;
             };
             let mut doc = baseline.clone();
-            if kind == "rust" {
-                doc[CARRIED_KEY] = json!([name]);
-            }
-            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            doc[CARRIED_KEY] = if kind == "rust" { json!([name]) } else { json!([]) };
+            listed.push_str(&carried.lane);
+            listed.push('\n');
             let path = dir.join(format!("{kind}-{name}.json"));
             std::fs::write(&path, format!("{doc}\n"))
                 .map_err(|e| format!("{}: {e}", path.display()))?;
         }
-        Ok(())
+        let path = dir.join("carried.txt");
+        std::fs::write(&path, listed).map_err(|e| format!("{}: {e}", path.display()))
     }
 
     /// `lanes.json` in `dir`: each lane's key and the results that must pass

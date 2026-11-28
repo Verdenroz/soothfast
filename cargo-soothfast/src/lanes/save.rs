@@ -63,20 +63,15 @@ pub fn save(
 /// What the lane `id`, whose gate left `legs` results, measured. A carried
 /// file is an earlier run's measurement, not this one's.
 fn measured(id: &str, legs: usize, baselines: &[Baseline]) -> Option<Value> {
+    let fresh = baselines
+        .iter()
+        .filter(|(_, doc)| doc.get(CARRIED_KEY).is_none());
     if let Some(package) = id.strip_prefix("rust:") {
-        let docs: Vec<&Value> = baselines
-            .iter()
-            .map(|(_, doc)| doc)
-            .filter(|doc| doc.get(CARRIED_KEY).is_none())
-            .collect();
+        let docs: Vec<&Value> = fresh.map(|(_, doc)| doc).collect();
         return slice::rust(package, &docs, legs);
     }
-    let name = id.strip_prefix("import:")?;
-    let stem = format!("import-{name}");
-    baselines
-        .iter()
-        .find(|(s, _)| *s == stem)
-        .map(|(_, doc)| doc.clone())
+    let stem = format!("import-{}", id.strip_prefix("import:")?);
+    fresh.into_iter().find(|(s, _)| *s == stem).map(|(_, doc)| doc.clone())
 }
 
 #[cfg(test)]
@@ -287,6 +282,23 @@ mod tests {
         let cli = store.lookup("rust:cli", &lane_key("rust:cli")).unwrap();
         let items = &cli.baseline.unwrap()["items"];
         assert!(items.get("cli::x").is_some() && items.get("cli::stale").is_none());
+    }
+
+    #[test]
+    fn a_carried_import_file_is_not_this_runs_measurement() {
+        let results = TempDir::new("lane-save-carried-import");
+        let dir = TempDir::new("lane-save-carried-import-store");
+        std::fs::create_dir_all(&*results).unwrap();
+        std::fs::create_dir_all(&*dir).unwrap();
+        put(&results, "node", "pass", json!({}));
+        let store = Store::at(dir.to_path_buf());
+        let lanes = listing(&[("import:node", &["node"])]);
+        let stale = json!({"imported": "node", "items": {"node::old": {}}, "carried": []});
+        let baselines = [("import-node".to_string(), stale)];
+        let passed = plain_passes(&results);
+        assert_eq!(save(&lanes, &passed, &baselines, &store, &pass()), Ok(1));
+        let node = store.lookup("import:node", &lane_key("import:node")).unwrap();
+        assert_eq!(node.baseline, None);
     }
 
     #[test]

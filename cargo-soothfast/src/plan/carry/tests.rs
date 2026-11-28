@@ -399,8 +399,18 @@ fn the_carried_slices_are_written_with_the_package_they_stand_for() {
         serde_json::from_str(&std::fs::read_to_string(out.join(f)).unwrap()).unwrap()
     };
     assert_eq!(read("rust-core.json")["carried"], json!(["core"]));
-    assert!(read("import-node.json").get("carried").is_none());
+    assert_eq!(read("import-node.json")["carried"], json!([]));
     assert!(read("import-node.json")["items"].get("node::t").is_some());
+    let listed = std::fs::read_to_string(out.join("carried.txt")).unwrap();
+    assert_eq!(listed, "rust:core\nrust:cli\nimport:node\n");
+}
+
+#[test]
+fn a_plan_that_carries_nothing_still_writes_its_carried_list() {
+    let out = TempDir::new("carry-write-none");
+    lanes().write_baselines(&out).unwrap();
+    assert_eq!(std::fs::read_to_string(out.join("carried.txt")).unwrap(), "");
+    assert_eq!(std::fs::read_dir(&*out).unwrap().count(), 1);
 }
 
 #[test]

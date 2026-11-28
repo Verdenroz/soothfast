@@ -221,12 +221,13 @@ jobs:
           path: ${{ runner.temp }}/settled
           if-no-files-found: ignore
       # The docs job merges these with the gate legs' measurements; a gate it carries measured nothing this run.
+      # The plan always writes carried.txt, so a re-run's upload replaces an earlier attempt's.
       - name: Upload the baselines of carried gates
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: soothfast-baseline-carried-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/carried-baselines
-          if-no-files-found: ignore
+          if-no-files-found: error
       - name: Upload the lanes a run may store
         if: >-
           github.event_name == 'pull_request'

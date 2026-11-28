@@ -20,8 +20,8 @@ mod plan;
 const SHARD_KEY: &str = "shard";
 /// Every item each package's bench binary lists, whichever shard owns it.
 const LISTED_KEY: &str = "listed";
-/// The packages a carried file holds the items of, taken from a stored pass
-/// instead of a gate leg of this run. It adds items, owners and assertions;
+/// The packages a carried file holds the items of (none for an import), taken
+/// from a stored pass instead of a gate leg of this run. It adds items, owners and assertions;
 /// its `noise_pct` and `build` count only when no gate leg is present.
 pub const CARRIED_KEY: &str = "carried";
 /// The import prefix of an import gate's file, which is no shard of the gate.
