@@ -13,16 +13,19 @@ use std::cell::OnceCell;
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use soothfast_docs::claims::Claim;
+
 use serde_json::{Value, json};
 
 use super::{Plan, names};
+use crate::baseline_merge::CARRIED_KEY;
 use crate::config::Config;
 use crate::invoke;
 use crate::lanes::delta::base_delta;
 use crate::lanes::graph::Graph;
 use crate::lanes::inputs::{Inputs, LOCK_FILE, Lane, Reads, Setup};
 use crate::lanes::lockfile::Lock;
-use crate::lanes::store::{Store, key};
+use crate::lanes::store::{Pass, Store, key};
 use crate::lanes::tool;
 use crate::runcache::hashed;
 use crate::test::project::Files;
@@ -51,19 +54,20 @@ struct Unit {
     shown: Vec<Shown>,
 }
 
-/// The lanes of a plan, and whether every one that gates or feeds the docs
-/// job has a fingerprint.
+/// The lanes of a plan that have a fingerprint.
 struct Units {
     all: Vec<Unit>,
-    complete: bool,
 }
 
-/// A lane whose job the plan drops, and the commit that passed it.
+/// A lane whose job the plan drops, the commit that passed it, and, for a
+/// gate the docs job still reads, what it measured.
 #[derive(Debug, PartialEq)]
 pub(super) struct Carried {
     pub lane: String,
     pub commit: String,
+    run: String,
     shown: Vec<Shown>,
+    baseline: Option<Value>,
 }
 
 /// A lane's fingerprint key and the results a default-branch run must leave
@@ -141,6 +145,10 @@ impl Plan {
         };
         let inputs = inputs.with_lock(head_lock(root, files.ids()));
         let site = Site::read(root, &config);
+        let claims = self
+            .docs
+            .then(|| coverage::read(root, files.ids()))
+            .flatten();
         let merge_base = stamps
             .base
             .as_deref()
@@ -154,15 +162,28 @@ impl Plan {
             lock: &base_lock,
         };
         let delta = |lane: &Lane| lane_delta(&inputs, lane, &touched, &base);
-        self.decide(&inputs, site.as_ref(), Store::open().as_ref(), &delta);
+        self.decide(
+            &inputs,
+            site.as_ref(),
+            Store::open().as_ref(),
+            &delta,
+            claims.as_deref(),
+        );
     }
 
+    /// A gate lane carries on its own key. While the docs job still runs, it
+    /// also needs a stored baseline that measures every claim of its items
+    /// and, by the stored run's listings, lists or holds no item another
+    /// package lists. No claim may read its walltime, and none may subtract
+    /// its numbers from an item no carried lane holds, save a `buildcost::`
+    /// item or one under a carried import's prefix.
     fn decide(
         &mut self,
         inputs: &Inputs,
         site: Option<&Site>,
         store: Option<&Store>,
         delta: Delta,
+        claims: Option<&[Claim]>,
     ) {
         let units = self.units(inputs, site, delta);
         self.recorded = units
@@ -181,30 +202,71 @@ impl Plan {
         if self.landing || self.test_all() {
             return;
         }
-        let hit = |u: &Unit| store.lookup(&u.lane.id, &u.key);
-        let coupled = |u: &Unit| matches!(u.kind, "rust" | "import" | "docs");
-        let found: Vec<(&Unit, Option<String>)> = units
+        let found: Vec<(&Unit, Option<Pass>)> = units
             .all
             .iter()
-            .map(|u| (u, hit(u).map(|pass| pass.commit)))
+            .map(|u| (u, store.lookup(&u.lane.id, &u.key)))
             .collect();
-        let together = units.complete
-            && found
+        let docs_runs = self.docs
+            && !found
                 .iter()
-                .filter(|(u, _)| coupled(u))
-                .all(|(_, commit)| commit.is_some());
-        let carry = |u: &Unit| !self.docs || !coupled(u) || together;
+                .any(|(u, pass)| u.kind == "docs" && pass.is_some());
         self.carried = found
             .into_iter()
-            .filter(|(u, _)| carry(u))
-            .filter_map(|(u, commit)| {
+            .filter_map(|(u, pass)| {
+                let pass = pass?;
+                let gate = matches!(u.kind, "rust" | "import");
+                let baseline = match (docs_runs && gate, pass.baseline) {
+                    (false, _) => None,
+                    (true, Some(b))
+                        if claims.is_some_and(|c| {
+                            coverage::resolves(&u.lane.id, &b, c)
+                                && !coverage::walltime_claimed(&u.lane.id, &b, c)
+                                && !coverage::shares_items(&b)
+                        }) =>
+                    {
+                        Some(b)
+                    }
+                    (true, _) => return None,
+                };
                 Some(Carried {
                     lane: u.lane.id.clone(),
-                    commit: commit?,
+                    commit: pass.commit,
+                    run: pass.run,
                     shown: u.shown.clone(),
+                    baseline,
                 })
             })
             .collect();
+        if let Some(claims) = claims.filter(|_| docs_runs) {
+            self.drop_entangled(claims);
+        }
+    }
+
+    /// Drops, until none is left, each carried gate that holds an item
+    /// another carried gate holds, since both would hold it, or that a claim
+    /// ties to one.
+    fn drop_entangled(&mut self, claims: &[Claim]) {
+        loop {
+            let running: BTreeSet<&str> = self
+                .rust
+                .iter()
+                .flat_map(|r| &r.packages)
+                .map(String::as_str)
+                .filter(|p| !self.carries(&format!("rust:{p}")))
+                .collect();
+            let gates: Vec<coverage::Gate> = self
+                .carried
+                .iter()
+                .filter_map(|c| Some((c.lane.as_str(), c.baseline.as_ref()?, c.run.as_str())))
+                .collect();
+            let mut out = coverage::tied_to_fresh(&gates, &running, claims);
+            out.extend(coverage::overlapping(&gates));
+            if out.is_empty() {
+                return;
+            }
+            self.carried.retain(|c| !out.contains(&c.lane));
+        }
     }
 
     fn units(&self, inputs: &Inputs, site: Option<&Site>, delta: Delta) -> Units {
@@ -247,7 +309,6 @@ impl Plan {
         });
         let docs = self.docs_unit(inputs, delta, base.as_ref(), site);
         let mut all: Vec<Unit> = gates.into_iter().chain(imports).flatten().collect();
-        let complete = gated_ok && (!self.docs || docs.is_some());
         all.extend(docs);
         all.extend(
             self.checks
@@ -255,7 +316,7 @@ impl Plan {
                 .filter(|c| !(self.site_in_docs() && c.kind == "site"))
                 .filter_map(|c| self.check_unit(inputs, delta, c, base.as_ref(), site)),
         );
-        Units { all, complete }
+        Units { all }
     }
 
     /// The docs job, and the site it builds when there is one.
@@ -326,6 +387,35 @@ impl Plan {
             }
         }
         Ok(())
+    }
+
+    /// A baseline file in `dir` for each carried gate the docs job reads, which
+    /// `baseline merge` takes beside the legs of this run, and a list of
+    /// those lanes. The list is written even when empty, so a re-run's
+    /// artifact replaces an earlier attempt's carried files.
+    pub(super) fn write_baselines(&self, dir: &Path) -> Result<(), String> {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut listed = String::new();
+        for carried in &self.carried {
+            let (Some(baseline), Some((kind, name))) =
+                (&carried.baseline, carried.lane.split_once(':'))
+            else {
+                continue;
+            };
+            let mut doc = baseline.clone();
+            doc[CARRIED_KEY] = if kind == "rust" {
+                json!([name])
+            } else {
+                json!([])
+            };
+            listed.push_str(&carried.lane);
+            listed.push('\n');
+            let path = dir.join(format!("{kind}-{name}.json"));
+            std::fs::write(&path, format!("{doc}\n"))
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        let path = dir.join("carried.txt");
+        std::fs::write(&path, listed).map_err(|e| format!("{}: {e}", path.display()))
     }
 
     /// `lanes.json` in `dir`: each lane's key and the results that must pass
@@ -416,6 +506,8 @@ fn head_lock(root: &Path, files: &std::collections::BTreeMap<String, String>) ->
 fn base_lock_at(root: &Path, merge_base: Option<&str>) -> Option<Lock> {
     Lock::at(root, merge_base?).ok()
 }
+
+mod coverage;
 
 #[cfg(test)]
 mod tests;

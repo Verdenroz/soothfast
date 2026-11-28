@@ -10,9 +10,22 @@
 <!-- What a consumer has to do. "Nothing" is a useful answer. -->
 <!-- /soothfast:notes -->
 
+### ✨ Features
+
+- Warn when a files claim shadows an ignore (#553)
+
 ### 🐛 Fixes
 
 - Let a package files claim beat test ignore (#545)
+
+### ⚡ Performance
+
+- ci: Carry a gate on its own key under docs (#549)
+- ci: Stop the docs check waiting on spec (#546)
+
+### 📝 Documentation
+
+- Fix broken intra-doc links and check them (#552)
 
 
 ## 0.10.0 - 2026-11-27

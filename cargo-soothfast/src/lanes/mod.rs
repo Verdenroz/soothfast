@@ -12,5 +12,6 @@ pub mod graph;
 pub mod inputs;
 pub mod lockfile;
 pub mod save;
+pub mod slice;
 pub mod store;
 pub mod tool;

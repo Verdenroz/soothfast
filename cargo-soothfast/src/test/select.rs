@@ -169,6 +169,29 @@ pub fn claims_lock(cfg: &TestConfig, pkg: &Package) -> bool {
     claims(cfg, pkg, &rel)
 }
 
+/// Each `ignore` glob that matches files only of packages whose `files`
+/// claim lists them, so it removes nothing: with the packages that claim them.
+pub fn shadowed_ignores<'a>(
+    pkgs: &[Package],
+    cfg: &'a TestConfig,
+    files: impl Iterator<Item = &'a str> + Clone,
+) -> Vec<(&'a str, BTreeSet<String>)> {
+    cfg.ignore
+        .iter()
+        .filter_map(|glob| {
+            let mut claimers = BTreeSet::new();
+            for file in files.clone().filter(|f| glob::matches(glob, f)) {
+                let (pkg, rel) = owned(pkgs, file)?;
+                if matches_any(&cfg.inputs, file) || !claims(cfg, pkg, rel) {
+                    return None;
+                }
+                claimers.insert(pkg.name.clone());
+            }
+            (!claimers.is_empty()).then_some((glob.as_str(), claimers))
+        })
+        .collect()
+}
+
 /// Select the packages `changed` (root-relative paths) can affect, a
 /// changed `Cargo.lock` reaching every package.
 #[cfg(test)]
@@ -779,6 +802,28 @@ mod tests {
         );
         let sel = select(&pkgs, &files(&["core/src/lib.rs"]), &cfg);
         assert_eq!(names(&sel), ["app", "core", "tool"]);
+    }
+
+    #[test]
+    fn an_ignore_every_file_of_which_a_package_claims_is_shadowed() {
+        let mut cfg = TestConfig {
+            ignore: vec!["src/gen/**".into(), "docs/**".into(), "core/x.txt".into()],
+            ..TestConfig::default()
+        };
+        allow(&mut cfg, "app", &["src/**"]);
+        let tree = ["src/gen/a.rs", "src/gen/b.rs", "docs/a.md", "src/lib.rs"];
+        let shadowed = shadowed_ignores(&rooted(), &cfg, tree.iter().copied());
+        assert_eq!(
+            shadowed,
+            [("src/gen/**", BTreeSet::from(["app".to_string()]))]
+        );
+        allow(&mut cfg, "app", &["src/**", "docs/**"]);
+        let partly = ["src/gen/a.rs", "docs/a.md", "core/x.txt"];
+        let shadowed = shadowed_ignores(&rooted(), &cfg, partly.iter().copied());
+        assert_eq!(
+            shadowed.iter().map(|(g, _)| *g).collect::<Vec<_>>(),
+            ["src/gen/**", "docs/**"]
+        );
     }
 
     #[test]

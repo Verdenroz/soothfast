@@ -19,7 +19,14 @@ mod plan;
 /// The shard a gate's baseline holds the items of, as `I/N`.
 const SHARD_KEY: &str = "shard";
 /// Every item each package's bench binary lists, whichever shard owns it.
-const LISTED_KEY: &str = "listed";
+pub const LISTED_KEY: &str = "listed";
+/// The packages a carried file holds the items of (none for an import), taken
+/// from a stored pass instead of a gate leg of this run. It adds items,
+/// owners and assertions; where a leg of this run holds the same item, the
+/// copy its registrant saved stands, else the carried one. A Rust one's
+/// `noise_pct` and `build` count only when no gate leg is present, and an
+/// import's never do.
+pub const CARRIED_KEY: &str = "carried";
 /// The import prefix of an import gate's file, which is no shard of the gate.
 pub const IMPORTED_KEY: &str = "imported";
 
@@ -276,7 +283,7 @@ pub struct Ungated<'a> {
     pub imports: &'a [String],
 }
 
-/// [`merge`] for a CI event the cargo gate measured on, or, with
+/// The merge of `files` for a CI event the cargo gate measured on, or, with
 /// `not_gated`, one it did not: then one entry covers every item outside the
 /// import prefixes, and only packages some file accounts for are checked for
 /// a missing shard.
@@ -296,7 +303,17 @@ fn merge_on(
     let no_items = Map::new();
     let mut owners: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut origin: BTreeMap<String, &str> = BTreeMap::new();
-    for (label, doc) in files {
+    let mut carried: BTreeSet<&str> = BTreeSet::new();
+    let mut carried_meta: Vec<&Value> = Vec::new();
+    let is_carried = |doc: &Value| doc.get(CARRIED_KEY).is_some();
+    let fresh_first = files
+        .iter()
+        .filter(|(_, doc)| !is_carried(doc))
+        .chain(files.iter().filter(|(_, doc)| is_carried(doc)));
+    let listers = listers(files);
+    let mut fresh_ids: BTreeSet<&str> = BTreeSet::new();
+    for (label, doc) in fresh_first {
+        let mut shadowed: BTreeSet<&str> = BTreeSet::new();
         let file_entries = unmeasured::read(doc).map_err(|e| corrupt(label, e))?;
         let file_items = match doc.get("items") {
             None => &no_items,
@@ -304,7 +321,16 @@ fn merge_on(
                 .as_object()
                 .ok_or_else(|| corrupt(label, "`items` is not an object".into()))?,
         };
-        if is_rust(doc) {
+        if let Some(packages) = doc.get(CARRIED_KEY) {
+            let packages = packages
+                .as_array()
+                .and_then(|p| p.iter().map(Value::as_str).collect::<Option<Vec<_>>>())
+                .ok_or_else(|| corrupt(label, "`carried` is not a list of packages".into()))?;
+            if !packages.is_empty() {
+                carried_meta.push(doc);
+            }
+            carried.extend(packages);
+        } else if is_rust(doc) {
             let shard = match doc.get(SHARD_KEY) {
                 None => Shard { index: 1, count: 1 },
                 Some(v) => v
@@ -343,12 +369,26 @@ fn merge_on(
             }
         }
         for (id, v) in file_items {
+            if is_carried(doc) && fresh_ids.remove(id.as_str()) {
+                if fresh_wins(&listers, id, &all_items[id]) {
+                    fresh_ids.insert(id);
+                    shadowed.insert(id);
+                    continue;
+                }
+                origin.remove(id);
+                assertions.retain(|a: &Value| a["id"].as_str() != Some(id.as_str()));
+            }
             if let Some(first) = origin.insert(id.clone(), label) {
                 return Err(corrupt(label, format!("{id} is in {first} too")));
             }
+            if !is_carried(doc) {
+                fresh_ids.insert(id);
+            }
             all_items.insert(id.clone(), v.clone());
         }
-        for a in doc["assertions"].as_array().into_iter().flatten() {
+        let assertions_of = doc["assertions"].as_array().into_iter().flatten();
+        for a in assertions_of.filter(|a| a["id"].as_str().is_none_or(|id| !shadowed.contains(id)))
+        {
             let idless = |a: &Value| a["id"].as_str().is_none_or(str::is_empty);
             let same = |b: &&Value| {
                 idless(a) && idless(b) && b["kind"] == a["kind"] && b["detail"] == a["detail"]
@@ -380,7 +420,14 @@ fn merge_on(
         }
         entries.extend(file_entries);
     }
-    for pkg in packages {
+    for key in ["noise_pct", "build"] {
+        if shards.is_empty()
+            && let Some(v) = carried_meta.iter().find_map(|doc| doc.get(key))
+        {
+            out[key] = v.clone();
+        }
+    }
+    for pkg in packages.iter().filter(|p| !carried.contains(p.as_str())) {
         if not_gated.is_none() || shards.values().any(|s| s.covers(pkg)) {
             let plan = planned.get(pkg.as_str());
             entries.extend(unaccounted(pkg, &shards, expect, plan));
@@ -417,6 +464,38 @@ fn merge_on(
         out[unmeasured::OWNERS_KEY] = json!(owners);
     }
     Ok(out)
+}
+
+/// Every package each item of `files` is listed by, from their owners and
+/// listings.
+fn listers(files: &[(String, Value)]) -> BTreeMap<&str, Vec<String>> {
+    let mut by_id: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    for (_, doc) in files {
+        for key in [unmeasured::OWNERS_KEY, LISTED_KEY] {
+            for (package, ids) in doc[key].as_object().into_iter().flatten() {
+                for id in ids
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                {
+                    by_id.entry(id).or_default().insert(package.clone());
+                }
+            }
+        }
+    }
+    by_id
+        .into_iter()
+        .map(|(id, by)| (id, by.into_iter().collect()))
+        .collect()
+}
+
+/// Whether a fresh leg's copy `fresh` of `id` beats a carried file's: only
+/// when the item's registrant saved it. Otherwise the carried copy stands,
+/// as the one the owners it came with name.
+fn fresh_wins(listers: &BTreeMap<&str, Vec<String>>, id: &str, fresh: &Value) -> bool {
+    let by = listers.get(id).map_or(&[][..], Vec::as_slice);
+    unmeasured::registrant(id, by).is_some_and(|r| fresh["saved_by"].as_str() == Some(r.as_str()))
 }
 
 /// The entries for the shards of `pkg` that saved nothing of it. Their items

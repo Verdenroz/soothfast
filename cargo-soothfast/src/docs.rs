@@ -41,7 +41,7 @@ struct DocsArgs {
     branch: String,
     /// `docs gh-deploy` target remote (default "origin").
     remote: String,
-    /// `docs gh-deploy` commit message (default: "docs: publish site for <sha>").
+    /// `docs gh-deploy` commit message (default `docs: publish site for <sha>`).
     message: Option<String>,
     paths: Vec<PathBuf>,
     /// The markdown scope when no PATHS are given. `None` reads `[docs] paths`
