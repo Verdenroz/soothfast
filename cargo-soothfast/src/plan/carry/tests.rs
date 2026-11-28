@@ -489,6 +489,28 @@ fn a_gate_with_a_walltime_claim_runs_while_the_docs_job_does() {
 }
 
 #[test]
+fn an_item_under_a_packages_name_only_another_lists_is_not_its_own() {
+    let repo = repo("carry-prefix-elsewhere");
+    let p = documented(&[]);
+    let (_dir, store) = pass_all_with(&p, &repo, None, &|lane| {
+        let mut b = measured(lane)?;
+        if lane == "rust:core" {
+            b["listers"] = json!({"core::f": ["cli"]});
+        }
+        Some(b)
+    });
+    for (expr, core) in [
+        ("core::f.perfcnt.instructions < 10", true),
+        ("core::g.perfcnt.instructions < 10", false),
+    ] {
+        repo.write("docs/page.md", &claim(expr));
+        let mut p = documented(&[]);
+        pull(&mut p, &repo, &store, None, &["docs/page.md"]);
+        assert_eq!(p.carries("rust:core"), core, "{expr}");
+    }
+}
+
+#[test]
 fn an_unreadable_claim_set_keeps_every_gate_running() {
     let repo = repo("carry-claims-unread");
     let p = documented(&[]);

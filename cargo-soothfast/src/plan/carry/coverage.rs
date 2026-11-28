@@ -31,7 +31,8 @@ pub(super) fn read(root: &Path, files: &BTreeMap<String, String>) -> Option<Vec<
 
 /// Whether the lane `lane`, whose stored baseline is `baseline`, accounts for
 /// `item`: a Rust lane's `owners`, the items its unmeasured entries name, or
-/// an item under its package's name; an import lane's items.
+/// an item under its package's name that no other package lists; an import
+/// lane's items.
 fn owns(lane: &str, baseline: &Value, unmeasured: &[Unmeasured], item: &str) -> bool {
     let Some(package) = lane.strip_prefix("rust:") else {
         return baseline["items"].get(item).is_some();
@@ -42,7 +43,14 @@ fn owns(lane: &str, baseline: &Value, unmeasured: &[Unmeasured], item: &str) -> 
         || unmeasured
             .iter()
             .any(|e| e.package == package && e.names(item))
-        || package.replace('-', "_") == invoke::id_pkg(item)
+        || (package.replace('-', "_") == invoke::id_pkg(item) && !listed_elsewhere(baseline, item))
+}
+
+/// Whether the slice `baseline` records that only other packages list `item`.
+fn listed_elsewhere(baseline: &Value, item: &str) -> bool {
+    baseline[LISTERS_KEY][item]
+        .as_array()
+        .is_some_and(|by| !by.is_empty())
 }
 
 /// Whether `baseline` holds every metric the `claims` read of the items the
