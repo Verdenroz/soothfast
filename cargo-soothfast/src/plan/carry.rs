@@ -370,20 +370,25 @@ struct Base<'a> {
 }
 
 /// The delta of `lane`: the base side of the `touched` files it reads, and,
-/// when the lock was touched, of the lock entries it reads by digest.
+/// when the lock was touched, of the lock entries it reads by digest, or of
+/// the whole lock when the base cannot give those.
 fn lane_delta(inputs: &Inputs, lane: &Lane, touched: &[&str], base: &Base) -> Option<String> {
+    let mut whole_lock = false;
     let lock = if touched.contains(&LOCK_FILE) {
         let lock = base
             .lock
             .get_or_init(|| base_lock_at(base.root, base.merge_base));
-        inputs.lock_delta(lane, lock.as_ref())?
+        inputs.lock_delta(lane, lock.as_ref()).unwrap_or_else(|| {
+            whole_lock = true;
+            String::new()
+        })
     } else {
         String::new()
     };
     let paths: Vec<&str> = touched
         .iter()
         .copied()
-        .filter(|f| inputs.reads(lane, f))
+        .filter(|f| inputs.reads(lane, f) || (whole_lock && *f == LOCK_FILE))
         .collect();
     let files = if paths.is_empty() {
         String::new()
