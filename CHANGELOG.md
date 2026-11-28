@@ -12,6 +12,7 @@
 
 ### ✨ Features
 
+- Land a gate lock that only lost absorbed accepts (#561)
 - Add a site exclude list (#558)
 
 ### 🐛 Fixes
