@@ -190,7 +190,9 @@ then the build-wide files, then the owning package's list.</p>
 <p>An <code>ignore</code> does not carve a path out of a matching <code>files</code> claim: a claim
 of <code>src/**</code> selects an ignored <code>src/generated/x.rs</code>. To exclude a generated
 directory, narrow the claim: move the directory out of the claimed glob, or
-list its sibling subdirectories instead.</p>
+list its sibling subdirectories instead. <code>cargo soothfast init</code> and
+<code>init --check</code> warn about an <code>ignore</code> entry every file of which a package's
+claim lists, since that entry then removes nothing.</p>
 <p><code>retries</code> (default 0) reruns each failed test binary alone, through its own
 <code>cargo test -p PKG --lib</code> (or <code>--bin</code>, <code>--test</code>, <code>--bench NAME</code>), up to that
 many times. A binary that passes a rerun is flaky: the summary lists it on a
