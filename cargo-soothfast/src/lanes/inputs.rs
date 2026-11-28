@@ -14,7 +14,7 @@ use crate::runcache::hashed;
 use crate::store::is_scratch;
 use crate::test::config::TestConfig;
 use crate::test::project::{Pins, toolchain_for};
-use crate::test::select::{Scope, classify, reach};
+use crate::test::select::{Scope, reach};
 use crate::{binstore, glob};
 
 /// The lock file a `rust:` lane reads by its entries.
@@ -204,7 +204,7 @@ impl<'a> Inputs<'a> {
     fn lock_by_entries(&self) -> bool {
         let pkgs = self.graph.as_ref().map_or(&[][..], Graph::packages);
         !self.test.inputs.iter().any(|g| glob::matches(g, LOCK_FILE))
-            && classify(pkgs, &self.test, LOCK_FILE) == Scope::Workspace
+            && reach(pkgs, &self.test, LOCK_FILE) == Scope::Workspace
     }
 
     /// What a lane whose fingerprint digests its `Cargo.lock` entries adds to
