@@ -1061,11 +1061,18 @@ A pull request is a landing only when all of these hold:
   API in the plan job.
 - Every file it changes against the base is one regeneration writes, or
   matches a `[bot] landing_paths` glob, and none is a `soothfast.toml`.
+  `soothfast-gate.lock` counts only when the change drops entries and leaves
+  every other one as it was.
 
 The files regeneration writes are `CHANGELOG.md` when the repository drafts
 one, each `[[spec]]` file with `mode = "generate"`, everything under each
-`[[sdk]] out` directory, and each doc holding a capture block that `ci capture`
-covers. List anything else a job of your own lands through
+`[[sdk]] out` directory, each doc holding a capture block that `ci capture`
+covers, and `soothfast-gate.lock` when the baseline it saves absorbs an
+accept. A save absorbs an entry once the default branch's measurement of
+the item has the fingerprint the accept was recorded at, so the entry can no
+longer match a gate and is dropped. Regeneration lands the lock only for
+such a removal: an entry added or changed is a decision `gate accept`
+records by hand, and a bot never lands one. List anything else a job of your own lands through
 `land.sh` in `landing_paths`, including what a `regen-run` hook writes:
 
 ```toml

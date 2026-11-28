@@ -8,7 +8,7 @@ use std::process::Command;
 use super::capture::{self, Regenerated};
 use super::env::{CiEnv, Event};
 use crate::config::Config;
-use crate::{invoke, landing, sdk_config, spec_config, workspace};
+use crate::{gate_lock, invoke, landing, sdk_config, spec_config, workspace};
 
 const DEFAULT_BASELINE: &str = "base";
 const SPEC_PATHS: [&str; 3] = ["*.yaml", "*.yml", "*.json"];
@@ -72,6 +72,9 @@ trait Host {
     fn changed(&self, paths: &[String]) -> bool;
     /// Puts `paths` back as they are committed.
     fn restore(&self, paths: &[String]);
+    /// Whether the work tree's `soothfast-gate.lock` only drops entries the
+    /// committed one holds, as a baseline save absorbing accepts leaves it.
+    fn lock_shrank(&self) -> bool;
     fn warn(&self, message: &str);
 }
 
@@ -287,6 +290,9 @@ fn regenerate(inputs: &Inputs, host: &impl Host) -> Option<String> {
             _ => return None,
         }
     }
+    if host.lock_shrank() {
+        paths.push(gate_lock::LOCKFILE.to_string());
+    }
     let changed = !paths.is_empty() && host.changed(&paths);
     Some(format!("paths={}\nchanged={changed}\n", paths.join(" ")))
 }
@@ -359,6 +365,14 @@ impl Host for Process {
         status(Command::new("git").args(["checkout", "--"]).args(paths));
     }
 
+    fn lock_shrank(&self) -> bool {
+        let root = Path::new(".");
+        match (gate_lock::at(root, "HEAD"), gate_lock::read(root)) {
+            (Ok(committed), Ok(now)) => gate_lock::only_removes(&committed, &now),
+            _ => false,
+        }
+    }
+
     fn warn(&self, message: &str) {
         println!("::warning::{message}");
     }
@@ -388,6 +402,7 @@ mod tests {
         hook_ran: Cell<bool>,
         restored: RefCell<Vec<String>>,
         warnings: RefCell<Vec<String>>,
+        lock_shrank: bool,
     }
 
     impl Fake {
@@ -400,6 +415,7 @@ mod tests {
                 asked_about: RefCell::new(Vec::new()),
                 hook_ran: Cell::new(false),
                 restored: RefCell::new(Vec::new()),
+                lock_shrank: false,
                 warnings: RefCell::new(Vec::new()),
             }
         }
@@ -432,6 +448,10 @@ mod tests {
         fn changed(&self, paths: &[String]) -> bool {
             *self.asked_about.borrow_mut() = paths.to_vec();
             self.changed
+        }
+
+        fn lock_shrank(&self) -> bool {
+            self.lock_shrank
         }
 
         fn restore(&self, paths: &[String]) {
@@ -479,6 +499,22 @@ mod tests {
             }),
             ..inputs()
         }
+    }
+
+    #[test]
+    fn a_lock_that_only_lost_entries_is_landed() {
+        let host = Fake {
+            lock_shrank: true,
+            changed: true,
+            ..Fake::new()
+        };
+        let report = regenerate(&inputs(), &host).unwrap();
+        assert_eq!(report, "paths=soothfast-gate.lock\nchanged=true\n");
+        let kept = Fake::new();
+        assert_eq!(
+            regenerate(&inputs(), &kept).unwrap(),
+            "paths=\nchanged=false\n"
+        );
     }
 
     #[test]

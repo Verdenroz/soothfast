@@ -1104,6 +1104,7 @@ pub(in crate::plan) mod tests {
             files: ["CHANGELOG.md".to_string(), "api/openapi.yaml".to_string()].into(),
             dirs: vec!["sdk/python".into()],
             globs: bot.paths.clone(),
+            ..Allowed::default()
         };
         let changed = changed.iter().map(|c| c.to_string()).collect();
         let p = match landing::is_landing(pr, &bot, &allowed, &changed) {

@@ -860,6 +860,17 @@ of `FAIL`:
 ACPT  mylib::bt_no_trade_risk_metrics instructions 288000.0 -> 412345.0 (+43.2%) per soothfast-gate.lock: "risk block now runs on zero-trade paths (bug fix)"
 ```
 
+An entry stays until a baseline saved on the default branch measures the
+item at the fingerprint it was accepted at. That save drops the entry, and
+the default branch's regeneration lands the shrunken lock. Removing it
+changes no gate. An entry applies only when the gate's merge-base measures
+the item at the entry's base fingerprint, the code before the accepted
+change. A pull request whose merge-base already holds the accepted change
+measures something else there, so the entry cannot match. A pull request
+still on an older merge-base reads its own branch's copy of the lock, which
+the landing does not touch, and once it takes the default branch its
+merge-base has moved past that fingerprint too.
+
 Two things keep this from becoming a second, quieter tolerance:
 
 - **The ceiling is one-sided, anchored at the accepted value, not a band
