@@ -19,6 +19,10 @@
 
 - Narrow test features to the selected packages (#557)
 
+### 🔧 Internal
+
+- Mark the site config structs non_exhaustive (#563)
+
 ---
 
 ### 🔍 API surface
