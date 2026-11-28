@@ -1,7 +1,7 @@
 //! Whether a stored baseline still answers the claims the docs make of its
 //! lane's items.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde_json::Value;
@@ -68,4 +68,35 @@ pub(super) fn resolves(lane: &str, baseline: &Value, claims: &[Claim]) -> bool {
                 claims::values(&single, baseline).is_ok()
             })
     })
+}
+
+/// The lanes of `carried` (each with its stored baseline) that must run after
+/// all: a claim subtracting one item from another reads both from one run,
+/// so a carried lane it ties to a lane that runs here runs too.
+pub(super) fn tied_to_fresh(carried: &[(&str, &Value)], claims: &[Claim]) -> BTreeSet<String> {
+    let lanes: Vec<(&str, &Value, Vec<Unmeasured>)> = carried
+        .iter()
+        .map(|(lane, b)| (*lane, *b, unmeasured::read(b).unwrap_or_default()))
+        .collect();
+    let mut dropped = BTreeSet::new();
+    loop {
+        let owner = |item: &str| {
+            lanes
+                .iter()
+                .find(|(lane, b, e)| !dropped.contains(*lane) && owns(lane, b, e, item))
+                .map(|(lane, ..)| lane.to_string())
+        };
+        let mut more = BTreeSet::new();
+        for claim in claims.iter().filter(|c| c.minus.is_some()) {
+            let items = std::iter::once(&claim.item).chain(claim.minus.iter().map(|m| &m.item));
+            let owners: Vec<Option<String>> = items.map(|i| owner(i)).collect();
+            if owners.iter().any(Option::is_none) {
+                more.extend(owners.into_iter().flatten());
+            }
+        }
+        if more.is_empty() {
+            return dropped;
+        }
+        dropped.extend(more);
+    }
 }

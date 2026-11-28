@@ -170,7 +170,8 @@ impl Plan {
     }
 
     /// A gate lane carries on its own key. While the docs job still runs, it
-    /// also needs a stored baseline that measures every claim of its items.
+    /// also needs a stored baseline that measures every claim of its items,
+    /// and no claim may subtract its numbers from a lane that runs.
     fn decide(
         &mut self,
         inputs: &Inputs,
@@ -227,6 +228,15 @@ impl Plan {
                 })
             })
             .collect();
+        if let Some(claims) = claims.filter(|_| docs_runs) {
+            let gates: Vec<(&str, &Value)> = self
+                .carried
+                .iter()
+                .filter_map(|c| Some((c.lane.as_str(), c.baseline.as_ref()?)))
+                .collect();
+            let tied = coverage::tied_to_fresh(&gates, claims);
+            self.carried.retain(|c| !tied.contains(&c.lane));
+        }
     }
 
     fn units(&self, inputs: &Inputs, site: Option<&Site>, delta: Delta) -> Units {

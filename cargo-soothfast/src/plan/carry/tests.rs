@@ -385,6 +385,36 @@ fn a_gate_runs_when_a_claim_reads_a_metric_its_baseline_lacks() {
 }
 
 #[test]
+fn a_gate_tied_by_a_claim_to_a_gate_that_runs_runs_too() {
+    let repo = repo("carry-claim-tied");
+    let p = documented(&[]);
+    let (_dir, store) = pass_all_with(&p, &repo, None, &|lane| {
+        (lane != "rust:cli").then(|| measured(lane)).flatten()
+    });
+    for (expr, core_carries) in [
+        (
+            "core::a.perfcnt.instructions - cli::x.perfcnt.instructions < 10",
+            false,
+        ),
+        (
+            "core::a.perfcnt.instructions - core::a.perfcnt.instructions < 10",
+            true,
+        ),
+        (
+            "node::t.walltime.p99_ns - core::a.perfcnt.instructions < 10",
+            true,
+        ),
+    ] {
+        repo.write("docs/page.md", &claim(expr));
+        let mut p = documented(&[]);
+        pull(&mut p, &repo, &store, None, &["docs/page.md"]);
+        assert_eq!(p.carries("rust:core"), core_carries, "{expr}");
+        assert!(p.carries("import:node"), "{expr}");
+        assert!(!p.carries("rust:cli"), "{expr}");
+    }
+}
+
+#[test]
 fn an_unreadable_claim_set_keeps_every_gate_running() {
     let repo = repo("carry-claims-unread");
     let p = documented(&[]);
