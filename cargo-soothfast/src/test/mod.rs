@@ -3,6 +3,7 @@
 mod cargo;
 mod cert;
 pub(crate) mod config;
+mod features;
 #[cfg(test)]
 pub(crate) mod fixture;
 pub(crate) mod key;
@@ -134,10 +135,20 @@ fn drive(args: &[String]) -> Result<i32, String> {
     let defaults = config.resolve(&args.only, Group::Test)?;
     args.cargo_args = with_defaults(args.cargo_args, defaults);
     let retries = cfg.retries;
-    let pkgs = select::packages(&root).map_err(|e| e.to_string())?;
+    let meta = crate::workspace::metadata(None, true).map_err(|e| e.to_string())?;
+    let pkgs = select::parse_packages(&meta, &root);
     cfg.check_packages(pkgs.iter().map(|p| p.name.as_str()))?;
     let total = pkgs.len();
     let selected = select_packages(&args, &root, &pkgs, &cfg)?;
+    let (cargo_args, dropped) =
+        features::narrow(&args.cargo_args, &selected, &pkgs, &features::parse(&meta));
+    if !dropped.is_empty() {
+        println!(
+            "test: no selected package takes --features {}; dropped",
+            dropped.join(",")
+        );
+    }
+    args.cargo_args = cargo_args;
     let mut tally = Tally::default();
     if selected.is_empty() {
         println!("{}", tally.summary(0, total));

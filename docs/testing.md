@@ -17,6 +17,13 @@ Flags before `--` that soothfast does not own go to `cargo test`: features,
 binary. `--no-doc` skips doc tests. `--no-run` builds the selected packages'
 test binaries and runs nothing: no doc tests, and no pass is read or stored.
 
+`--features` (and `-F`) is narrowed to the selected packages the way cargo
+reads it, so a change that selects only some packages does not fail on
+features meant for the others. A `pkg/feature` spec stays when `pkg` is
+selected or a direct dependency of a selected package; a bare feature stays
+when at least one selected package declares it. Every spec dropped is named
+in one line. `--all-features` is passed through as given.
+
 `-p`/`--package` replaces the change-based selection: it tests exactly the
 named packages, and a name that is not a workspace member is an error.
 `--exclude` subtracts from whatever was selected.
