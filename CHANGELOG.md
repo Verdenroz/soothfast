@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased (draft vs v0.10.0)
+
+<!-- soothfast:notes -->
+<!-- ### Overview -->
+<!-- What this release means for someone using it. One paragraph. -->
+
+<!-- ### Upgrade notes -->
+<!-- What a consumer has to do. "Nothing" is a useful answer. -->
+<!-- /soothfast:notes -->
+
+### 🐛 Fixes
+
+- Let a package files claim beat test ignore (#545)
+
+
 ## 0.10.0 - 2026-11-27
 
 <!-- soothfast:notes -->
