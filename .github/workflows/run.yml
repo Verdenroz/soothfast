@@ -1188,12 +1188,38 @@ jobs:
           name: soothfast-store-rustdoc
           path: ${{ runner.temp }}/store-in
       - name: Unpack the built stores
+        id: store
         run: |
           if [ -f "$RUNNER_TEMP/store-in/store.tar" ]; then
             mkdir -p .soothfast
             tar -xf "$RUNNER_TEMP/store-in/store.tar" -C .soothfast
             echo "CARGO_INCREMENTAL=0" >>"$GITHUB_ENV"
+            echo "hit=true" >>"$GITHUB_OUTPUT"
           fi
+      # Without the built stores, the docs job's rustdoc cache and the rustdoc
+      # target, read only.
+      - if: steps.store.outputs.hit != 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rustdoc
+          save-if: "false"
+      - name: Name the docs job's rustdoc cache
+        if: steps.store.outputs.hit != 'true'
+        id: rustdoc-key
+        env:
+          RUNNER_OS_NAME: ${{ runner.os }}
+          RUNNER_ARCH_NAME: ${{ runner.arch }}
+        run: echo "prefix=soothfast-rustdoc-docs--${RUNNER_OS_NAME}-${RUNNER_ARCH_NAME}" >>"$GITHUB_OUTPUT"
+      - name: Restore the docs job's rustdoc JSON
+        if: steps.store.outputs.hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .soothfast/rustdoc
+          key: ${{ steps.rustdoc-key.outputs.prefix }}-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            ${{ steps.rustdoc-key.outputs.prefix }}-${{ github.ref_name }}-
+            ${{ steps.rustdoc-key.outputs.prefix }}-${{ github.event.pull_request.base.ref || github.ref_name }}-
+            ${{ steps.rustdoc-key.outputs.prefix }}-${{ github.event.repository.default_branch }}-
       # The hook reads the executables and rustdoc JSON the spec jobs built,
       # so this job compiles neither again.
       - name: Download the spec jobs' builds

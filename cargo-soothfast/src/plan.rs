@@ -353,8 +353,8 @@ impl Plan {
         self.docs && !self.carries("docs")
     }
 
-    /// Whether the docs job builds the site. It has the gate's merged
-    /// baseline, which a job of the check matrix does not.
+    /// Whether the site builds from the docs job's merged baseline, in the
+    /// docs job or the site job, which a job of the check matrix lacks.
     fn site_in_docs(&self) -> bool {
         self.docs && self.checks.iter().any(|c| c.kind == "site")
     }
@@ -392,7 +392,8 @@ impl Plan {
             .filter(move |c| !(reads && c.kind == "spec"))
     }
 
-    /// The site deploys when the file asks for it and the docs job builds it.
+    /// The site deploys when the file asks for it and builds from the docs
+    /// job's baseline.
     fn site_deploy(&self) -> bool {
         self.pages && self.site_in_docs()
     }
