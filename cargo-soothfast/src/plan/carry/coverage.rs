@@ -167,6 +167,27 @@ pub(super) fn tied_to_fresh(carried: &[Gate], claims: &[Claim]) -> BTreeSet<Stri
     }
 }
 
+/// Each of `carried` after the first that holds an item an earlier one
+/// holds, which stale listers can leave in two slices.
+pub(super) fn overlapping(carried: &[Gate]) -> BTreeSet<String> {
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let mut out = BTreeSet::new();
+    for (lane, baseline, _) in carried {
+        let ids: Vec<&str> = baseline["items"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(id, _)| id.as_str())
+            .collect();
+        if ids.iter().any(|id| seen.contains(id)) {
+            out.insert(lane.to_string());
+        } else {
+            seen.extend(ids);
+        }
+    }
+    out
+}
+
 /// The prefixes an import baseline's items were imported under.
 fn imported_prefixes(baseline: &Value) -> impl Iterator<Item = &str> {
     let items = baseline["items"].as_object().into_iter().flatten();
@@ -180,6 +201,22 @@ fn imported_prefixes(baseline: &Value) -> impl Iterator<Item = &str> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_second_of_two_slices_holding_one_item_is_dropped() {
+        let core = json!({"items": {"core::a": {}, "core::s": {}}});
+        let cli = json!({"items": {"cli::x": {}, "core::s": {}}});
+        let tool = json!({"items": {"tool::t": {}}});
+        let carried = [
+            ("rust:core", &core, "1"),
+            ("rust:cli", &cli, "1"),
+            ("rust:tool", &tool, "1"),
+        ];
+        assert_eq!(
+            overlapping(&carried),
+            BTreeSet::from(["rust:cli".to_string()])
+        );
+    }
 
     #[test]
     fn a_lane_whose_unmeasured_list_does_not_read_is_dropped() {

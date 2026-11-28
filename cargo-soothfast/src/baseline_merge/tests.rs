@@ -558,9 +558,25 @@ fn a_carried_import_never_supplies_noise_or_build() {
 }
 
 #[test]
-fn a_carried_item_a_leg_also_holds_is_corrupt() {
-    let mut files = vec![shard_file(1)];
-    files.push(carried_file("cli", &owned_by(1, 3)));
+fn a_leg_of_this_run_wins_an_item_a_carried_file_also_holds() {
+    let id = owned_by(1, 3);
+    let (label, mut carried) = carried_file("cli", &id);
+    carried["items"][&id] = json!({ "alloc": { "allocs": 9, "bytes": 9 } });
+    carried["assertions"] = json!([{"id": id, "kind": "alloc", "detail": "d", "ok": false}]);
+    let files = vec![
+        (label, carried),
+        shard_file(1),
+        shard_file(2),
+        shard_file(3),
+    ];
+    let merged = merge(&files, 3, &packages()).unwrap();
+    assert_eq!(merged["items"][&id], item());
+    assert_eq!(merged["assertions"], json!([]));
+}
+
+#[test]
+fn two_carried_files_holding_one_item_are_corrupt() {
+    let files = vec![carried_file("core", "x::a"), carried_file("cli", "x::a")];
     assert!(matches!(
         merge(&files, 3, &packages()),
         Err(MergeError::Corrupt(_))

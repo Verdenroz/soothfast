@@ -22,8 +22,9 @@ const SHARD_KEY: &str = "shard";
 pub const LISTED_KEY: &str = "listed";
 /// The packages a carried file holds the items of (none for an import), taken
 /// from a stored pass instead of a gate leg of this run. It adds items, owners
-/// and assertions; a Rust one's `noise_pct` and `build` count only when no
-/// gate leg is present, and an import's never do.
+/// and assertions, an item a leg of this run also holds taking the leg's
+/// copy; a Rust one's `noise_pct` and `build` count only when no gate leg is
+/// present, and an import's never do.
 pub const CARRIED_KEY: &str = "carried";
 /// The import prefix of an import gate's file, which is no shard of the gate.
 pub const IMPORTED_KEY: &str = "imported";
@@ -303,7 +304,14 @@ fn merge_on(
     let mut origin: BTreeMap<String, &str> = BTreeMap::new();
     let mut carried: BTreeSet<&str> = BTreeSet::new();
     let mut carried_meta: Vec<&Value> = Vec::new();
-    for (label, doc) in files {
+    let is_carried = |doc: &Value| doc.get(CARRIED_KEY).is_some();
+    let fresh_first = files
+        .iter()
+        .filter(|(_, doc)| !is_carried(doc))
+        .chain(files.iter().filter(|(_, doc)| is_carried(doc)));
+    let mut fresh_ids: BTreeSet<&str> = BTreeSet::new();
+    for (label, doc) in fresh_first {
+        let mut shadowed: BTreeSet<&str> = BTreeSet::new();
         let file_entries = unmeasured::read(doc).map_err(|e| corrupt(label, e))?;
         let file_items = match doc.get("items") {
             None => &no_items,
@@ -359,12 +367,21 @@ fn merge_on(
             }
         }
         for (id, v) in file_items {
+            if is_carried(doc) && fresh_ids.contains(id.as_str()) {
+                shadowed.insert(id);
+                continue;
+            }
             if let Some(first) = origin.insert(id.clone(), label) {
                 return Err(corrupt(label, format!("{id} is in {first} too")));
             }
+            if !is_carried(doc) {
+                fresh_ids.insert(id);
+            }
             all_items.insert(id.clone(), v.clone());
         }
-        for a in doc["assertions"].as_array().into_iter().flatten() {
+        let assertions_of = doc["assertions"].as_array().into_iter().flatten();
+        for a in assertions_of.filter(|a| a["id"].as_str().is_none_or(|id| !shadowed.contains(id)))
+        {
             let idless = |a: &Value| a["id"].as_str().is_none_or(str::is_empty);
             let same = |b: &&Value| {
                 idless(a) && idless(b) && b["kind"] == a["kind"] && b["detail"] == a["detail"]

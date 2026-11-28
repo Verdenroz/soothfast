@@ -240,7 +240,8 @@ impl Plan {
     }
 
     /// Drops, until none is left, each carried gate that a running gate lists
-    /// an item of, since both would hold it, or that a claim ties to one.
+    /// an item of, or that holds an item an earlier carried gate holds, since
+    /// both would hold it, or that a claim ties to one.
     fn drop_entangled(&mut self, claims: &[Claim]) {
         loop {
             let running: BTreeSet<&str> = self
@@ -256,6 +257,7 @@ impl Plan {
                 .filter_map(|c| Some((c.lane.as_str(), c.baseline.as_ref()?, c.run.as_str())))
                 .collect();
             let mut out = coverage::tied_to_fresh(&gates, claims);
+            out.extend(coverage::overlapping(&gates));
             out.extend(
                 gates
                     .iter()
