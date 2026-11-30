@@ -209,10 +209,29 @@ pub fn dependency_features(
     dir: Option<&Path>,
     features: Option<&str>,
 ) -> io::Result<BTreeMap<String, String>> {
+    tree_features(pkg, dir, Features::Requested(features))
+}
+
+/// [`dependency_features`] for `pkg` built under `features`, as its own
+/// rustdoc build asks for them.
+pub(super) fn tree_features(
+    pkg: &str,
+    dir: Option<&Path>,
+    features: Features<'_>,
+) -> io::Result<BTreeMap<String, String>> {
     let mut cmd = Command::new("cargo");
     cmd.args([&format!("+{}", rustdoc_toolchain()), "tree", "-p", pkg]);
-    if let Some(f) = features {
-        cmd.args(["--features", f]);
+    match features {
+        Features::Requested(Some(f)) => {
+            cmd.args(["--features", f]);
+        }
+        Features::Requested(None) => {}
+        Features::Exactly(f) => {
+            cmd.args(["--no-default-features", "--features", f]);
+        }
+        Features::All => {
+            cmd.arg("--all-features");
+        }
     }
     cmd.args(["-e", "normal", "--prefix", "none", "-f", "{lib}|{f}"]);
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());

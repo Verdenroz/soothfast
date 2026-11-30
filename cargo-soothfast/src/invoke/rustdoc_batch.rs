@@ -17,12 +17,9 @@ use std::time::SystemTime;
 use serde_json::Value;
 
 use super::rustdoc::{
-    crate_dirs, doc_json, run_teeing_stderr, rustdoc_store_key, rustdoc_toolchain,
+    crate_dirs, doc_json, run_teeing_stderr, rustdoc_store_key, rustdoc_toolchain, tree_features,
 };
-use super::{
-    RustdocFeatures, Visibility, cargo_messages, dependency_features, target_dir, timed,
-    workspace_root,
-};
+use super::{RustdocFeatures, Visibility, cargo_messages, target_dir, timed, workspace_root};
 use crate::{rustdoc_inputs, rustdocstore};
 
 /// Put the rustdoc JSON of each `(package, features)` the store lacks into
@@ -42,35 +39,47 @@ pub fn warm_rustdoc(
         let keyed = features.borrowed().key();
         rustdoc_store_key(pkg, dir, &root, keyed.as_deref(), visibility, &toolchain)
     };
-    let mut pending: Vec<Request> = single_requests(crates)
+    let missing: Vec<(&str, &RustdocFeatures, String)> = single_requests(crates)
         .into_iter()
         .filter_map(|(pkg, features)| {
             let key = key_of(pkg, features)?;
-            if rustdocstore::holds(&key, &root) {
-                return None;
-            }
-            Request::resolve(pkg, features, key, dir)
+            (!rustdocstore::holds(&key, &root)).then_some((pkg, features, key))
         })
         .collect();
+    if missing.len() < 2 {
+        return;
+    }
+    let mut pending: Vec<Request> = missing
+        .into_iter()
+        .filter_map(|(pkg, features, key)| Request::resolve(pkg, features, key, dir))
+        .collect();
     let Ok(target) = target_dir(dir) else { return };
+    let batch = Batch {
+        root: &root,
+        dir,
+        target: &target,
+        toolchain: &toolchain,
+        visibility,
+    };
     while pending.len() > 1 {
-        let batch = Batch {
-            root: &root,
-            dir,
-            target: &target,
-            toolchain: &toolchain,
-            visibility,
-        };
-        let stored = batch.run(&pending, |r| key_of(&r.pkg, &r.features));
-        if stored.is_empty() {
+        let round = batch.run(&pending, |r| key_of(&r.pkg, &r.features));
+        if round.stored.is_empty() {
             return;
         }
-        pending.retain(|r| !stored.contains(&r.pkg));
+        pending.retain(|r| round.mismatched.contains(&r.pkg));
     }
 }
 
-/// One crate to document: what to ask cargo for, and the features it and the
-/// workspace crates under it get when it is built on its own.
+/// What one batch did: the packages it stored, and those it built under
+/// other features than their own builds would, which another round may store.
+#[derive(Default)]
+struct Round {
+    stored: BTreeSet<String>,
+    mismatched: BTreeSet<String>,
+}
+
+/// One crate to document: what to ask cargo for, and the features it and
+/// every crate under it get when it is built on its own.
 struct Request {
     pkg: String,
     features: RustdocFeatures,
@@ -87,14 +96,16 @@ impl Request {
         dir: Option<&Path>,
     ) -> Option<Self> {
         let lib = lib_name(pkg);
-        let expected: BTreeMap<String, BTreeSet<String>> = match features {
-            RustdocFeatures::Exactly(f) => BTreeMap::from([(lib.clone(), feature_set(f))]),
-            RustdocFeatures::Requested(f) => dependency_features(pkg, dir, f.as_deref())
+        let names_dependency = |f: &str| f.contains('/');
+        if matches!(features, RustdocFeatures::Requested(Some(f)) if names_dependency(f)) {
+            return None;
+        }
+        let expected: BTreeMap<String, BTreeSet<String>> =
+            tree_features(pkg, dir, features.borrowed())
                 .ok()?
                 .into_iter()
                 .map(|(l, f)| (l, feature_set(&f)))
-                .collect(),
-        };
+                .collect();
         Some(Request {
             pkg: pkg.to_string(),
             features: features.clone(),
@@ -105,22 +116,22 @@ impl Request {
     }
 
     /// Whether `built` documented the crate with its own features, and built
-    /// each workspace crate in `reexported` with the features its own build
-    /// gives that crate.
+    /// every unit of each crate in `reexported` with the features its own
+    /// build gives that crate.
     fn holds_in(&self, built: &Units, reexported: &BTreeSet<String>) -> bool {
         let lib = lib_name(&self.pkg);
         built.docs.get(&lib) == Some(&self.asked)
             && reexported
                 .iter()
                 .all(|l| match (self.expected.get(l), built.units.get(l)) {
-                    (Some(want), Some(sets)) => sets.contains(want),
+                    (Some(want), Some(sets)) => sets.iter().all(|s| s == want),
                     _ => true,
                 })
     }
 }
 
 /// What one run built: each documented lib's features, and the feature sets
-/// of every workspace unit by lib name.
+/// of every unit by lib name.
 #[derive(Default)]
 struct Units {
     docs: BTreeMap<String, BTreeSet<String>>,
@@ -138,30 +149,26 @@ struct Batch<'a> {
 impl Batch<'_> {
     /// Document `requests` together and store each that came out as its own
     /// build would. Returns the packages stored.
-    fn run(
-        &self,
-        requests: &[Request],
-        key_now: impl Fn(&Request) -> Option<String>,
-    ) -> BTreeSet<String> {
-        let mut stored = BTreeSet::new();
+    fn run(&self, requests: &[Request], key_now: impl Fn(&Request) -> Option<String>) -> Round {
+        let mut round = Round::default();
         let started = SystemTime::now();
         let Ok(tracked) = self.doc(requests.iter(), true) else {
-            return stored;
+            return round;
         };
         if !tracked.status.success() {
-            return stored;
+            return round;
         }
         let found: Vec<(&Request, PathBuf)> = requests
             .iter()
             .filter_map(|r| Some((r, own_dep_info(self.target, &r.pkg, started)?)))
             .collect();
         if found.is_empty() {
-            return stored;
+            return round;
         }
         // With `--emit=dep-info` rustdoc writes nothing else, so the JSON comes
         // from a second run without it.
         let Ok(plain) = self.doc(found.iter().map(|(r, _)| *r), false) else {
-            return stored;
+            return round;
         };
         let built = built(&plain.stdout);
         let messages: Vec<(Value, &[u8])> = tracked
@@ -178,6 +185,7 @@ impl Batch<'_> {
                 continue;
             };
             if !request.holds_in(&built, &reexported) {
+                round.mismatched.insert(request.pkg.clone());
                 continue;
             }
             let Some(dirs) = crate_dirs(&request.pkg, self.dir) else {
@@ -188,10 +196,10 @@ impl Batch<'_> {
             let now = key_now(request);
             rustdocstore::store(&request.key, now, self.root, &inputs, started, &json);
             if rustdocstore::holds(&request.key, self.root) {
-                stored.insert(request.pkg.clone());
+                round.stored.insert(request.pkg.clone());
             }
         }
-        stored
+        round
     }
 
     fn doc<'r>(
@@ -323,9 +331,6 @@ fn add_rustdoc_flag(cmd: &mut Command, flag: &str) {
 fn built(stdout: &[u8]) -> Units {
     let mut built = Units::default();
     for msg in cargo_messages(stdout).filter(|m| m["reason"] == "compiler-artifact") {
-        let local = msg["package_id"]
-            .as_str()
-            .is_some_and(|id| id.starts_with("path+"));
         let Some(lib) = msg["target"]["name"].as_str().map(lib_name) else {
             continue;
         };
@@ -335,9 +340,7 @@ fn built(stdout: &[u8]) -> Units {
         if is_doc_unit(&msg) {
             built.docs.insert(lib.clone(), features.clone());
         }
-        if local {
-            built.units.entry(lib).or_default().insert(features);
-        }
+        built.units.entry(lib).or_default().insert(features);
     }
     built
 }
