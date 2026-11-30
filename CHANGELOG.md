@@ -1,13 +1,32 @@
 # Changelog
 
-## Unreleased (draft vs v0.12.1)
+## 0.13.0 - 2026-11-30
 
 <!-- soothfast:notes -->
-<!-- ### Overview -->
-<!-- What this release means for someone using it. One paragraph. -->
+### Overview
+A minor release that shortens an adopter's pull request run in three places.
+Spec and SDK generation document the workspace crates a spec reads types from
+in one nightly `cargo doc` instead of one `cargo rustdoc` each, and `ci
+coverage` does the same for the packages it reports on, so the dependencies
+those crates share are checked once rather than once per crate. A crate is
+stored from that build only when its own features, and those of every crate it
+re-exports from, match a build of that crate alone, so the JSON each command
+reads is the one it read before. The reusable workflow's docs job no longer
+waits for the perf gate: binds, doc tests and examples run as soon as the
+rustdoc build is done, and a new `Claims check` job evaluates the claims after
+the gate and builds the site with that run's numbers. The job graph change is
+why this is a minor release.
 
-<!-- ### Upgrade notes -->
-<!-- What a consumer has to do. "Nothing" is a useful answer. -->
+### Upgrade notes
+- A workflow that calls `run.yml` gains a `Claims check` job beside `Docs
+  check`. A ruleset that requires `soothfast / verdict` needs no change. One
+  that requires `Docs check` by name no longer covers claims until it also
+  requires `Claims check`.
+- A spec's workspace crates are documented with the features the spec package
+  enables in them rather than their own defaults, so a type gated behind one of
+  those features now resolves instead of being reported as a gap.
+- `docs check` takes `--claims-only` and `--no-claims`, and `ci docs` takes the
+  same pair. Bare `ci docs` runs the whole check as before.
 <!-- /soothfast:notes -->
 
 ### ⚡ Performance
