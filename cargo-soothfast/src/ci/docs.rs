@@ -136,7 +136,7 @@ fn assemble(env: &CiEnv, opts: &Options, sit: &Situation) -> Steps {
         check.push("--claims-only".into());
     }
     let skip_reason = skip_reason(sit);
-    if skip_reason.is_some() {
+    if skip_reason.is_some() && !opts.claims_only {
         check.push("--skip-claims".into());
     }
     let merge = match (&opts.baselines, skip_reason) {
@@ -174,6 +174,9 @@ fn merge_args(env: &CiEnv, opts: &Options, sit: &Situation) -> Vec<String> {
 fn execute(steps: &Steps, mut run: impl FnMut(&[String]) -> i32) -> i32 {
     if let Some(reason) = steps.skip_reason {
         println!("claims not evaluated: {reason}");
+        if steps.claims_only {
+            return 0;
+        }
     }
     let mut check = steps.check.clone();
     let mut merged = 0;
@@ -602,8 +605,12 @@ mod tests {
         };
         let steps = assemble(&env, &opts(&["--claims-only", "--baselines", "dl"]), &sit);
         assert_eq!(steps.merge, None);
-        let tail = &steps.check[steps.check.len() - 2..];
-        assert_eq!(tail, ["--claims-only", "--skip-claims"]);
+        let mut ran = Vec::new();
+        let code = execute(&steps, |args| {
+            ran.push(args.to_vec());
+            0
+        });
+        assert_eq!((code, ran.len()), (0, 0));
     }
 
     #[test]
