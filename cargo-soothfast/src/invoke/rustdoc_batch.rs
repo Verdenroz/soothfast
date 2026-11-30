@@ -95,11 +95,10 @@ impl Request {
         key: String,
         dir: Option<&Path>,
     ) -> Option<Self> {
-        let lib = lib_name(pkg);
-        let names_dependency = |f: &str| f.contains('/');
-        if matches!(features, RustdocFeatures::Requested(Some(f)) if names_dependency(f)) {
+        if matches!(features, RustdocFeatures::Requested(Some(f)) if f.contains('/')) {
             return None;
         }
+        let lib = lib_name(pkg);
         let expected: BTreeMap<String, BTreeSet<String>> =
             tree_features(pkg, dir, features.borrowed())
                 .ok()?
@@ -152,7 +151,7 @@ impl Batch<'_> {
     fn run(&self, requests: &[Request], key_now: impl Fn(&Request) -> Option<String>) -> Round {
         let mut round = Round::default();
         let started = SystemTime::now();
-        let Ok(tracked) = self.doc(requests.iter(), true) else {
+        let Ok(tracked) = self.doc(&requests.iter().collect::<Vec<_>>(), true) else {
             return round;
         };
         if !tracked.status.success() {
@@ -167,7 +166,7 @@ impl Batch<'_> {
         }
         // With `--emit=dep-info` rustdoc writes nothing else, so the JSON comes
         // from a second run without it.
-        let Ok(plain) = self.doc(found.iter().map(|(r, _)| *r), false) else {
+        let Ok(plain) = self.doc(&found.iter().map(|(r, _)| *r).collect::<Vec<_>>(), false) else {
             return round;
         };
         let built = built(&plain.stdout);
@@ -181,10 +180,10 @@ impl Batch<'_> {
             if !written_since(&json, started) {
                 continue;
             }
-            let Some(reexported) = reexported_from(&json) else {
-                continue;
-            };
-            if !request.holds_in(&built, &reexported) {
+            let every: BTreeSet<String> = request.expected.keys().cloned().collect();
+            let holds = request.holds_in(&built, &every)
+                || reexported_from(&json).is_some_and(|r| request.holds_in(&built, &r));
+            if !holds {
                 round.mismatched.insert(request.pkg.clone());
                 continue;
             }
@@ -202,12 +201,7 @@ impl Batch<'_> {
         round
     }
 
-    fn doc<'r>(
-        &self,
-        requests: impl Iterator<Item = &'r Request>,
-        tracked: bool,
-    ) -> std::io::Result<super::rustdoc::Built> {
-        let requests: Vec<&Request> = requests.collect();
+    fn doc(&self, requests: &[&Request], tracked: bool) -> std::io::Result<super::rustdoc::Built> {
         let names: Vec<&str> = requests.iter().map(|r| r.pkg.as_str()).collect();
         let features = joint_features(requests.iter().map(|r| (r.pkg.as_str(), &r.asked)));
         let cmd = doc_command(
@@ -355,7 +349,7 @@ fn is_doc_unit(msg: &Value) -> bool {
 /// `<profile>/build/<pkg>/<hash>/out/` in cargo's per-package layout. Only one
 /// written since `started` counts.
 fn own_dep_info(target: &Path, pkg: &str, started: SystemTime) -> Option<PathBuf> {
-    let file = format!("{}.d", pkg.replace('-', "_"));
+    let file = format!("{}.d", lib_name(pkg));
     let mut candidates = vec![target.join("doc").join(&file)];
     for profile in std::fs::read_dir(target).into_iter().flatten().flatten() {
         let units = profile.path().join("build").join(pkg);

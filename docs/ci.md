@@ -1388,6 +1388,13 @@ build for example, passes with `coverage could not run: ERROR` in its output
 when it sets no minimum, and exits 2 with an `errored` verdict when it sets
 one.
 
+Before the reports run, `ci coverage` documents the packages the rustdoc store
+lacks in one nightly `cargo doc`, so the workspace crates they share are
+checked once rather than once per package. A package is stored from it only
+when its own features, and those of every crate it re-exports from, match a
+build of that package alone; the rest are documented again in a smaller batch,
+or on their own.
+
 Each package records a `check` verdict named `coverage-PKG`, and the record
 carries the per-dimension figures (covered, total, percent and minimum). The
 comment shows them as one table above the sections, a row per package and a
