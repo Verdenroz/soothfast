@@ -221,9 +221,10 @@ A repo with only a cargo workspace keeps the workflow init has always
 written. Once it has other projects, `[runner]` labels or `ci = false` under
 `[test]`, the workflow is a caller: triggers, permissions and one job that uses
 `.github/workflows/run.yml` from this repository at the pinned release. The
-pin is written twice, as the `uses:` ref and as the `soothfast_ref` input,
-because a called workflow cannot read its own ref; the workflow stops when
-the input is empty, and `init --check` reports a caller where they disagree.
+`uses:` ref decides the version: the called workflow takes its scripts and CLI
+from the commit GitHub read it from. The pin is also written as the
+`soothfast_ref` input, the fallback when GitHub names no such commit, and
+`init --check` reports a caller where the two disagree.
 It passes no secrets: the bot authenticates by OIDC and comments use the job's
 own token. `--pin REF` writes the `uses:` at another commit, tag or branch,
 so an unreleased commit can be tried; a bare commit pin is kept by later

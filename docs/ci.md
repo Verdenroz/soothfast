@@ -1626,9 +1626,9 @@ jobs:
       package: mylib
 ```
 
-`soothfast_ref` is the same tag or commit as in the `uses:` line, which the
-workflow cannot read for itself. Left empty, the scripts come from the commit
-GitHub reports for the workflow, and from the default branch with a warning
-when it reports none. `cli-artifact` names an artifact holding a prebuilt CLI at
+The scripts come from the commit GitHub reports for the workflow.
+`soothfast_ref`, the same tag or commit as in the `uses:` line, is the
+fallback when it reports none, and the default branch, with a warning, when
+both are empty. `cli-artifact` names an artifact holding a prebuilt CLI at
 `bin/cargo-soothfast` from earlier in the same run; without it the workflow
 installs the release matching your `Cargo.lock`.

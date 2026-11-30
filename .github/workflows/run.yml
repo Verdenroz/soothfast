@@ -8,7 +8,7 @@ on:
     inputs:
       soothfast_ref:
         description: "Commit, tag or branch of this repository the caller pins; the scripts come from the commit this workflow was read from when GitHub names it"
-        required: true
+        required: false
         type: string
       bot:
         description: "Land regenerated files and act on labels as soothfast-bot"

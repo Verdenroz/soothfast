@@ -12,7 +12,7 @@ on:
       soothfast_ref:
         description: The ref of Verdenroz/soothfast whose action/ scripts to run, when GitHub does not name the commit this workflow was read from.
         type: string
-        required: true
+        required: false
       runs_on:
         description: JSON for the runner labels of the job.
         type: string
