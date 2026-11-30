@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased (draft vs v0.13.0)
+
+<!-- soothfast:notes -->
+<!-- ### Overview -->
+<!-- What this release means for someone using it. One paragraph. -->
+
+<!-- ### Upgrade notes -->
+<!-- What a consumer has to do. "Nothing" is a useful answer. -->
+<!-- /soothfast:notes -->
+
+### 🐛 Fixes
+
+- ci: Run scripts from the workflow's own commit (#576)
+
+
 ## 0.13.0 - 2026-11-30
 
 <!-- soothfast:notes -->
