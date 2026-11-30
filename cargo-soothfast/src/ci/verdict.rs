@@ -146,6 +146,16 @@ mod tests {
     }
 
     #[test]
+    fn an_expected_claims_job_with_no_record_is_errored() {
+        let dir = scratch("expect-claims");
+        put(&dir, "docs", "docs", "pass", "ok");
+        let args = argv(&["--expect", "docs:docs", "--expect", "claims:docs"]);
+        assert_eq!(run(&env(Some(&dir)), &args), 1);
+        assert!(body(&dir).contains("### `claims`\nerrored | docs"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn accepted_waives_a_regression_but_not_an_error_or_a_check() {
         let accept = argv(&["--accepted", "perf-ok"]);
         let dir = scratch("waive");
