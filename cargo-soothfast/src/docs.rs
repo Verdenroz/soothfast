@@ -27,6 +27,8 @@ struct DocsArgs {
     skip_claims: bool,
     /// `docs check` runs the bind checks alone and reads no baseline.
     binds_only: bool,
+    /// `docs check` evaluates claims alone, leaving binds and generated files to another run.
+    claims_only: bool,
     /// `docs accept` drops locked binds no scanned page binds.
     allow_gone: bool,
     features: Option<String>,
@@ -121,6 +123,7 @@ pub fn run(args: &[String]) -> i32 {
         check_only: false,
         skip_claims: false,
         binds_only: false,
+        claims_only: false,
         allow_gone: false,
         features: None,
         package_features: BTreeMap::new(),
@@ -154,6 +157,7 @@ pub fn run(args: &[String]) -> i32 {
             "--json" => a.json = true,
             "--skip-claims" => a.skip_claims = true,
             "--binds-only" => a.binds_only = true,
+            "--claims-only" => a.claims_only = true,
             "--allow-gone" => a.allow_gone = true,
             "--features" => a.features = it.next().cloned(),
             "--target" => a.target = it.next().cloned(),
@@ -205,6 +209,12 @@ pub fn run(args: &[String]) -> i32 {
 
     if a.binds_only && sub != "check" {
         return err("--binds-only applies to docs check only");
+    }
+    if a.claims_only && sub != "check" {
+        return err("--claims-only applies to docs check only");
+    }
+    if a.claims_only && (a.binds_only || a.skip_claims) {
+        return err("--claims-only excludes --binds-only and --skip-claims");
     }
     match sub.as_str() {
         "check" => check(&a),
@@ -483,7 +493,7 @@ fn check_scanned(a: &DocsArgs, scanned: &Scanned) -> i32 {
     let mut failures = 0u32;
 
     // 0. Markers in tracked markdown the scan scope leaves out.
-    if a.paths.is_empty() {
+    if a.paths.is_empty() && !a.claims_only {
         for file in unscanned_marker_files(scanned) {
             failures += 1;
             println!(
@@ -493,7 +503,7 @@ fn check_scanned(a: &DocsArgs, scanned: &Scanned) -> i32 {
     }
 
     // 1. Bind fingerprints vs soothfast.lock.
-    let any_binds = scanned.docs.iter().any(|(_, d, _)| !d.binds.is_empty());
+    let any_binds = !a.claims_only && scanned.docs.iter().any(|(_, d, _)| !d.binds.is_empty());
     if any_binds {
         let surfs = match surfaces_for_binds(a, scanned) {
             Ok(s) => s,
@@ -559,7 +569,7 @@ fn check_scanned(a: &DocsArgs, scanned: &Scanned) -> i32 {
         Ok(full) => full,
         Err(e) => return err(&e),
     };
-    if full {
+    if full && !a.claims_only {
         let lock = match lockfile::read(&scanned.root) {
             Ok(l) => l,
             Err(e) => return err(&format!("cannot read soothfast.lock: {e}")),
@@ -620,7 +630,7 @@ fn check_scanned(a: &DocsArgs, scanned: &Scanned) -> i32 {
     }
 
     // 3. Generated-artifact manifest: regenerate in memory, compare to disk.
-    if let Some(pkg) = a.pkg.as_ref().filter(|_| !a.binds_only) {
+    if let Some(pkg) = a.pkg.as_ref().filter(|_| !a.binds_only && !a.claims_only) {
         match invoke::pkg_dir(pkg) {
             Err(e) => return err(&e.to_string()),
             Ok(dir) => {
@@ -1361,6 +1371,49 @@ mod tests {
         assert_eq!(check_scanned(&a, &scan_at(&a, dir.clone()).unwrap()), 0);
         std::fs::write(dir.join("src/util.py"), "def parse():\n    return 2\n").unwrap();
         assert_eq!(check_scanned(&a, &scan_at(&a, dir).unwrap()), 1);
+    }
+
+    #[test]
+    fn claims_only_ignores_binds_but_a_failing_claim_still_fails() {
+        let dir = project_without_cargo("claimsonly");
+        std::fs::write(
+            dir.join("README.md"),
+            "# Demo\n\n<!-- soothfast:claim pytest::t.py::test_parse.walltime.median_ns < 1000 -->\nfast.\n\n<!-- soothfast:bind src/util.py#parse -->\nparse.\n<!-- /soothfast:bind -->\n",
+        )
+        .unwrap();
+        let a = DocsArgs {
+            claims_only: true,
+            ..DocsArgs::default()
+        };
+        assert_eq!(check_scanned(&a, &scan_at(&a, dir.clone()).unwrap()), 2);
+        let b = DocsArgs::default();
+        assert_eq!(check_scanned(&b, &scan_at(&b, dir).unwrap()), 2);
+    }
+
+    #[test]
+    fn claims_only_skips_an_unlocked_bind_when_claims_are_skipped_by_the_caller() {
+        let dir = project_without_cargo("claimsonlybinds");
+        std::fs::write(
+            dir.join("README.md"),
+            "<!-- soothfast:bind src/util.py#parse -->\nparse.\n<!-- /soothfast:bind -->\n",
+        )
+        .unwrap();
+        let a = DocsArgs {
+            claims_only: true,
+            ..DocsArgs::default()
+        };
+        assert_eq!(check_scanned(&a, &scan_at(&a, dir.clone()).unwrap()), 0);
+        let b = DocsArgs::default();
+        assert_eq!(check_scanned(&b, &scan_at(&b, dir).unwrap()), 1);
+    }
+
+    #[test]
+    fn claims_only_is_rejected_outside_check_and_beside_the_other_modes() {
+        let run =
+            |args: &[&str]| super::run(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(run(&["accept", "--claims-only"]), 2);
+        assert_eq!(run(&["check", "--claims-only", "--binds-only"]), 2);
+        assert_eq!(run(&["check", "--claims-only", "--skip-claims"]), 2);
     }
 
     #[test]
