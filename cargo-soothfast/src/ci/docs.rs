@@ -18,6 +18,8 @@ struct Options {
     shards: u64,
     plan: Option<PathBuf>,
     unrecorded: bool,
+    no_claims: bool,
+    claims_only: bool,
 }
 
 /// What the checkout and the repository's configuration say.
@@ -40,6 +42,7 @@ struct Steps {
     merge: Option<Vec<String>>,
     check: Vec<String>,
     skip_reason: Option<&'static str>,
+    claims_only: bool,
 }
 
 fn parse(args: &[String]) -> Result<Options, String> {
@@ -66,8 +69,13 @@ fn parse(args: &[String]) -> Result<Options, String> {
             }
             "--plan" => opts.plan = Some(PathBuf::from(value()?)),
             "--unrecorded" => opts.unrecorded = true,
+            "--no-claims" => opts.no_claims = true,
+            "--claims-only" => opts.claims_only = true,
             other => return Err(format!("unknown ci docs argument {other:?}")),
         }
+    }
+    if opts.no_claims && opts.claims_only {
+        return Err("--no-claims and --claims-only exclude each other".into());
     }
     Ok(opts)
 }
@@ -110,11 +118,23 @@ fn assemble(env: &CiEnv, opts: &Options, sit: &Situation) -> Steps {
     };
     let mut check: Vec<String> = ["docs", "check"].map(String::from).to_vec();
     check.extend(packages.iter().flat_map(|p| ["-p".into(), p.clone()]));
+    if opts.no_claims {
+        check.push("--skip-claims".into());
+        return Steps {
+            merge: None,
+            check,
+            skip_reason: None,
+            claims_only: false,
+        };
+    }
     check.extend(
         against_ref(env, sit)
             .into_iter()
             .flat_map(|r| ["--against-ref".into(), r]),
     );
+    if opts.claims_only {
+        check.push("--claims-only".into());
+    }
     let skip_reason = skip_reason(sit);
     if skip_reason.is_some() {
         check.push("--skip-claims".into());
@@ -127,6 +147,7 @@ fn assemble(env: &CiEnv, opts: &Options, sit: &Situation) -> Steps {
         merge,
         check,
         skip_reason,
+        claims_only: opts.claims_only,
     }
 }
 
@@ -148,7 +169,8 @@ fn merge_args(env: &CiEnv, opts: &Options, sit: &Situation) -> Vec<String> {
 
 /// Runs the steps through `run`, which takes a command's arguments and
 /// returns its exit code. A merge that fails still leaves binds and examples
-/// to check, so the check runs without claims and the merge's code wins.
+/// to check, so the check runs without claims and the merge's code wins. A
+/// claims-only run has nothing else to check, so it stops there.
 fn execute(steps: &Steps, mut run: impl FnMut(&[String]) -> i32) -> i32 {
     if let Some(reason) = steps.skip_reason {
         println!("claims not evaluated: {reason}");
@@ -157,6 +179,10 @@ fn execute(steps: &Steps, mut run: impl FnMut(&[String]) -> i32) -> i32 {
     let mut merged = 0;
     if let Some(merge) = &steps.merge {
         merged = run(merge);
+        if merged != 0 && steps.claims_only {
+            println!("claims not evaluated: the merge failed");
+            return merged;
+        }
         let claims: &[&str] = if merged == 0 {
             &["--baseline", "head"]
         } else {
@@ -186,7 +212,8 @@ pub fn run(env: &CiEnv, args: &[String]) -> i32 {
         cmd.args(["ci", "--event", event_name(env.event)]);
         cmd.args(env.base.iter().flat_map(|b| ["--base", b.as_str()]));
         cmd.arg("docs").args(args).arg("--unrecorded");
-        return run_recorded(env, "docs", "docs", &mut cmd);
+        let name = if opts.claims_only { "claims" } else { "docs" };
+        return run_recorded(env, name, "docs", &mut cmd);
     }
     match situation(env, &opts) {
         Ok(sit) => execute(&assemble(env, &opts, &sit), |args| spawn(&exe, args)),
@@ -387,6 +414,7 @@ mod tests {
                 merge: None,
                 check: argv(&["docs", "check", "-p", "core"]),
                 skip_reason: None,
+                claims_only: false,
             }
         );
     }
@@ -490,6 +518,7 @@ mod tests {
             merge: merge.then(|| argv(&["baseline", "merge"])),
             check: argv(&["docs", "check"]),
             skip_reason: None,
+            claims_only: false,
         }
     }
 
@@ -526,6 +555,58 @@ mod tests {
     }
 
     #[test]
+    fn no_claims_merges_nothing_and_skips_claims_without_saying_so() {
+        let env = env(Event::PullRequest, Some("b4se"), false);
+        let sit = Situation {
+            base_ref: Some("main".into()),
+            ..ci("pull_request")
+        };
+        let args = opts(&["--no-claims", "--baselines", "dl"]);
+        let steps = assemble(&env, &args, &sit);
+        assert_eq!(steps.merge, None);
+        assert_eq!(steps.skip_reason, None);
+        assert_eq!(
+            steps.check,
+            ["docs", "check", "-p", "core", "--skip-claims"]
+        );
+    }
+
+    #[test]
+    fn claims_only_merges_then_checks_against_head() {
+        let env = env(Event::Push, Some("pr3v"), true);
+        let args = opts(&["--claims-only", "--baselines", "dl"]);
+        let steps = assemble(&env, &args, &ci("push"));
+        assert!(steps.merge.is_some());
+        assert!(steps.check.contains(&"--claims-only".to_string()));
+        let (code, ran) = run_with(&steps, &[0, 0]);
+        assert_eq!(code, 0);
+        assert_eq!(ran[1].last().map(String::as_str), Some("head"));
+        assert_eq!(ran[1][ran[1].len() - 2], "--baseline");
+    }
+
+    #[test]
+    fn claims_only_with_a_failed_merge_runs_no_check_and_keeps_the_code() {
+        let mut steps = steps(true);
+        steps.claims_only = true;
+        let (code, ran) = run_with(&steps, &[3]);
+        assert_eq!(code, 3);
+        assert_eq!(ran, [["baseline", "merge"]]);
+    }
+
+    #[test]
+    fn claims_only_with_nothing_measuring_skips_claims_and_the_merge() {
+        let env = env(Event::Push, Some("pr3v"), true);
+        let sit = Situation {
+            gate_packages: Vec::new(),
+            ..ci("push")
+        };
+        let steps = assemble(&env, &opts(&["--claims-only", "--baselines", "dl"]), &sit);
+        assert_eq!(steps.merge, None);
+        let tail = &steps.check[steps.check.len() - 2..];
+        assert_eq!(tail, ["--claims-only", "--skip-claims"]);
+    }
+
+    #[test]
     fn baselines_are_the_json_files_in_the_directory_and_one_down() {
         let dir = std::env::temp_dir().join(format!("soothfast-ci-docs-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -552,6 +633,7 @@ mod tests {
         assert!(parse(&argv(&["--nope"])).is_err());
         assert!(parse(&argv(&["--expect-shards", "0"])).is_err());
         assert!(parse(&argv(&["--baselines"])).is_err());
+        assert!(parse(&argv(&["--no-claims", "--claims-only"])).is_err());
         assert_eq!(opts(&[]).shards, 1);
     }
 }
