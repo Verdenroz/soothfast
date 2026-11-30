@@ -1253,6 +1253,12 @@ waives. A package whose report could not be built, for lack of a rustdoc
 build for example, passes with <code>coverage could not run: ERROR</code> in its output
 when it sets no minimum, and exits 2 with an <code>errored</code> verdict when it sets
 one.</p>
+<p>Before the reports run, <code>ci coverage</code> documents the packages the rustdoc store
+lacks in one nightly <code>cargo doc</code>, so the workspace crates they share are
+checked once rather than once per package. A package is stored from it only
+when its own features, and those of every crate it re-exports from, match a
+build of that package alone; the rest are documented again in a smaller batch,
+or on their own.</p>
 <p>Each package records a <code>check</code> verdict named <code>coverage-PKG</code>, and the record
 carries the per-dimension figures (covered, total, percent and minimum). The
 comment shows them as one table above the sections, a row per package and a
