@@ -12,6 +12,7 @@
 
 ### ⚡ Performance
 
+- coverage: Document coverage packages in one cargo doc (#571)
 - spec: Document workspace crates in one cargo doc (#569)
 
 
