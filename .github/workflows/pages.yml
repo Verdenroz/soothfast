@@ -1,6 +1,6 @@
 name: soothfast-pages
 
-# Publishes the Pages artifact the docs or site job of run.yml uploaded
+# Publishes the Pages artifact the claims or site job of run.yml uploaded
 # earlier in the same run. A caller invokes it only when
 # `[ci] pages = true`, so no other caller has to grant `pages: write`.
 # `cargo soothfast init` writes the call.

@@ -668,7 +668,8 @@ itself on a cold runner, and many of them compiled the same crates in
 parallel. `run.yml` now compiles once. After `plan`, two build jobs run on
 separate machines: `Build (bench)` and `Build (rustdoc)`. The gate waits for
 the first only, so it never waits for a nightly rustdoc build. The docs check
-waits for the second and for the gate, since it reads the gate's baseline.
+waits for the second only. The claims check, a job of its own, waits for the
+gate as well, since it reads the gate's baseline.
 On a pull request whose gate is not split into shards, the gate runs in the
 bench build's own job, named `Build and gate`, straight after the build: it
 needs no write token there, and a job of its own would set up a second
@@ -740,15 +741,14 @@ The legs record `soothfast-result-rust-shard-<i>-of-<n>` and the verdict folds t
 into one section for the package. Each leg of a pull request saves the items
 its shard owns into its own `head` baseline, stamped with the shard and
 listing every item the bench binary holds, and uploads it as
-`soothfast-baseline-rust-shard-<i>-of-<n>`. The docs job builds one baseline
+`soothfast-baseline-rust-shard-<i>-of-<n>`. The claims job builds one baseline
 from exactly the files of this run with `cargo soothfast baseline merge
 --into head --expect N --packages "A B" FILE...`. A package whose gate failed
 or errored, sharded or not, saves no numbers and lists the items its shard
 owns as `gate-failed`; a leg that wrote no file at all leaves its shard's
 items `shard-missing`, named from the other legs' listings. A corrupt file,
-or one from a gate split another way, fails the docs job after binds and
-examples are checked. A default-branch push records every item in its first
-leg and saves the baseline as before; the other legs are skipped on a push,
+or one from a gate split another way, fails the claims job. A default-branch push records every item in its
+first leg and saves the baseline as before; the other legs are skipped on a push,
 since they would only set up. A push whose commit has no parent lists its
 items as `no-parent`.
 
@@ -870,18 +870,18 @@ stale generated spec or SDK where `ci spec` checks one. `[ci] enforce =
 ["spec"]` makes a finding fail the job; `"spec"` is the only kind it
 accepts.
 
-When the repository has a docs package, the site is built from the docs
+When the repository has a docs package, the site is built from the claims
 job's merged baseline, so the pages and a `site_run` hook can read the run's
-measured numbers. The site is built even when the docs check failed, so its
-result still reaches the verdict, but only a passing docs check deploys it or
-appends a trend point. Without a hook the docs job builds the site itself and
-the spec jobs run beside it. `docs check` reads nothing the spec jobs built,
-so when `[ci] site_run` hooks the site build, the site moves to a `site` job
-of its own and the docs check never waits for spec generation. The spec
+measured numbers. The site is built even when a check failed, so its result
+still reaches the verdict, but only passing docs and claims checks deploy it
+or append a trend point. Without a hook the claims job builds the site itself
+and the spec jobs run beside it. Neither check reads anything the spec jobs
+built, so when `[ci] site_run` hooks the site build, the site moves to a `site`
+job of its own and the checks never wait for spec generation. The spec
 checks the hook reads then run in `check-docs`, and each uploads the routes
 executable and rustdoc JSON it built. The `site` job waits for them and for
-the docs job, takes the merged baseline the docs job uploads, and merges the
-spec builds into its stores, so a hook that renders routes pages compiles
+the docs and claims jobs, takes the merged baseline the claims job uploads,
+and merges the spec builds into its stores, so a hook that renders routes pages compiles
 nothing. The bench build job uploads the bench
 executables it built as well, so the coverage badges `report render` writes
 list the bench items without building the bench target again.
@@ -905,7 +905,7 @@ workspace with none keeps its test, gate and docs jobs in the workflow itself.
 
 `[ci] pages = true` in the root `soothfast.toml` publishes the site to GitHub
 Pages on every push to the default branch. The job that builds the site, the
-docs job or the `site` job, uploads it as the Pages artifact. A second job in the caller,
+claims job or the `site` job, uploads it as the Pages artifact. A second job in the caller,
 which calls the reusable `pages.yml`, then publishes the artifact. That job
 checks nothing out, runs no repository code and holds only `pages: write` and
 `id-token: write`, so no token that can write to the repository is involved.
@@ -914,16 +914,16 @@ checked before it starts: inside `run.yml` it would make every caller grant
 `pages: write`, with the setting on or off.
 
 It needs three things: a `[site]` table, a docs package (the site builds from
-the docs job's baseline), and the repository's Pages source set to "GitHub Actions".
+the claims job's baseline), and the repository's Pages source set to "GitHub Actions".
 `cargo soothfast init` adds the `pages` job to the caller when the setting is
-on, and `init --check` reports the caller as drifted until it has been rerun. A failing docs check deploys nothing.
+on, and `init --check` reports the caller as drifted until it has been rerun. A failing docs or claims check deploys nothing.
 
 ### Keeping a trend
 
 `[ci] trend_url = "https://owner.github.io/repo"` keeps a performance trend
 with `pages`. The series is the `trend.jsonl` at the root of the published
 site, so the URL is both the opt-in and where to read it. On a push to the
-default branch, the docs job fetches that file, appends the point from the
+default branch, the claims job fetches that file, appends the point from the
 merged `head` baseline, and builds the series into the site it uploads. A
 rerun of the same commit replaces its point instead of adding a second one.
 
@@ -1170,13 +1170,13 @@ inputs = ["fixtures/**", "Makefile"]
 A gate lane (`rust:*`, `import:*`) carries on its own key. The `docs` lane,
 with the site built beside it, carries only on its own key too, and its inputs
 include every gate's, so it runs whenever a gate's inputs or a markdown file
-changed. While the docs job runs, it reads the gates' baselines, so a gate it
+changed. While the claims job runs, it reads the gates' baselines, so a gate it
 would otherwise take from this run's legs carries only when its stored pass
 holds the baseline of that gate and the baseline covers the claims: every
 claim in the head's markdown on an item the lane owns, names as unmeasured, or
 holds under its package's name must find its backend and metric in it.
 
-These keep the gate running, and the docs job then merges its fresh legs
+These keep the gate running, and the claims job then merges its fresh legs
 with the carried ones:
 
 - a pass stored before baselines were kept, or a claim the baseline lacks;
@@ -1306,7 +1306,7 @@ regressed and 2 when one errored. `--accepted LABEL` turns a regression into
 a pass and adds a line to the comment naming the label, but never waives an
 error. Who may apply the label is for the workflow to decide before it passes
 the flag.
-`ci docs` is the `Docs check` job. It checks the `[docs] package`s, or the
+`ci docs` is the `Docs check` and `Claims check` jobs. It checks the `[docs] package`s, or the
 `-p` ones given, in one `docs check` over all the markdown, building each
 package's rustdoc surface with the `features` that package resolves in
 `soothfast.toml`. `paths` and `baseline` apply to the whole check, so
@@ -1324,6 +1324,15 @@ and the output says so. When the merge fails, claims are skipped, binds and
 examples are still checked, and the job exits with the merge's code. Without
 `--baselines` nothing is merged and the check reads whatever baseline exists
 locally. The record is named `docs`.
+
+`--no-claims` is the `Docs check` job: it merges nothing, leaves claims
+unevaluated without saying so, and checks binds, examples and generated
+files, so it never waits for the gate. `--claims-only` is the `Claims check`
+job: it merges as above and evaluates the claims alone, leaving binds and
+generated files to the docs job. When the merge fails it checks nothing,
+says claims were not evaluated and exits with the merge's code. Its record is
+named `claims`, and a docs lane carries only when both records passed. The two
+flags exclude each other.
 `ci gate-import` is the perf gate of a project outside the cargo workspace,
 the `[[project]]` tables with a benchmark command. It benches the head with
 the project's own command, benches the merge base of a pull request in a
