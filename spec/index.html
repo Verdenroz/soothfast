@@ -367,8 +367,11 @@ resolves across them by default. An enum in the crate next door keeps its
 escape hatch, and outranks anything derived), then the workspace crates, then
 a reported gap. Registry dependencies are never documented: they have no
 source tree here to walk.</p>
-<p>Each extra crate costs one nightly rustdoc build, so both halves are
-adjustable per <code>[[spec]]</code> entry:</p>
+<p>Each workspace crate is documented with the features the package's own build
+enables in it, so a type gated behind one of those features resolves as the
+package links it. The crates not already stored are documented together in
+one nightly <code>cargo doc</code>, which shares their dependencies' checks. Both halves
+are adjustable per <code>[[spec]]</code> entry:</p>
 <figure class="code"><figcaption class="code-bar"><span class="code-lang">toml</span><button class="code-copy" type="button" data-copy>Copy</button></figcaption><pre><code><span class="tok-kw">[[spec]]</span>
 <span class="tok-ty">path </span>=<span class="tok-str"> &quot;openapi.yaml&quot;</span>
 <span class="tok-ty">mode </span>=<span class="tok-str"> &quot;generate&quot;</span>
