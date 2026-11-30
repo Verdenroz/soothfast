@@ -5,6 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::PathBuf;
 
+use crate::invoke::RustdocFeatures;
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(super) enum Lane {
     Bench,
@@ -33,7 +35,7 @@ pub(super) enum Item {
     Rustdoc {
         pkg: String,
         private: bool,
-        features: Option<String>,
+        features: RustdocFeatures,
         /// A workspace crate documented beside a spec's own package, whose
         /// failure costs that crate's types their schemas and nothing else.
         aux: bool,
@@ -142,7 +144,11 @@ pub(super) trait State {
     fn reference_stored(&self, pkg: &str) -> bool;
     /// The workspace crates to document with `pkg`, or `None` when none of
     /// its specs is generated from the code.
-    fn generated_from(&self, pkg: &str) -> Option<Vec<String>>;
+    fn generated_from(
+        &self,
+        pkg: &str,
+        features: Option<&str>,
+    ) -> Option<Vec<(String, RustdocFeatures)>>;
     /// Whether the docs `docs check` scans under `paths` bind a Rust item,
     /// the one case in which it builds rustdoc JSON for its packages.
     fn docs_bind_rust(&self, paths: &[PathBuf]) -> bool;
@@ -166,7 +172,7 @@ pub(super) fn select(wanted: &Wanted, state: &impl State) -> Vec<Step> {
         .map(|(pkg, features)| Item::Rustdoc {
             pkg: pkg.clone(),
             private: false,
-            features: features.clone(),
+            features: RustdocFeatures::Requested(features.clone()),
             aux: false,
         })
         .collect();
@@ -185,7 +191,7 @@ pub(super) fn select(wanted: &Wanted, state: &impl State) -> Vec<Step> {
     }
     if wanted.lanes.contains(&Lane::Rustdoc) {
         let rustdoc =
-            |pkg: &str, private: bool, features: Option<String>, aux: bool| Item::Rustdoc {
+            |pkg: &str, private: bool, features: RustdocFeatures, aux: bool| Item::Rustdoc {
                 pkg: pkg.to_string(),
                 private,
                 features,
@@ -196,15 +202,16 @@ pub(super) fn select(wanted: &Wanted, state: &impl State) -> Vec<Step> {
                 .docs_features
                 .clone()
                 .or_else(|| wanted.docs_defaults.get(pkg).cloned());
-            rustdoc(pkg, false, features, false)
+            rustdoc(pkg, false, RustdocFeatures::Requested(features), false)
         }));
         items.extend(changelog.iter().cloned());
         for s in &wanted.spec {
-            let Some(aux) = state.generated_from(&s.pkg) else {
+            let Some(aux) = state.generated_from(&s.pkg, s.features.as_deref()) else {
                 continue;
             };
-            items.push(rustdoc(&s.pkg, true, s.features.clone(), false));
-            items.extend(aux.iter().map(|pkg| rustdoc(pkg, true, None, true)));
+            let own = RustdocFeatures::Requested(s.features.clone());
+            items.push(rustdoc(&s.pkg, true, own, false));
+            items.extend(aux.into_iter().map(|(pkg, f)| rustdoc(&pkg, true, f, true)));
         }
     }
     // One item per crate, visibility and features; it is an aux crate only if

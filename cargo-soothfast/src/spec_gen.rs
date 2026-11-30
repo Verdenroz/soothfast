@@ -14,7 +14,7 @@ use soothfast_spec::dialect::{Info, Operation};
 use soothfast_spec::schema::{self, Docs, TypeTable, route_sig};
 
 use crate::config::{self, Group};
-use crate::invoke::{self, CommonArgs, Visibility};
+use crate::invoke::{self, CommonArgs, RustdocFeatures, Visibility};
 use crate::spec_config::{self, Mode, SpecEntry};
 use crate::workspace;
 
@@ -162,24 +162,57 @@ pub(crate) fn aux_crates(
         .collect()
 }
 
-/// Rustdoc JSON for [`aux_crates`].
+/// Each of [`aux_crates`] with the exact features `pkg`'s own build, under
+/// `features`, enables in it: the crate as `pkg` links it. A crate that
+/// resolution does not name is documented with its defaults.
+pub(crate) fn aux_with_features(
+    pkg: &str,
+    dir: Option<&Path>,
+    cfg: &spec_config::SpecConfig,
+    features: Option<&str>,
+) -> Vec<(String, RustdocFeatures)> {
+    let names = aux_crates(pkg, dir, cfg);
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let resolved = invoke::dependency_features(pkg, dir, features).unwrap_or_else(|e| {
+        eprintln!(
+            "soothfast: cannot resolve the features {pkg} enables in its workspace \
+             dependencies ({e}); documenting them with their defaults"
+        );
+        BTreeMap::new()
+    });
+    names
+        .into_iter()
+        .map(|name| {
+            let features = match resolved.get(&name.replace('-', "_")) {
+                Some(f) => RustdocFeatures::Exactly(f.clone()),
+                None => RustdocFeatures::Requested(None),
+            };
+            (name, features)
+        })
+        .collect()
+}
+
+/// Rustdoc JSON for [`aux_crates`], each built with the features `pkg`
+/// enables in it (see [`aux_with_features`]) and the misses built together.
 ///
 /// Best effort throughout: a missing nightly, a crate that fails to
 /// document, or a `workspace_crates` name that isn't a dependency all warn
 /// and drop that crate, leaving its types to resolve exactly as they did
 /// before (a reported gap and an open schema). A spec derived from most of
 /// the workspace beats no spec at all.
-///
-/// The package's own `--features` are deliberately not passed on: they name
-/// features of *that* package, and cargo rejects them for another.
 pub(crate) fn aux_rustdoc_for(
     pkg: &str,
     dir: Option<&Path>,
     cfg: &spec_config::SpecConfig,
+    features: Option<&str>,
 ) -> Vec<Value> {
+    let crates = aux_with_features(pkg, dir, cfg, features);
+    invoke::warm_rustdoc(&crates, dir);
     let mut docs = Vec::new();
-    for name in aux_crates(pkg, dir, cfg) {
-        match invoke::rustdoc_json_in(&name, dir, None, Visibility::Private) {
+    for (name, features) in &crates {
+        match invoke::rustdoc_json_for(name, dir, features, Visibility::Private) {
             Ok((doc, _)) => docs.push(doc),
             Err(e) => eprintln!(
                 "soothfast: cannot document workspace crate {name} ({e}); its types \
@@ -314,7 +347,7 @@ pub(crate) fn build(
         return Ok(built);
     }
     let doc = rustdoc_for(pkg, common, dir)?;
-    let aux = aux_rustdoc_for(pkg, dir, cfg);
+    let aux = aux_rustdoc_for(pkg, dir, cfg, common.features.as_deref());
     let docs = Docs::new(&doc, &aux);
 
     for (spec_file, routes) in &by_spec {
