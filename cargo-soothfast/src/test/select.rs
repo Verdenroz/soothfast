@@ -1,9 +1,10 @@
 //! Which workspace packages a change can affect.
 //!
 //! A changed file belongs to the package whose manifest dir holds it. That
-//! package and every workspace package that depends on it, through any
-//! dependency kind, is selected. Files that change how everything builds,
-//! or that no package owns, select every package.
+//! package and every workspace package that depends on it is selected; a
+//! dev-only edge selects the dependent without walking past it. Files that
+//! change how everything builds, or that no package owns, select every
+//! package.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -36,6 +37,8 @@ pub struct Package {
     pub manifest_dir: PathBuf,
     /// Names of the packages this one declares a dependency on, any kind.
     pub deps: Vec<String>,
+    /// The subset of `deps` declared only as dev-dependencies.
+    pub dev_only: Vec<String>,
 }
 
 /// The packages selected, and why every one was if all were.
@@ -66,17 +69,29 @@ pub(crate) fn parse_packages(meta: &Value, root: &Path) -> Vec<Package> {
                 .ok()?
                 .to_string_lossy()
                 .replace('\\', "/");
-            let deps = p["dependencies"]
+            let edges: Vec<(&str, bool)> = p["dependencies"]
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(|d| d["name"].as_str().map(String::from))
+                .filter_map(|d| Some((d["name"].as_str()?, d["kind"].as_str() == Some("dev"))))
+                .collect();
+            let mut deps: Vec<String> = Vec::new();
+            for (name, _) in &edges {
+                if !deps.iter().any(|d| d == name) {
+                    deps.push((*name).to_string());
+                }
+            }
+            let dev_only = deps
+                .iter()
+                .filter(|d| edges.iter().all(|(n, dev)| n != d || *dev))
+                .cloned()
                 .collect();
             Some(Package {
                 name: p["name"].as_str()?.to_string(),
                 dir,
                 manifest_dir,
                 deps,
+                dev_only,
             })
         })
         .collect()
@@ -273,18 +288,26 @@ fn owner<'a>(pkgs: &'a [Package], file: &str) -> Option<&'a Package> {
         .max_by_key(|p| p.dir.len())
 }
 
+/// A dev-dependent is selected, since its tests link the changed package, but
+/// the walk stops there: its library, and so its own dependents, are unchanged.
 fn with_dependents(pkgs: &[Package], direct: BTreeSet<&str>) -> BTreeSet<String> {
-    let mut dependents: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let mut dependents: BTreeMap<&str, Vec<(&str, bool)>> = BTreeMap::new();
     for p in pkgs {
         for d in &p.deps {
-            dependents.entry(d.as_str()).or_default().push(&p.name);
+            let dev = p.dev_only.contains(d);
+            dependents
+                .entry(d.as_str())
+                .or_default()
+                .push((&p.name, dev));
         }
     }
     let mut seen: BTreeSet<&str> = direct.clone();
+    let mut walked: BTreeSet<&str> = direct.clone();
     let mut queue: Vec<&str> = direct.into_iter().collect();
     while let Some(name) = queue.pop() {
-        for &dep in dependents.get(name).into_iter().flatten() {
-            if seen.insert(dep) {
+        for &(dep, dev) in dependents.get(name).into_iter().flatten() {
+            seen.insert(dep);
+            if !dev && walked.insert(dep) {
                 queue.push(dep);
             }
         }
@@ -360,7 +383,14 @@ mod tests {
             dir: dir.into(),
             manifest_dir: PathBuf::from("/ws").join(dir),
             deps: deps.iter().map(|d| d.to_string()).collect(),
+            dev_only: Vec::new(),
         }
+    }
+
+    fn dev(mut p: Package, deps: &[&str]) -> Package {
+        p.deps.extend(deps.iter().map(|d| d.to_string()));
+        p.dev_only.extend(deps.iter().map(|d| d.to_string()));
+        p
     }
 
     fn graph() -> Vec<Package> {
@@ -435,6 +465,18 @@ mod tests {
         ];
         let sel = select(&pkgs, &files(&["lib/a.rs"]), &TestConfig::default());
         assert_eq!(names(&sel), ["fixtures", "lib"]);
+    }
+
+    #[test]
+    fn the_walk_stops_at_a_dev_dependent() {
+        let pkgs = vec![
+            pkg("provider", "provider", &["types"]),
+            pkg("facade", "facade", &["provider"]),
+            dev(pkg("types", "types", &[]), &["facade"]),
+            pkg("other", "other", &["types"]),
+        ];
+        let sel = select(&pkgs, &files(&["provider/a.rs"]), &TestConfig::default());
+        assert_eq!(names(&sel), ["facade", "provider", "types"]);
     }
 
     #[test]
@@ -579,6 +621,22 @@ mod tests {
         let pkgs = parse_packages(&meta, Path::new("/ws"));
         assert_eq!(pkgs[0].dir, "core");
         assert_eq!(pkgs[0].deps, ["serde", "macros"]);
+    }
+
+    #[test]
+    fn a_dependency_is_dev_only_when_no_other_edge_names_it() {
+        let meta = json!({ "packages": [{
+            "name": "types",
+            "manifest_path": "/ws/types/Cargo.toml",
+            "dependencies": [
+                { "name": "facade", "kind": "dev" },
+                { "name": "derive", "kind": "dev" },
+                { "name": "derive", "kind": null }
+            ]
+        }]});
+        let pkgs = parse_packages(&meta, Path::new("/ws"));
+        assert_eq!(pkgs[0].deps, ["facade", "derive"]);
+        assert_eq!(pkgs[0].dev_only, ["facade"]);
     }
 
     #[test]

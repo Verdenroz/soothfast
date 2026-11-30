@@ -799,6 +799,7 @@ mod tests {
             dir: name.into(),
             manifest_dir: name.into(),
             deps: Vec::new(),
+            dev_only: Vec::new(),
         }
     }
 

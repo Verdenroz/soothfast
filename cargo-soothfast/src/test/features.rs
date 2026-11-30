@@ -97,6 +97,7 @@ mod tests {
             dir: name.into(),
             manifest_dir: PathBuf::from("/ws").join(name),
             deps: deps.iter().map(|d| d.to_string()).collect(),
+            dev_only: Vec::new(),
         }
     }
 
