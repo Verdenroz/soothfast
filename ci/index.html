@@ -862,6 +862,10 @@ must not be published in <code>[site] exclude</code>, globs relative to <code>do
 <p>Only <code>run.yml</code> runs these jobs. <code>cargo soothfast init</code> writes a workflow that
 calls it whenever the file configures one of them or <code>[ci] pages</code>. A cargo
 workspace with none keeps its test, gate and docs jobs in the workflow itself.</p>
+<p><code>run.yml</code> and <code>comment.yml</code> run their scripts, and install the CLI, from the
+commit GitHub read the workflow from, so the <code>uses:</code> ref alone decides the
+version. Their <code>soothfast_ref</code> input is only the fallback when GitHub names no
+such commit, and a commit there that differs from it draws a warning.</p>
 <h3 id="deploying-the-site">Deploying the site<a class="anchor" href="#deploying-the-site" aria-label="Link to this section">#</a></h3>
 <p><code>[ci] pages = true</code> in the root <code>soothfast.toml</code> publishes the site to GitHub
 Pages on every push to the default branch. The job that builds the site, the
@@ -1459,10 +1463,10 @@ callers that want it as a separate job or a matrix over packages:</p>
       soothfast_ref: &lt;tag-or-sha&gt;
       package: mylib
 </code></pre></figure>
-<p><code>soothfast_ref</code> is the same tag or commit as in the <code>uses:</code> line, which the
-workflow cannot read for itself. Left empty, the scripts come from the commit
-GitHub reports for the workflow, and from the default branch with a warning
-when it reports none. <code>cli-artifact</code> names an artifact holding a prebuilt CLI at
+<p>The scripts come from the commit GitHub reports for the workflow.
+<code>soothfast_ref</code>, the same tag or commit as in the <code>uses:</code> line, is the
+fallback when it reports none, and the default branch, with a warning, when
+both are empty. <code>cli-artifact</code> names an artifact holding a prebuilt CLI at
 <code>bin/cargo-soothfast</code> from earlier in the same run; without it the workflow
 installs the release matching your <code>Cargo.lock</code>.</p>
 

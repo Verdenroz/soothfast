@@ -327,9 +327,10 @@ writes what it chose.</p>
 written. Once it has other projects, <code>[runner]</code> labels or <code>ci = false</code> under
 <code>[test]</code>, the workflow is a caller: triggers, permissions and one job that uses
 <code>.github/workflows/run.yml</code> from this repository at the pinned release. The
-pin is written twice, as the <code>uses:</code> ref and as the <code>soothfast_ref</code> input,
-because a called workflow cannot read its own ref; the workflow stops when
-the input is empty, and <code>init --check</code> reports a caller where they disagree.
+<code>uses:</code> ref decides the version: the called workflow takes its scripts and CLI
+from the commit GitHub read it from. The pin is also written as the
+<code>soothfast_ref</code> input, the fallback when GitHub names no such commit, and
+<code>init --check</code> reports a caller where the two disagree.
 It passes no secrets: the bot authenticates by OIDC and comments use the job's
 own token. <code>--pin REF</code> writes the <code>uses:</code> at another commit, tag or branch,
 so an unreleased commit can be tried; a bare commit pin is kept by later
