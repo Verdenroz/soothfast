@@ -5,9 +5,9 @@ on:
     inputs:
       soothfast_ref:
         description: >-
-          Commit, tag or branch of this repository the caller pins, matching
-          its `uses:` ref. Empty checks the action scripts out from the
-          default branch.
+          Commit, tag or branch of this repository the caller pins, used only
+          when GitHub does not name the commit this workflow was read from.
+          With neither, the action scripts come from the default branch.
         required: false
         type: string
         default: ""
@@ -54,11 +54,11 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0 # merge-base needs history
-      # The action scripts at the ref the caller pins.
+      # The action scripts from the commit this workflow was read from.
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           repository: Verdenroz/soothfast
-          ref: ${{ inputs.soothfast_ref || github.job_workflow_sha }}
+          ref: ${{ github.job_workflow_sha || inputs.soothfast_ref }}
           path: .soothfast-action
           sparse-checkout: |
             action
