@@ -331,7 +331,7 @@ impl Plan {
             return None;
         }
         let base = base?;
-        let mut shown = vec![("docs".to_string(), "docs")];
+        let mut shown = vec![("docs".to_string(), "docs"), ("claims".into(), "docs")];
         let mut reads = Vec::new();
         if self.site_in_docs() {
             let site = site.filter(|s| !s.hook)?;

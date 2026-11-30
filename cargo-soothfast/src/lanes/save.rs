@@ -204,6 +204,23 @@ mod tests {
     }
 
     #[test]
+    fn a_docs_lane_with_its_claims_unevaluated_stores_nothing() {
+        let results = TempDir::new("lane-save-claims");
+        let dir = TempDir::new("lane-save-claims-store");
+        std::fs::create_dir_all(&*results).unwrap();
+        std::fs::create_dir_all(&*dir).unwrap();
+        put(&results, "docs", "pass", json!({}));
+        put(&results, "claims", "pass", json!({"unevaluated": true}));
+        let store = Store::at(dir.to_path_buf());
+        let lanes = listing(&[("docs", &["docs", "claims"])]);
+        assert_eq!(
+            save(&lanes, &plain_passes(&results), &[], &store, &pass()),
+            Ok(0)
+        );
+        assert!(!stored(&store, "docs"));
+    }
+
+    #[test]
     fn a_stored_pass_reads_back_with_its_commit_and_run() {
         let results = TempDir::new("lane-save-read");
         let dir = TempDir::new("lane-save-read-store");

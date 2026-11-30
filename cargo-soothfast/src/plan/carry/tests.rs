@@ -615,6 +615,7 @@ fn the_site_in_the_docs_job_is_carried_with_it() {
     assert!(out.ends_with("checks={\"include\":[]}\nchecks_any=false\nchecks_docs={\"include\":[]}\nchecks_docs_any=false\nchecks_expect=site\nsite_in_docs=false\nsite_job=false\nsite_deploy=false\ntrend_url=\n"), "{out}");
     let shown: Vec<_> = p.carried.iter().flat_map(|c| &c.shown).collect();
     assert!(shown.contains(&&("site".to_string(), "check")));
+    assert!(shown.contains(&&("claims".to_string(), "docs")));
 
     let mut p = documented(&[("site", None)]);
     repo.write("book/intro.md", "x");
