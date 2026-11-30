@@ -901,6 +901,11 @@ Only `run.yml` runs these jobs. `cargo soothfast init` writes a workflow that
 calls it whenever the file configures one of them or `[ci] pages`. A cargo
 workspace with none keeps its test, gate and docs jobs in the workflow itself.
 
+`run.yml` and `comment.yml` run their scripts, and install the CLI, from the
+commit GitHub read the workflow from, so the `uses:` ref alone decides the
+version. Their `soothfast_ref` input is only the fallback when GitHub names no
+such commit, and a commit there that differs from it draws a warning.
+
 ### Deploying the site
 
 `[ci] pages = true` in the root `soothfast.toml` publishes the site to GitHub
