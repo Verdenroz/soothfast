@@ -119,7 +119,7 @@ fn assemble(env: &CiEnv, opts: &Options, sit: &Situation) -> Steps {
     let mut check: Vec<String> = ["docs", "check"].map(String::from).to_vec();
     check.extend(packages.iter().flat_map(|p| ["-p".into(), p.clone()]));
     if opts.no_claims {
-        check.push("--skip-claims".into());
+        check.push("--no-claims".into());
         return Steps {
             merge: None,
             check,
@@ -568,10 +568,7 @@ mod tests {
         let steps = assemble(&env, &args, &sit);
         assert_eq!(steps.merge, None);
         assert_eq!(steps.skip_reason, None);
-        assert_eq!(
-            steps.check,
-            ["docs", "check", "-p", "core", "--skip-claims"]
-        );
+        assert_eq!(steps.check, ["docs", "check", "-p", "core", "--no-claims"]);
     }
 
     #[test]

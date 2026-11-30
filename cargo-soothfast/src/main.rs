@@ -145,7 +145,7 @@ commands:
            against its base, a default-branch push records HEAD against its
            parent; --accepted waives regressions, never errors, and the
            comment lands in DIR/gate-comment.md)
-  ci       docs [-p PKG]... [--baselines DIR [--expect-shards N] [--plan FILE]]
+  ci       docs [-p PKG]... [--no-claims | --claims-only] [--baselines DIR [--expect-shards N] [--plan FILE]]
            (the workflow's docs job: merges the gate legs' baselines in DIR,
            then runs docs check against the pull request's base or the
            previous commit; with no --baselines it checks against whatever
@@ -291,7 +291,7 @@ commands:
   verdict  merge DIR --out FILE [--accepted LABEL] [--expect NAME:KIND]..
            (one job's result, then the pull request's single comment;
            exits 1 on a regression or error)
-  docs     check|accept|gen-tests -p PKG [--baseline NAME] [--skip-claims | --binds-only] [--allow-gone] [--features F] [PATHS...]
+  docs     check|accept|gen-tests -p PKG [--baseline NAME] [--skip-claims | --binds-only | --claims-only | --no-claims] [--allow-gone] [--features F] [PATHS...]
            (--allow-gone: accept drops locked binds no page binds; no PATHS)
            (check --against-ref REF: a claim the merge-base made unchanged,
            on an item the baseline lists as unmeasured, is reported not

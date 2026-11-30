@@ -1197,7 +1197,8 @@ jobs:
         env:
           SHARDS: ${{ inputs.shard }}
         run: |
-          cargo soothfast ci docs --claims-only --baselines "$RUNNER_TEMP/baselines"             --expect-shards "$SHARDS" --plan "$RUNNER_TEMP/plan/plan.json"
+          cargo soothfast ci docs --claims-only --baselines "$RUNNER_TEMP/baselines" \
+            --expect-shards "$SHARDS" --plan "$RUNNER_TEMP/plan/plan.json"
       - name: Upload the merged baseline for the site job
         if: ${{ !cancelled() && needs.plan.outputs.site_job == 'true' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

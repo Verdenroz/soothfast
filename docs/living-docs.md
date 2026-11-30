@@ -62,8 +62,12 @@ a Rust item path as above. File binds are parsed with tree-sitter, so
 binds are all file binds never builds rustdoc JSON.
 
 `docs check --binds-only` runs the bind checks and skips claim evaluation and
-the generated-artifact check, so it needs no baseline and is the cheap check before a push. `--skip-claims`
-also needs none, but lists each claim as not evaluated.
+the generated-artifact check, so it needs no baseline and is the cheap check
+before a push. `--skip-claims` also needs none, but lists each claim as not
+evaluated. `--no-claims` runs everything but the claims and says nothing of
+them, for a run whose claims another job evaluates; `--claims-only` evaluates
+the claims and nothing else. The workflow's docs and claims jobs are those two
+halves.
 
 ```markdown ignore
 <!-- soothfast:bind src/app/util.py#Parser.parse -->

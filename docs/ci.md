@@ -737,20 +737,20 @@ jobs:
       shard: 3
 ```
 
-The legs record `soothfast-result-rust-shard-<i>-of-<n>` and the verdict folds them
-into one section for the package. Each leg of a pull request saves the items
-its shard owns into its own `head` baseline, stamped with the shard and
+The legs record `soothfast-result-rust-shard-<i>-of-<n>` and the verdict folds
+them into one section for the package. Each leg of a pull request saves the
+items its shard owns into its own `head` baseline, stamped with the shard and
 listing every item the bench binary holds, and uploads it as
 `soothfast-baseline-rust-shard-<i>-of-<n>`. The claims job builds one baseline
-from exactly the files of this run with `cargo soothfast baseline merge
---into head --expect N --packages "A B" FILE...`. A package whose gate failed
-or errored, sharded or not, saves no numbers and lists the items its shard
-owns as `gate-failed`; a leg that wrote no file at all leaves its shard's
-items `shard-missing`, named from the other legs' listings. A corrupt file,
-or one from a gate split another way, fails the claims job. A default-branch push records every item in its
-first leg and saves the baseline as before; the other legs are skipped on a push,
-since they would only set up. A push whose commit has no parent lists its
-items as `no-parent`.
+from exactly the files of this run with `cargo soothfast baseline merge --into
+head --expect N --packages "A B" FILE...`. A package whose gate failed or
+errored, sharded or not, saves no numbers and lists the items its shard owns
+as `gate-failed`; a leg that wrote no file at all leaves its shard's items
+`shard-missing`, named from the other legs' listings. A corrupt file, or one
+from a gate split another way, fails the claims job. A default-branch push
+records every item in its first leg and saves the baseline as before; the
+other legs are skipped on a push, since they would only set up. A push whose
+commit has no parent lists its items as `no-parent`.
 
 The docs check runs with `--against-ref` on the merge-base: a claim reads
 "not evaluated" only when the merge-base made it unchanged and its metric is
@@ -876,15 +876,15 @@ measured numbers. The site is built even when a check failed, so its result
 still reaches the verdict, but only passing docs and claims checks deploy it
 or append a trend point. Without a hook the claims job builds the site itself
 and the spec jobs run beside it. Neither check reads anything the spec jobs
-built, so when `[ci] site_run` hooks the site build, the site moves to a `site`
-job of its own and the checks never wait for spec generation. The spec
+built, so when `[ci] site_run` hooks the site build, the site moves to a
+`site` job of its own and the checks never wait for spec generation. The spec
 checks the hook reads then run in `check-docs`, and each uploads the routes
 executable and rustdoc JSON it built. The `site` job waits for them and for
 the docs and claims jobs, takes the merged baseline the claims job uploads,
-and merges the spec builds into its stores, so a hook that renders routes pages compiles
-nothing. The bench build job uploads the bench
-executables it built as well, so the coverage badges `report render` writes
-list the bench items without building the bench target again.
+and merges the spec builds into its stores, so a hook that renders routes
+pages compiles nothing. The bench build job uploads the bench executables it
+built as well, so the coverage badges `report render` writes list the bench
+items without building the bench target again.
 
 The site renders every markdown file under `[site] docs_dir` and copies every
 other file there as an asset. When `docs_dir` is also a package, list what
@@ -905,18 +905,19 @@ workspace with none keeps its test, gate and docs jobs in the workflow itself.
 
 `[ci] pages = true` in the root `soothfast.toml` publishes the site to GitHub
 Pages on every push to the default branch. The job that builds the site, the
-claims job or the `site` job, uploads it as the Pages artifact. A second job in the caller,
-which calls the reusable `pages.yml`, then publishes the artifact. That job
-checks nothing out, runs no repository code and holds only `pages: write` and
-`id-token: write`, so no token that can write to the repository is involved.
-The deploy is its own workflow because a reusable workflow's permissions are
-checked before it starts: inside `run.yml` it would make every caller grant
-`pages: write`, with the setting on or off.
+claims job or the `site` job, uploads it as the Pages artifact. A second job
+in the caller, which calls the reusable `pages.yml`, then publishes the
+artifact. That job checks nothing out, runs no repository code and holds only
+`pages: write` and `id-token: write`, so no token that can write to the
+repository is involved. The deploy is its own workflow because a reusable
+workflow's permissions are checked before it starts: inside `run.yml` it would
+make every caller grant `pages: write`, with the setting on or off.
 
 It needs three things: a `[site]` table, a docs package (the site builds from
-the claims job's baseline), and the repository's Pages source set to "GitHub Actions".
-`cargo soothfast init` adds the `pages` job to the caller when the setting is
-on, and `init --check` reports the caller as drifted until it has been rerun. A failing docs or claims check deploys nothing.
+the claims job's baseline), and the repository's Pages source set to "GitHub
+Actions". `cargo soothfast init` adds the `pages` job to the caller when the
+setting is on, and `init --check` reports the caller as drifted until it has
+been rerun. A failing docs or claims check deploys nothing.
 
 ### Keeping a trend
 
@@ -1302,16 +1303,15 @@ Each package records a `rust` verdict named for it, and the last 40 lines of
 every package's output are written to `gate-comment.md` in the results
 directory, with any run of three or more backticks spaced out so the output
 cannot close the comment's code fence. The exit code is 1 when a package
-regressed and 2 when one errored. `--accepted LABEL` turns a regression into
-a pass and adds a line to the comment naming the label, but never waives an
+regressed and 2 when one errored. `--accepted LABEL` turns a regression into a
+pass and adds a line to the comment naming the label, but never waives an
 error. Who may apply the label is for the workflow to decide before it passes
-the flag.
-`ci docs` is the `Docs check` and `Claims check` jobs. It checks the `[docs] package`s, or the
-`-p` ones given, in one `docs check` over all the markdown, building each
-package's rustdoc surface with the `features` that package resolves in
-`soothfast.toml`. `paths` and `baseline` apply to the whole check, so
-`docs check` refuses packages that set them differently and names the key.
-`target` and the coverage minimums may differ between packages.
+the flag. `ci docs` is the `Docs check` and `Claims check` jobs. It checks the
+`[docs] package`s, or the `-p` ones given, in one `docs check` over all the
+markdown, building each package's rustdoc surface with the `features` that
+package resolves in `soothfast.toml`. `paths` and `baseline` apply to the
+whole check, so `docs check` refuses packages that set them differently and
+names the key. `target` and the coverage minimums may differ between packages.
 On a pull request `docs check` compares against `origin/` the base branch, and
 elsewhere in a run against `HEAD^`; a local run compares against nothing.
 `--baselines DIR` is where the gate legs' baselines were downloaded, one

@@ -29,6 +29,8 @@ struct DocsArgs {
     binds_only: bool,
     /// `docs check` evaluates claims alone, leaving binds and generated files to another run.
     claims_only: bool,
+    /// `check` leaves claims to another run and says nothing of them.
+    no_claims: bool,
     /// `docs accept` drops locked binds no scanned page binds.
     allow_gone: bool,
     features: Option<String>,
@@ -124,6 +126,7 @@ pub fn run(args: &[String]) -> i32 {
         skip_claims: false,
         binds_only: false,
         claims_only: false,
+        no_claims: false,
         allow_gone: false,
         features: None,
         package_features: BTreeMap::new(),
@@ -158,6 +161,7 @@ pub fn run(args: &[String]) -> i32 {
             "--skip-claims" => a.skip_claims = true,
             "--binds-only" => a.binds_only = true,
             "--claims-only" => a.claims_only = true,
+            "--no-claims" => a.no_claims = true,
             "--allow-gone" => a.allow_gone = true,
             "--features" => a.features = it.next().cloned(),
             "--target" => a.target = it.next().cloned(),
@@ -212,6 +216,9 @@ pub fn run(args: &[String]) -> i32 {
     }
     if a.claims_only && sub != "check" {
         return err("--claims-only applies to docs check only");
+    }
+    if a.no_claims && (sub != "check" || a.claims_only) {
+        return err("--no-claims applies to docs check only and excludes --claims-only");
     }
     if a.claims_only && (a.binds_only || a.skip_claims) {
         return err("--claims-only excludes --binds-only and --skip-claims");
@@ -586,7 +593,7 @@ fn check_scanned(a: &DocsArgs, scanned: &Scanned) -> i32 {
 
     // 2. Claims vs the measurement baseline.
     let any_claims = scanned.docs.iter().any(|(_, d, _)| !d.claims.is_empty());
-    if any_claims && !a.binds_only {
+    if any_claims && !a.binds_only && !a.no_claims {
         let baseline = if a.skip_claims {
             None
         } else {
@@ -1381,17 +1388,31 @@ mod tests {
             "# Demo\n\n<!-- soothfast:claim pytest::t.py::test_parse.walltime.median_ns < 1000 -->\nfast.\n\n<!-- soothfast:bind src/util.py#parse -->\nparse.\n<!-- /soothfast:bind -->\n",
         )
         .unwrap();
+        std::fs::create_dir_all(dir.join(".soothfast/baselines")).unwrap();
+        let measured = |ns: f64| {
+            let doc = format!(
+                r#"{{"version":1,"items":{{"pytest::t.py::test_parse":{{"walltime":{{"median_ns":{ns}}}}}}}}}"#
+            );
+            std::fs::write(dir.join(".soothfast/baselines/base.json"), doc).unwrap();
+        };
         let a = DocsArgs {
             claims_only: true,
+            baseline: "base".into(),
             ..DocsArgs::default()
         };
-        assert_eq!(check_scanned(&a, &scan_at(&a, dir.clone()).unwrap()), 2);
-        let b = DocsArgs::default();
-        assert_eq!(check_scanned(&b, &scan_at(&b, dir).unwrap()), 2);
+        let b = DocsArgs {
+            baseline: "base".into(),
+            ..DocsArgs::default()
+        };
+        measured(800.0);
+        assert_eq!(check_scanned(&a, &scan_at(&a, dir.clone()).unwrap()), 0);
+        assert_eq!(check_scanned(&b, &scan_at(&b, dir.clone()).unwrap()), 1);
+        measured(1200.0);
+        assert_eq!(check_scanned(&a, &scan_at(&a, dir).unwrap()), 1);
     }
 
     #[test]
-    fn claims_only_skips_an_unlocked_bind_when_claims_are_skipped_by_the_caller() {
+    fn claims_only_ignores_an_unlocked_bind() {
         let dir = project_without_cargo("claimsonlybinds");
         std::fs::write(
             dir.join("README.md"),
@@ -1414,6 +1435,23 @@ mod tests {
         assert_eq!(run(&["accept", "--claims-only"]), 2);
         assert_eq!(run(&["check", "--claims-only", "--binds-only"]), 2);
         assert_eq!(run(&["check", "--claims-only", "--skip-claims"]), 2);
+        assert_eq!(run(&["check", "--no-claims", "--claims-only"]), 2);
+        assert_eq!(run(&["accept", "--no-claims"]), 2);
+    }
+
+    #[test]
+    fn no_claims_checks_binds_and_leaves_claims_unmentioned() {
+        let dir = project_without_cargo("noclaims");
+        std::fs::write(
+            dir.join("README.md"),
+            "# Demo\n\n<!-- soothfast:claim pytest::t.py::test_parse.walltime.median_ns < 1000 -->\nfast.\n",
+        )
+        .unwrap();
+        let a = DocsArgs {
+            no_claims: true,
+            ..DocsArgs::default()
+        };
+        assert_eq!(check_scanned(&a, &scan_at(&a, dir).unwrap()), 0);
     }
 
     #[test]
