@@ -43,7 +43,7 @@ pub fn run_jobs(env: &CiEnv, none: &str, jobs: &[Job]) -> i32 {
 
 /// The packages a kind runs for: the `-p` ones given, else what `found`
 /// reads from configuration.
-fn named_or(
+pub(super) fn named_or(
     kind: &str,
     args: &[String],
     found: impl FnOnce() -> Result<Vec<String>, String>,

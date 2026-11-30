@@ -5,7 +5,9 @@ use super::each;
 use super::env::CiEnv;
 use std::path::Path;
 
-use crate::{invoke, workspace};
+use crate::config::Config;
+use crate::invoke::{self, RustdocFeatures, Visibility};
+use crate::workspace;
 
 fn command(pkg: &str) -> Vec<String> {
     ["coverage", "report", "-p", pkg, "--check"]
@@ -22,10 +24,32 @@ fn configured() -> Result<Vec<String>, String> {
     configured_at(&invoke::project_root())
 }
 
-/// Entry point for `ci coverage`.
+/// Entry point for `ci coverage`. Each package's public rustdoc, which its
+/// report reads first, is built for all of them together beforehand.
 pub fn run(env: &CiEnv, args: &[String]) -> i32 {
     let none = "ci coverage: no workspace member has a library target";
-    each::run_packages(env, "coverage", args, none, configured, command)
+    let packages = match each::named_or("coverage", args, configured) {
+        Ok(packages) => packages,
+        Err(code) => return code,
+    };
+    warm(&packages);
+    each::run_packages(env, "coverage", &[], none, || Ok(packages), command)
+}
+
+/// The rustdoc `coverage report` asks for first: each package's public items
+/// under the features its coverage resolves to.
+fn warm(packages: &[String]) {
+    let Ok(config) = Config::load(&invoke::project_root()) else {
+        return;
+    };
+    let requests: Vec<(String, RustdocFeatures)> = packages
+        .iter()
+        .filter_map(|pkg| {
+            let own = config.resolve_coverage(std::slice::from_ref(pkg)).ok()?;
+            Some((pkg.clone(), RustdocFeatures::Requested(own.features)))
+        })
+        .collect();
+    invoke::warm_rustdoc(&requests, None, Visibility::Public);
 }
 
 #[cfg(test)]
