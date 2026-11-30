@@ -28,7 +28,7 @@ try { var t = localStorage.getItem("soothfast-theme");
 </svg>
 </span>
       <span class="brand-name">soothfast</span>
-      <span class="brand-ver">v0.12.0</span>
+      <span class="brand-ver">v0.12.1</span>
     </a>
     
     <button class="search-toggle" id="searchtoggle" aria-label="Search docs" aria-expanded="false" aria-controls="search" type="button">
@@ -146,20 +146,20 @@ try { var t = localStorage.getItem("soothfast-theme");
 <div class="tablewrap"><table>
 <thead><tr><th>item</th><th style="text-align:right">instructions</th><th style="text-align:right">median</th><th style="text-align:right">p99</th><th style="text-align:right">allocs</th><th style="text-align:right">polls</th></tr></thead>
 <tbody>
-<tr><td><code>soothfast_docs::bench_claim_parse</code></td><td style="text-align:right">n/a</td><td style="text-align:right">106.8ns</td><td style="text-align:right">168.4ns</td><td style="text-align:right">3</td><td style="text-align:right">n/a</td></tr>
-<tr><td><code>soothfast_docs::bench_markdown_scan</code></td><td style="text-align:right">n/a</td><td style="text-align:right">214.35µs</td><td style="text-align:right">222.39µs</td><td style="text-align:right">4114</td><td style="text-align:right">n/a</td></tr>
-<tr><td><code>soothfast_measure::bench_summarize</code></td><td style="text-align:right">n/a</td><td style="text-align:right">335.61µs</td><td style="text-align:right">347.75µs</td><td style="text-align:right">4</td><td style="text-align:right">n/a</td></tr>
-<tr><td><code>soothfast_measure::bench_sweep_evaluate</code></td><td style="text-align:right">n/a</td><td style="text-align:right">12.3ns</td><td style="text-align:right">13.0ns</td><td style="text-align:right">0</td><td style="text-align:right">n/a</td></tr>
-<tr><td><code>soothfast_registry::bench_fnv1a</code></td><td style="text-align:right">n/a</td><td style="text-align:right">61.49µs</td><td style="text-align:right">64.56µs</td><td style="text-align:right">0</td><td style="text-align:right">n/a</td></tr>
-<tr><td><code>soothfast_registry::bench_yield_chain</code></td><td style="text-align:right">n/a</td><td style="text-align:right">275.9ns</td><td style="text-align:right">295.3ns</td><td style="text-align:right">1</td><td style="text-align:right">9</td></tr>
-<tr><td><code>soothfast_report::bench_perf_table</code></td><td style="text-align:right">n/a</td><td style="text-align:right">506.58µs</td><td style="text-align:right">521.42µs</td><td style="text-align:right">8205</td><td style="text-align:right">n/a</td></tr>
-<tr><td><code>soothfast_sdk::bench_emit_typescript</code></td><td style="text-align:right">n/a</td><td style="text-align:right">1.33ms</td><td style="text-align:right">1.36ms</td><td style="text-align:right">42930</td><td style="text-align:right">n/a</td></tr>
-<tr><td><code>soothfast_sdk::bench_lower</code></td><td style="text-align:right">n/a</td><td style="text-align:right">797.60µs</td><td style="text-align:right">807.11µs</td><td style="text-align:right">23907</td><td style="text-align:right">n/a</td></tr>
-<tr><td><code>soothfast_site::bench_highlight</code></td><td style="text-align:right">n/a</td><td style="text-align:right">2.14ms</td><td style="text-align:right">2.26ms</td><td style="text-align:right">88069</td><td style="text-align:right">n/a</td></tr>
-<tr><td><code>soothfast_site::bench_md_render</code></td><td style="text-align:right">n/a</td><td style="text-align:right">2.07ms</td><td style="text-align:right">2.10ms</td><td style="text-align:right">68118</td><td style="text-align:right">n/a</td></tr>
-<tr><td><code>soothfast_spec::bench_openapi_diff</code></td><td style="text-align:right">n/a</td><td style="text-align:right">2.85ms</td><td style="text-align:right">2.90ms</td><td style="text-align:right">77722</td><td style="text-align:right">n/a</td></tr>
-<tr><td><code>soothfast_spec::bench_openapi_document</code></td><td style="text-align:right">n/a</td><td style="text-align:right">1.08ms</td><td style="text-align:right">1.30ms</td><td style="text-align:right">30152</td><td style="text-align:right">n/a</td></tr>
-<tr><td><code>soothfast_spec::bench_serialize_yaml</code></td><td style="text-align:right">n/a</td><td style="text-align:right">3.51ms</td><td style="text-align:right">3.57ms</td><td style="text-align:right">74277</td><td style="text-align:right">n/a</td></tr>
+<tr><td><code>soothfast_docs::bench_claim_parse</code></td><td style="text-align:right">n/a</td><td style="text-align:right">129.8ns</td><td style="text-align:right">137.3ns</td><td style="text-align:right">3</td><td style="text-align:right">n/a</td></tr>
+<tr><td><code>soothfast_docs::bench_markdown_scan</code></td><td style="text-align:right">n/a</td><td style="text-align:right">306.29µs</td><td style="text-align:right">312.02µs</td><td style="text-align:right">4114</td><td style="text-align:right">n/a</td></tr>
+<tr><td><code>soothfast_measure::bench_summarize</code></td><td style="text-align:right">n/a</td><td style="text-align:right">539.62µs</td><td style="text-align:right">605.01µs</td><td style="text-align:right">4</td><td style="text-align:right">n/a</td></tr>
+<tr><td><code>soothfast_measure::bench_sweep_evaluate</code></td><td style="text-align:right">n/a</td><td style="text-align:right">12.7ns</td><td style="text-align:right">14.3ns</td><td style="text-align:right">0</td><td style="text-align:right">n/a</td></tr>
+<tr><td><code>soothfast_registry::bench_fnv1a</code></td><td style="text-align:right">n/a</td><td style="text-align:right">71.55µs</td><td style="text-align:right">74.03µs</td><td style="text-align:right">0</td><td style="text-align:right">n/a</td></tr>
+<tr><td><code>soothfast_registry::bench_yield_chain</code></td><td style="text-align:right">n/a</td><td style="text-align:right">295.2ns</td><td style="text-align:right">303.8ns</td><td style="text-align:right">1</td><td style="text-align:right">9</td></tr>
+<tr><td><code>soothfast_report::bench_perf_table</code></td><td style="text-align:right">n/a</td><td style="text-align:right">707.18µs</td><td style="text-align:right">763.88µs</td><td style="text-align:right">8205</td><td style="text-align:right">n/a</td></tr>
+<tr><td><code>soothfast_sdk::bench_emit_typescript</code></td><td style="text-align:right">n/a</td><td style="text-align:right">1.69ms</td><td style="text-align:right">1.74ms</td><td style="text-align:right">42930</td><td style="text-align:right">n/a</td></tr>
+<tr><td><code>soothfast_sdk::bench_lower</code></td><td style="text-align:right">n/a</td><td style="text-align:right">1.01ms</td><td style="text-align:right">1.03ms</td><td style="text-align:right">23907</td><td style="text-align:right">n/a</td></tr>
+<tr><td><code>soothfast_site::bench_highlight</code></td><td style="text-align:right">n/a</td><td style="text-align:right">2.23ms</td><td style="text-align:right">2.48ms</td><td style="text-align:right">88069</td><td style="text-align:right">n/a</td></tr>
+<tr><td><code>soothfast_site::bench_md_render</code></td><td style="text-align:right">n/a</td><td style="text-align:right">2.62ms</td><td style="text-align:right">2.69ms</td><td style="text-align:right">68118</td><td style="text-align:right">n/a</td></tr>
+<tr><td><code>soothfast_spec::bench_openapi_diff</code></td><td style="text-align:right">n/a</td><td style="text-align:right">3.81ms</td><td style="text-align:right">3.92ms</td><td style="text-align:right">77722</td><td style="text-align:right">n/a</td></tr>
+<tr><td><code>soothfast_spec::bench_openapi_document</code></td><td style="text-align:right">n/a</td><td style="text-align:right">1.44ms</td><td style="text-align:right">1.58ms</td><td style="text-align:right">30152</td><td style="text-align:right">n/a</td></tr>
+<tr><td><code>soothfast_spec::bench_serialize_yaml</code></td><td style="text-align:right">n/a</td><td style="text-align:right">4.81ms</td><td style="text-align:right">4.99ms</td><td style="text-align:right">74277</td><td style="text-align:right">n/a</td></tr>
 </tbody>
 </table></div>
 
