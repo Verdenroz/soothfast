@@ -15,6 +15,10 @@
 - coverage: Document coverage packages in one cargo doc (#571)
 - spec: Document workspace crates in one cargo doc (#569)
 
+### 🔧 Internal
+
+- Split claims from the docs job (#573)
+
 
 ## 0.12.1 - 2026-11-29
 
