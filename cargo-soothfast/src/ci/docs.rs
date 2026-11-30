@@ -18,8 +18,19 @@ struct Options {
     shards: u64,
     plan: Option<PathBuf>,
     unrecorded: bool,
-    no_claims: bool,
-    claims_only: bool,
+    scope: Scope,
+}
+
+/// Which half of the docs check a run makes.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Scope {
+    /// Binds, examples and claims.
+    #[default]
+    Both,
+    /// Everything but the claims, which another run evaluates.
+    NoClaims,
+    /// The claims alone, against the merged baseline.
+    ClaimsOnly,
 }
 
 /// What the checkout and the repository's configuration say.
@@ -42,7 +53,7 @@ struct Steps {
     merge: Option<Vec<String>>,
     check: Vec<String>,
     skip_reason: Option<&'static str>,
-    claims_only: bool,
+    scope: Scope,
 }
 
 fn parse(args: &[String]) -> Result<Options, String> {
@@ -69,13 +80,19 @@ fn parse(args: &[String]) -> Result<Options, String> {
             }
             "--plan" => opts.plan = Some(PathBuf::from(value()?)),
             "--unrecorded" => opts.unrecorded = true,
-            "--no-claims" => opts.no_claims = true,
-            "--claims-only" => opts.claims_only = true,
+            "--no-claims" | "--claims-only" => {
+                let scope = if a == "--no-claims" {
+                    Scope::NoClaims
+                } else {
+                    Scope::ClaimsOnly
+                };
+                if opts.scope != Scope::Both && opts.scope != scope {
+                    return Err("--no-claims and --claims-only exclude each other".into());
+                }
+                opts.scope = scope;
+            }
             other => return Err(format!("unknown ci docs argument {other:?}")),
         }
-    }
-    if opts.no_claims && opts.claims_only {
-        return Err("--no-claims and --claims-only exclude each other".into());
     }
     Ok(opts)
 }
@@ -118,13 +135,13 @@ fn assemble(env: &CiEnv, opts: &Options, sit: &Situation) -> Steps {
     };
     let mut check: Vec<String> = ["docs", "check"].map(String::from).to_vec();
     check.extend(packages.iter().flat_map(|p| ["-p".into(), p.clone()]));
-    if opts.no_claims {
+    if opts.scope == Scope::NoClaims {
         check.push("--no-claims".into());
         return Steps {
             merge: None,
             check,
             skip_reason: None,
-            claims_only: false,
+            scope: Scope::NoClaims,
         };
     }
     check.extend(
@@ -132,11 +149,11 @@ fn assemble(env: &CiEnv, opts: &Options, sit: &Situation) -> Steps {
             .into_iter()
             .flat_map(|r| ["--against-ref".into(), r]),
     );
-    if opts.claims_only {
+    if opts.scope == Scope::ClaimsOnly {
         check.push("--claims-only".into());
     }
     let skip_reason = skip_reason(sit);
-    if skip_reason.is_some() && !opts.claims_only {
+    if skip_reason.is_some() && opts.scope != Scope::ClaimsOnly {
         check.push("--skip-claims".into());
     }
     let merge = match (&opts.baselines, skip_reason) {
@@ -147,7 +164,7 @@ fn assemble(env: &CiEnv, opts: &Options, sit: &Situation) -> Steps {
         merge,
         check,
         skip_reason,
-        claims_only: opts.claims_only,
+        scope: opts.scope,
     }
 }
 
@@ -174,7 +191,7 @@ fn merge_args(env: &CiEnv, opts: &Options, sit: &Situation) -> Vec<String> {
 fn execute(steps: &Steps, mut run: impl FnMut(&[String]) -> i32) -> i32 {
     if let Some(reason) = steps.skip_reason {
         println!("claims not evaluated: {reason}");
-        if steps.claims_only {
+        if steps.scope == Scope::ClaimsOnly {
             return 0;
         }
     }
@@ -182,7 +199,7 @@ fn execute(steps: &Steps, mut run: impl FnMut(&[String]) -> i32) -> i32 {
     let mut merged = 0;
     if let Some(merge) = &steps.merge {
         merged = run(merge);
-        if merged != 0 && steps.claims_only {
+        if merged != 0 && steps.scope == Scope::ClaimsOnly {
             println!("claims not evaluated: the merge failed");
             return merged;
         }
@@ -215,7 +232,10 @@ pub fn run(env: &CiEnv, args: &[String]) -> i32 {
         cmd.args(["ci", "--event", event_name(env.event)]);
         cmd.args(env.base.iter().flat_map(|b| ["--base", b.as_str()]));
         cmd.arg("docs").args(args).arg("--unrecorded");
-        let name = if opts.claims_only { "claims" } else { "docs" };
+        let name = match opts.scope {
+            Scope::ClaimsOnly => "claims",
+            Scope::Both | Scope::NoClaims => "docs",
+        };
         return run_recorded(env, name, "docs", &mut cmd);
     }
     match situation(env, &opts) {
@@ -417,7 +437,7 @@ mod tests {
                 merge: None,
                 check: argv(&["docs", "check", "-p", "core"]),
                 skip_reason: None,
-                claims_only: false,
+                scope: Scope::Both,
             }
         );
     }
@@ -521,7 +541,7 @@ mod tests {
             merge: merge.then(|| argv(&["baseline", "merge"])),
             check: argv(&["docs", "check"]),
             skip_reason: None,
-            claims_only: false,
+            scope: Scope::Both,
         }
     }
 
@@ -587,7 +607,7 @@ mod tests {
     #[test]
     fn claims_only_with_a_failed_merge_runs_no_check_and_keeps_the_code() {
         let mut steps = steps(true);
-        steps.claims_only = true;
+        steps.scope = Scope::ClaimsOnly;
         let (code, ran) = run_with(&steps, &[3]);
         assert_eq!(code, 3);
         assert_eq!(ran, [["baseline", "merge"]]);
