@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased (draft vs v0.12.0)
+
+<!-- soothfast:notes -->
+<!-- ### Overview -->
+<!-- What this release means for someone using it. One paragraph. -->
+
+<!-- ### Upgrade notes -->
+<!-- What a consumer has to do. "Nothing" is a useful answer. -->
+<!-- /soothfast:notes -->
+
+### 🐛 Fixes
+
+- test: Stop the selection walk at dev-dependents (#566)
+
+
 ## 0.12.0 - 2026-11-28
 
 <!-- soothfast:notes -->
