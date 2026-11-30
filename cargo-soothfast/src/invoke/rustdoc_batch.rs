@@ -3,9 +3,11 @@
 //! One `cargo rustdoc` per crate resolves features for that crate alone, so a
 //! dependency they share is re-checked under each crate's feature set before
 //! anything is documented. One invocation resolves them once and lets cargo
-//! document the crates in parallel. Each crate is asked for the exact features
-//! another package's build enables in it, which a joint resolution reproduces
-//! whichever crates are in the batch.
+//! document the crates in parallel. A joint resolution can hand a crate more
+//! features than it would get on its own. A crate's JSON depends on its own
+//! features and on those of the crates it re-exports from, so it is stored
+//! only when those match what its own request resolves to; the rest go to
+//! another round.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -15,32 +17,29 @@ use std::time::SystemTime;
 use serde_json::Value;
 
 use super::rustdoc::{
-    Features, crate_dirs, doc_json, run_teeing_stderr, rustdoc_store_key, rustdoc_toolchain,
+    crate_dirs, doc_json, run_teeing_stderr, rustdoc_store_key, rustdoc_toolchain, tree_features,
 };
 use super::{RustdocFeatures, Visibility, cargo_messages, target_dir, timed, workspace_root};
 use crate::{rustdoc_inputs, rustdocstore};
 
-/// Put the private-items rustdoc JSON of each `Exactly` request the store
-/// lacks into the store, built together, for [`super::rustdoc_json_for`] to
-/// find. Other requests are left to that per-crate call, as is a crate that
-/// fails or whose inputs cannot be read.
-pub fn warm_rustdoc(crates: &[(String, RustdocFeatures)], dir: Option<&Path>) {
+/// Put the rustdoc JSON of each `(package, features)` the store lacks into
+/// the store, built together, for [`super::rustdoc_json_for`] to find. What
+/// it leaves out (a crate that fails, whose inputs cannot be read, or that is
+/// asked for twice) that per-crate call builds and reports alone.
+pub fn warm_rustdoc(
+    crates: &[(String, RustdocFeatures)],
+    dir: Option<&Path>,
+    visibility: Visibility,
+) {
     let Ok(root) = dir.map_or_else(workspace_root, |d| Ok(d.to_path_buf())) else {
         return;
     };
     let toolchain = rustdoc_toolchain();
-    let key_of = |pkg: &str, features: &str| {
-        let keyed = Features::Exactly(features).key();
-        rustdoc_store_key(
-            pkg,
-            dir,
-            &root,
-            keyed.as_deref(),
-            Visibility::Private,
-            &toolchain,
-        )
+    let key_of = |pkg: &str, features: &RustdocFeatures| {
+        let keyed = features.borrowed().key();
+        rustdoc_store_key(pkg, dir, &root, keyed.as_deref(), visibility, &toolchain)
     };
-    let missing: Vec<(&str, &str, String)> = single_requests(crates)
+    let missing: Vec<(&str, &RustdocFeatures, String)> = single_requests(crates)
         .into_iter()
         .filter_map(|(pkg, features)| {
             let key = key_of(pkg, features)?;
@@ -50,64 +49,195 @@ pub fn warm_rustdoc(crates: &[(String, RustdocFeatures)], dir: Option<&Path>) {
     if missing.len() < 2 {
         return;
     }
-    let run = |batch: &[&(&str, &str, String)], tracked: bool| {
-        let names: Vec<&str> = batch.iter().map(|(pkg, ..)| *pkg).collect();
-        let features = joint_features(batch.iter().map(|(pkg, f, _)| (*pkg, *f)));
-        let cmd = doc_command(&toolchain, &names, &features, dir, tracked);
-        timed(&format!("cargo doc {} crates", names.len()), || {
-            run_teeing_stderr(cmd)
-        })
-    };
-    let started = SystemTime::now();
-    let Ok(tracked) = run(&missing.iter().collect::<Vec<_>>(), true) else {
-        return;
-    };
+    let mut pending: Vec<Request> = missing
+        .into_iter()
+        .filter_map(|(pkg, features, key)| Request::resolve(pkg, features, key, dir))
+        .collect();
     let Ok(target) = target_dir(dir) else { return };
-    if !tracked.status.success() {
-        return;
-    }
-    let found: Vec<(&(&str, &str, String), PathBuf)> = missing
-        .iter()
-        .filter_map(|m| Some((m, own_dep_info(&target, m.0, started)?)))
-        .collect();
-    if found.is_empty() {
-        return;
-    }
-    // With `--emit=dep-info` rustdoc writes nothing else, so the JSON comes
-    // from a second run without it.
-    let Ok(plain) = run(&found.iter().map(|(m, _)| *m).collect::<Vec<_>>(), false) else {
-        return;
+    let batch = Batch {
+        root: &root,
+        dir,
+        target: &target,
+        toolchain: &toolchain,
+        visibility,
     };
-    let documented = documented(&plain.stdout);
-    let messages: Vec<(Value, &[u8])> = tracked
-        .stdout
-        .split(|&b| b == b'\n')
-        .filter_map(|line| Some((serde_json::from_slice(line).ok()?, line)))
-        .collect();
-    for ((pkg, features, key), dep_info) in found {
-        let json = doc_json(&target, pkg);
-        let lib = pkg.replace('-', "_");
-        if documented.get(&lib) != Some(&feature_set(features)) || !written_since(&json, started) {
-            continue;
+    while pending.len() > 1 {
+        let round = batch.run(&pending, |r| key_of(&r.pkg, &r.features));
+        if round.stored.is_empty() {
+            return;
         }
-        let Some(dirs) = crate_dirs(pkg, dir) else {
-            continue;
-        };
-        let inputs = rustdoc_inputs::collect(&root, &dep_info, &messages_within(&messages, &dirs));
-        rustdocstore::store(key, key_of(pkg, features), &root, &inputs, started, &json);
+        pending.retain(|r| round.mismatched.contains(&r.pkg));
     }
 }
 
-/// The `Exactly` requests whose package is asked for under that one set only.
-/// A package asked for twice can be documented once, under neither set.
-fn single_requests(crates: &[(String, RustdocFeatures)]) -> Vec<(&str, &str)> {
+/// What one batch did: the packages it stored, and those it built under
+/// other features than their own builds would, which another round may store.
+#[derive(Default)]
+struct Round {
+    stored: BTreeSet<String>,
+    mismatched: BTreeSet<String>,
+}
+
+/// One crate to document: what to ask cargo for, and the features it and
+/// every crate under it get when it is built on its own.
+struct Request {
+    pkg: String,
+    features: RustdocFeatures,
+    key: String,
+    asked: BTreeSet<String>,
+    expected: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl Request {
+    fn resolve(
+        pkg: &str,
+        features: &RustdocFeatures,
+        key: String,
+        dir: Option<&Path>,
+    ) -> Option<Self> {
+        if matches!(features, RustdocFeatures::Requested(Some(f)) if f.contains('/')) {
+            return None;
+        }
+        let lib = lib_name(pkg);
+        let expected: BTreeMap<String, BTreeSet<String>> =
+            tree_features(pkg, dir, features.borrowed())
+                .ok()?
+                .into_iter()
+                .map(|(l, f)| (l, feature_set(&f)))
+                .collect();
+        Some(Request {
+            pkg: pkg.to_string(),
+            features: features.clone(),
+            key,
+            asked: expected.get(&lib)?.clone(),
+            expected,
+        })
+    }
+
+    /// Whether `built` documented the crate with its own features, and built
+    /// every unit of each crate in `reexported` with the features its own
+    /// build gives that crate.
+    fn holds_in(&self, built: &Units, reexported: &BTreeSet<String>) -> bool {
+        let lib = lib_name(&self.pkg);
+        built.docs.get(&lib) == Some(&self.asked)
+            && reexported
+                .iter()
+                .all(|l| match (self.expected.get(l), built.units.get(l)) {
+                    (Some(want), Some(sets)) => sets.iter().all(|s| s == want),
+                    _ => true,
+                })
+    }
+}
+
+/// What one run built: each documented lib's features, and the feature sets
+/// of every unit by lib name.
+#[derive(Default)]
+struct Units {
+    docs: BTreeMap<String, BTreeSet<String>>,
+    units: BTreeMap<String, BTreeSet<BTreeSet<String>>>,
+}
+
+struct Batch<'a> {
+    root: &'a Path,
+    dir: Option<&'a Path>,
+    target: &'a Path,
+    toolchain: &'a str,
+    visibility: Visibility,
+}
+
+impl Batch<'_> {
+    /// Document `requests` together and store each that came out as its own
+    /// build would. Returns the packages stored.
+    fn run(&self, requests: &[Request], key_now: impl Fn(&Request) -> Option<String>) -> Round {
+        let mut round = Round::default();
+        let started = SystemTime::now();
+        let Ok(tracked) = self.doc(&requests.iter().collect::<Vec<_>>(), true) else {
+            return round;
+        };
+        if !tracked.status.success() {
+            return round;
+        }
+        let found: Vec<(&Request, PathBuf)> = requests
+            .iter()
+            .filter_map(|r| Some((r, own_dep_info(self.target, &r.pkg, started)?)))
+            .collect();
+        if found.is_empty() {
+            return round;
+        }
+        // With `--emit=dep-info` rustdoc writes nothing else, so the JSON comes
+        // from a second run without it.
+        let Ok(plain) = self.doc(&found.iter().map(|(r, _)| *r).collect::<Vec<_>>(), false) else {
+            return round;
+        };
+        let built = built(&plain.stdout);
+        let messages: Vec<(Value, &[u8])> = tracked
+            .stdout
+            .split(|&b| b == b'\n')
+            .filter_map(|line| Some((serde_json::from_slice(line).ok()?, line)))
+            .collect();
+        for (request, dep_info) in found {
+            let json = doc_json(self.target, &request.pkg);
+            if !written_since(&json, started) {
+                continue;
+            }
+            let every: BTreeSet<String> = request.expected.keys().cloned().collect();
+            let holds = request.holds_in(&built, &every)
+                || reexported_from(&json).is_some_and(|r| request.holds_in(&built, &r));
+            if !holds {
+                round.mismatched.insert(request.pkg.clone());
+                continue;
+            }
+            let Some(dirs) = crate_dirs(&request.pkg, self.dir) else {
+                continue;
+            };
+            let inputs =
+                rustdoc_inputs::collect(self.root, &dep_info, &messages_within(&messages, &dirs));
+            let now = key_now(request);
+            rustdocstore::store(&request.key, now, self.root, &inputs, started, &json);
+            if rustdocstore::holds(&request.key, self.root) {
+                round.stored.insert(request.pkg.clone());
+            }
+        }
+        round
+    }
+
+    fn doc(&self, requests: &[&Request], tracked: bool) -> std::io::Result<super::rustdoc::Built> {
+        let names: Vec<&str> = requests.iter().map(|r| r.pkg.as_str()).collect();
+        let features = joint_features(requests.iter().map(|r| (r.pkg.as_str(), &r.asked)));
+        let cmd = doc_command(
+            self.toolchain,
+            &names,
+            &features,
+            self.dir,
+            self.visibility,
+            tracked,
+        );
+        timed(&format!("cargo doc {} crates", names.len()), || {
+            run_teeing_stderr(cmd)
+        })
+    }
+}
+
+/// The crates the JSON at `json` re-exports items from.
+fn reexported_from(json: &Path) -> Option<BTreeSet<String>> {
+    let doc: Value = serde_json::from_str(&std::fs::read_to_string(json).ok()?).ok()?;
+    Some(soothfast_docs::surface::reexported_crates(&doc))
+}
+
+fn lib_name(pkg: &str) -> String {
+    pkg.replace('-', "_")
+}
+
+/// The requests whose package is asked for under one feature set only. A
+/// package asked for twice can be documented once, under neither set.
+fn single_requests(crates: &[(String, RustdocFeatures)]) -> Vec<(&str, &RustdocFeatures)> {
     let mut sets: BTreeMap<&str, BTreeSet<&RustdocFeatures>> = BTreeMap::new();
     for (pkg, features) in crates {
         sets.entry(pkg).or_default().insert(features);
     }
     sets.into_iter()
         .filter_map(|(pkg, s)| match Vec::from_iter(s).as_slice() {
-            [RustdocFeatures::Exactly(f)] => Some((pkg, f.as_str())),
+            [features] => Some((pkg, *features)),
             _ => None,
         })
         .collect()
@@ -129,13 +259,9 @@ fn written_since(path: &Path, started: SystemTime) -> bool {
 }
 
 /// One `--features` value naming each crate's own features by package.
-fn joint_features<'a>(crates: impl Iterator<Item = (&'a str, &'a str)>) -> String {
+fn joint_features<'a>(crates: impl Iterator<Item = (&'a str, &'a BTreeSet<String>)>) -> String {
     crates
-        .flat_map(|(pkg, features)| {
-            feature_set(features)
-                .into_iter()
-                .map(move |f| format!("{pkg}/{f}"))
-        })
+        .flat_map(|(pkg, features)| features.iter().map(move |f| format!("{pkg}/{f}")))
         .collect::<Vec<_>>()
         .join(",")
 }
@@ -145,6 +271,7 @@ fn doc_command(
     pkgs: &[&str],
     features: &str,
     dir: Option<&Path>,
+    visibility: Visibility,
     tracked: bool,
 ) -> Command {
     let mut cmd = Command::new("cargo");
@@ -162,7 +289,9 @@ fn doc_command(
     if !features.is_empty() {
         cmd.args(["--features", features]);
     }
-    cmd.arg("--document-private-items");
+    if visibility == Visibility::Private {
+        cmd.arg("--document-private-items");
+    }
     cmd.args(["-Zunstable-options", "--output-format", "json"]);
     cmd.arg("--message-format=json-render-diagnostics");
     if tracked {
@@ -192,22 +321,22 @@ fn add_rustdoc_flag(cmd: &mut Command, flag: &str) {
     }
 }
 
-/// The features each lib crate's documented unit was built with, by lib
-/// crate name, from a run's artifact messages.
-fn documented(stdout: &[u8]) -> BTreeMap<String, BTreeSet<String>> {
-    cargo_messages(stdout)
-        .filter(|m| m["reason"] == "compiler-artifact" && is_doc_unit(m))
-        .filter_map(|m| {
-            let lib = m["target"]["name"].as_str()?.replace('-', "_");
-            let features = m["features"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|f| f.as_str().map(String::from))
-                .collect();
-            Some((lib, features))
-        })
-        .collect()
+/// What a run's artifact messages say it built.
+fn built(stdout: &[u8]) -> Units {
+    let mut built = Units::default();
+    for msg in cargo_messages(stdout).filter(|m| m["reason"] == "compiler-artifact") {
+        let Some(lib) = msg["target"]["name"].as_str().map(lib_name) else {
+            continue;
+        };
+        let features: BTreeSet<String> = (msg["features"].as_array().into_iter().flatten())
+            .filter_map(|f| f.as_str().map(String::from))
+            .collect();
+        if is_doc_unit(&msg) {
+            built.docs.insert(lib.clone(), features.clone());
+        }
+        built.units.entry(lib).or_default().insert(features);
+    }
+    built
 }
 
 fn is_doc_unit(msg: &Value) -> bool {
@@ -220,7 +349,7 @@ fn is_doc_unit(msg: &Value) -> bool {
 /// `<profile>/build/<pkg>/<hash>/out/` in cargo's per-package layout. Only one
 /// written since `started` counts.
 fn own_dep_info(target: &Path, pkg: &str, started: SystemTime) -> Option<PathBuf> {
-    let file = format!("{}.d", pkg.replace('-', "_"));
+    let file = format!("{}.d", lib_name(pkg));
     let mut candidates = vec![target.join("doc").join(&file)];
     for profile in std::fs::read_dir(target).into_iter().flatten().flatten() {
         let units = profile.path().join("build").join(pkg);
@@ -264,10 +393,14 @@ fn messages_within(messages: &[(Value, &[u8])], dirs: &[PathBuf]) -> Vec<u8> {
 mod tests {
     use super::*;
 
+    fn set(features: &[&str]) -> BTreeSet<String> {
+        features.iter().map(|f| f.to_string()).collect()
+    }
+
     #[test]
     fn each_crate_names_its_own_features() {
-        let joint =
-            joint_features([("types", "default,fmp"), ("fmp", ""), ("core", "crypto")].into_iter());
+        let (types, fmp, core) = (set(&["default", "fmp"]), set(&[]), set(&["crypto"]));
+        let joint = joint_features([("types", &types), ("fmp", &fmp), ("core", &core)].into_iter());
         assert_eq!(joint, "types/default,types/fmp,core/crypto");
     }
 
@@ -317,22 +450,55 @@ mod tests {
         assert!(!kept.contains("types.json"));
     }
 
-    #[test]
-    fn only_documented_units_count_with_their_features() {
-        let stdout = [
-            r#"{"reason":"compiler-artifact","target":{"name":"fq-types"},"features":["fmp"],"filenames":["/t/doc/fq_types.json"]}"#,
-            r#"{"reason":"compiler-artifact","target":{"name":"fq-core"},"features":[],"filenames":["/t/libfq_core.rmeta"]}"#,
-        ]
-        .join("\n");
-        let fmp = BTreeSet::from(["fmp".to_string()]);
-        assert_eq!(
-            documented(stdout.as_bytes()),
-            BTreeMap::from([("fq_types".to_string(), fmp)])
-        );
+    fn unit(name: &str, features: &[&str], file: &str) -> String {
+        serde_json::json!({
+            "reason": "compiler-artifact",
+            "package_id": format!("path+file:///ws/{name}#0.1.0"),
+            "target": {"name": name},
+            "features": features,
+            "filenames": [file],
+        })
+        .to_string()
+    }
+
+    fn request(pkg: &str, expected: &[(&str, &[&str])]) -> Request {
+        let expected: BTreeMap<String, BTreeSet<String>> = expected
+            .iter()
+            .map(|(lib, f)| (lib.to_string(), set(f)))
+            .collect();
+        Request {
+            pkg: pkg.into(),
+            features: RustdocFeatures::Requested(None),
+            key: String::new(),
+            asked: expected[&lib_name(pkg)].clone(),
+            expected,
+        }
     }
 
     #[test]
-    fn only_a_package_asked_for_under_one_exact_set_is_batched() {
+    fn a_crate_holds_unless_a_crate_it_reexports_from_built_otherwise() {
+        let stdout = [
+            unit("types", &["fmp", "kraken"], "/t/libtypes.rmeta"),
+            unit("fmp", &[], "/t/doc/fmp.json"),
+        ]
+        .join("\n");
+        let built = built(stdout.as_bytes());
+        let fmp = request("fmp", &[("fmp", &[]), ("types", &["fmp"])]);
+        assert!(fmp.holds_in(&built, &BTreeSet::new()));
+        assert!(!fmp.holds_in(&built, &set(&["types"])));
+        let both = request("fmp", &[("fmp", &[]), ("types", &["fmp", "kraken"])]);
+        assert!(both.holds_in(&built, &set(&["types"])));
+    }
+
+    #[test]
+    fn a_doc_unit_built_with_other_features_does_not_hold() {
+        let stdout = unit("types", &["fmp"], "/t/doc/types.json");
+        let types = request("types", &[("types", &[])]);
+        assert!(!types.holds_in(&built(stdout.as_bytes()), &BTreeSet::new()));
+    }
+
+    #[test]
+    fn a_package_asked_for_under_two_feature_sets_is_left_out() {
         let exactly = |f: &str| RustdocFeatures::Exactly(f.into());
         let crates = [
             ("types".to_string(), exactly("default")),
@@ -341,6 +507,7 @@ mod tests {
             ("fmp".to_string(), exactly("")),
             ("openfigi".to_string(), RustdocFeatures::Requested(None)),
         ];
-        assert_eq!(single_requests(&crates), [("fmp", "")]);
+        let single: Vec<&str> = single_requests(&crates).iter().map(|(p, _)| *p).collect();
+        assert_eq!(single, ["fmp", "openfigi"]);
     }
 }

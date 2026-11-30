@@ -209,7 +209,7 @@ pub(crate) fn aux_rustdoc_for(
     features: Option<&str>,
 ) -> Vec<Value> {
     let crates = aux_with_features(pkg, dir, cfg, features);
-    invoke::warm_rustdoc(&crates, dir);
+    invoke::warm_rustdoc(&crates, dir, Visibility::Private);
     let mut docs = Vec::new();
     for (name, features) in &crates {
         match invoke::rustdoc_json_for(name, dir, features, Visibility::Private) {

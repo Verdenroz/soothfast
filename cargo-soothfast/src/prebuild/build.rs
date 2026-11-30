@@ -145,7 +145,7 @@ fn warm(steps: &[Step], live: &Live) {
             _ => None,
         })
         .collect();
-    invoke::warm_rustdoc(&aux, None);
+    invoke::warm_rustdoc(&aux, None, invoke::Visibility::Private);
 }
 
 /// Run `steps`, building the benches of one side together first so cargo

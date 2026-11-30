@@ -109,11 +109,22 @@ impl<'a> Members<'a> {
     /// Every member among `crates`, and the members those re-export from in
     /// turn.
     fn build_all(&self, crates: &BTreeSet<String>) -> Result<Dependencies, String> {
+        let wanted: Vec<(String, invoke::RustdocFeatures)> = crates
+            .iter()
+            .filter_map(|name| Some((self.packages.get(name)?.clone(), self.exactly(name))))
+            .collect();
+        invoke::warm_rustdoc(&wanted, self.dir, invoke::Visibility::Public);
         let mut built = Dependencies::default();
         for name in crates {
             self.build(name, &mut built)?;
         }
         Ok(built)
+    }
+
+    /// The features the documented package's build enables in member `name`.
+    fn exactly(&self, name: &str) -> invoke::RustdocFeatures {
+        let features = self.features.get(name).map_or("", String::as_str);
+        invoke::RustdocFeatures::Exactly(features.to_string())
     }
 
     fn build(&self, name: &str, built: &mut Dependencies) -> Result<(), String> {
@@ -123,10 +134,13 @@ impl<'a> Members<'a> {
         if built.surfaces.contains_key(name) {
             return Ok(());
         }
-        let features = self.features.get(name).map_or("", String::as_str);
-        let (doc, root) =
-            invoke::rustdoc_json_exactly(pkg, self.dir, features, invoke::Visibility::Public)
-                .map_err(|e| e.to_string())?;
+        let (doc, root) = invoke::rustdoc_json_for(
+            pkg,
+            self.dir,
+            &self.exactly(name),
+            invoke::Visibility::Public,
+        )
+        .map_err(|e| e.to_string())?;
         for dep in surface::reexported_crates(&doc) {
             self.build(&dep, built)?;
         }
