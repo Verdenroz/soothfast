@@ -1,13 +1,24 @@
 # Changelog
 
-## Unreleased (draft vs v0.13.0)
+## 0.13.1 - 2026-11-30
 
 <!-- soothfast:notes -->
-<!-- ### Overview -->
-<!-- What this release means for someone using it. One paragraph. -->
+### Overview
+A patch release that makes a workflow's `uses:` ref alone decide which
+soothfast it runs. A caller of `run.yml`, `comment.yml` or `soothfast-gate.yml`
+pinned soothfast twice, as the `uses:` ref and as a `soothfast_ref` input, and
+the action scripts and the installed CLI came from the input. A bump that moved
+one pin but not the other ran the new workflow with the old CLI, which either
+failed with jobs that recorded no result or ran on the old CLI without saying
+so. The three reusable workflows now check their scripts out from the commit
+GitHub read them from, `github.job_workflow_sha`, and use `soothfast_ref` only
+when GitHub names none.
 
-<!-- ### Upgrade notes -->
-<!-- What a consumer has to do. "Nothing" is a useful answer. -->
+### Upgrade notes
+- Nothing is required. `soothfast_ref` is now optional in `run.yml` and
+  `comment.yml`, as it was in `soothfast-gate.yml`, and a caller that keeps it
+  should keep it in step with the `uses:` ref; a full commit SHA there that
+  differs from the workflow's own commit draws a warning and is not used.
 <!-- /soothfast:notes -->
 
 ### 🐛 Fixes
