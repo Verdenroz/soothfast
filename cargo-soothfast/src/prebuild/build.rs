@@ -6,7 +6,7 @@ use super::live::{Head, Live, visibility};
 use super::select::State;
 use super::select::{Action, Item, Outcome, Side, Step};
 use super::stage::stage_item;
-use crate::invoke::{self, Build, CommonArgs, HostEnv};
+use crate::invoke::{self, Build, CommonArgs, HostEnv, RustdocFeatures};
 use crate::itemreuse::{self, Bin};
 use crate::{benchexe, headrun, linkmap};
 
@@ -40,10 +40,10 @@ pub(super) fn link_map(
 fn build_rustdoc(
     pkg: &str,
     private: bool,
-    features: Option<&str>,
+    features: &RustdocFeatures,
     aux: bool,
 ) -> Result<Option<PathBuf>, String> {
-    match invoke::rustdoc_json_in(pkg, None, features, visibility(private)) {
+    match invoke::rustdoc_json_for(pkg, None, features, visibility(private)) {
         Ok(_) => Ok(None),
         Err(e) if aux => {
             eprintln!("prebuild: cannot document workspace crate {pkg} ({e}); dropped");
@@ -99,7 +99,7 @@ pub(super) fn build_item(step: &Step, live: &Live) -> Result<Option<PathBuf>, St
             private,
             features,
             aux,
-        } => build_rustdoc(pkg, *private, features.as_deref(), *aux),
+        } => build_rustdoc(pkg, *private, features, *aux),
     }
 }
 
@@ -112,7 +112,8 @@ fn side_of(step: &Step) -> Option<Side> {
 
 /// Build the missing benches of each side in one cargo invocation, as the gate
 /// does; each package is built alone after, so a stored executable never
-/// depends on this pass.
+/// depends on this pass. The missing aux crates' rustdoc is built together
+/// straight into the store, which their own steps then find.
 fn warm(steps: &[Step], live: &Live) {
     for side in [Side::Head, Side::Base] {
         let missing: Vec<String> = steps
@@ -131,6 +132,20 @@ fn warm(steps: &[Step], live: &Live) {
             }
         }
     }
+    let aux: Vec<(String, RustdocFeatures)> = steps
+        .iter()
+        .filter(|s| s.action == Action::Build)
+        .filter_map(|s| match &s.item {
+            Item::Rustdoc {
+                pkg,
+                private: true,
+                features,
+                ..
+            } => Some((pkg.clone(), features.clone())),
+            _ => None,
+        })
+        .collect();
+    invoke::warm_rustdoc(&aux, None);
 }
 
 /// Run `steps`, building the benches of one side together first so cargo

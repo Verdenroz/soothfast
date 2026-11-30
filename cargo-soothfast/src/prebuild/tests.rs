@@ -7,13 +7,14 @@ use super::select::{
 };
 use super::stage::stage_entry;
 use super::*;
-use crate::invoke::CommonArgs;
+use crate::invoke::{CommonArgs, RustdocFeatures};
 
 #[derive(Default)]
 struct Fake {
     stored: BTreeSet<Item>,
     references: BTreeSet<String>,
     generated: BTreeMap<String, Vec<String>>,
+    aux_features: BTreeMap<String, String>,
     no_rust_binds: bool,
     looked_up: RefCell<Vec<Item>>,
     scanned: Cell<usize>,
@@ -29,8 +30,13 @@ impl State for Fake {
         self.references.contains(pkg)
     }
 
-    fn generated_from(&self, pkg: &str) -> Option<Vec<String>> {
-        self.generated.get(pkg).cloned()
+    fn generated_from(&self, pkg: &str, _: Option<&str>) -> Option<Vec<(String, RustdocFeatures)>> {
+        let names = self.generated.get(pkg)?;
+        let features = |n: &String| match self.aux_features.get(n) {
+            Some(f) => RustdocFeatures::Exactly(f.clone()),
+            None => RustdocFeatures::Requested(None),
+        };
+        Some(names.iter().map(|n| (n.clone(), features(n))).collect())
     }
 
     fn docs_bind_rust(&self, _: &[PathBuf]) -> bool {
@@ -58,7 +64,7 @@ fn docs(pkg: &str, private: bool) -> Item {
     Item::Rustdoc {
         pkg: pkg.into(),
         private,
-        features: None,
+        features: RustdocFeatures::Requested(None),
         aux: false,
     }
 }
@@ -67,7 +73,7 @@ fn aux_docs(pkg: &str) -> Item {
     Item::Rustdoc {
         pkg: pkg.into(),
         private: true,
-        features: None,
+        features: RustdocFeatures::Requested(None),
         aux: true,
     }
 }
@@ -172,6 +178,28 @@ fn a_generated_spec_adds_the_private_rustdoc_of_its_package_and_crates() {
 }
 
 #[test]
+fn an_aux_crate_is_documented_under_the_features_its_spec_enables() {
+    let fake = Fake {
+        generated: BTreeMap::from([("server".to_string(), vec!["core".to_string()])]),
+        aux_features: BTreeMap::from([("core".to_string(), "default,fmp".to_string())]),
+        ..Fake::default()
+    };
+    let wanted = Wanted {
+        lanes: BTreeSet::from([Lane::Rustdoc]),
+        docs: Vec::new(),
+        ..wanted()
+    };
+    let items: Vec<_> = select(&wanted, &fake).into_iter().map(|s| s.item).collect();
+    let exact_core = Item::Rustdoc {
+        pkg: "core".into(),
+        private: true,
+        features: RustdocFeatures::Exactly("default,fmp".into()),
+        aux: true,
+    };
+    assert_eq!(items, [docs("server", true), exact_core]);
+}
+
+#[test]
 fn a_crate_two_specs_share_is_built_once() {
     let fake = Fake {
         generated: BTreeMap::from([
@@ -265,7 +293,13 @@ fn a_spec_package_feature_keys_its_rustdoc_but_not_the_docs_check_one() {
             other => panic!("{other}"),
         })
         .collect();
-    assert_eq!(features, [None, Some("bench-gate".to_string())]);
+    assert_eq!(
+        features,
+        [
+            RustdocFeatures::Requested(None),
+            RustdocFeatures::Requested(Some("bench-gate".to_string())),
+        ]
+    );
 }
 
 #[test]
@@ -428,7 +462,7 @@ fn docs_under(pkg: &str, features: &str) -> Item {
     Item::Rustdoc {
         pkg: pkg.into(),
         private: false,
-        features: Some(features.into()),
+        features: RustdocFeatures::Requested(Some(features.into())),
         aux: false,
     }
 }
@@ -514,7 +548,10 @@ fn a_docs_package_is_keyed_as_docs_check_looks_it_up() {
     else {
         panic!("{}", steps[0].item);
     };
-    assert_eq!((*private, features.as_deref()), (false, None));
+    assert_eq!(
+        (*private, features),
+        (false, &RustdocFeatures::Requested(None))
+    );
     let common = CommonArgs::default();
     let memo = Memo::default();
     let live = Live {
@@ -528,7 +565,11 @@ fn a_docs_package_is_keyed_as_docs_check_looks_it_up() {
     };
     assert_eq!(
         live.rustdoc_key(&steps[0].item),
-        invoke::rustdoc_key(pkg, None, invoke::Visibility::Public)
+        invoke::rustdoc_key_for(
+            pkg,
+            &RustdocFeatures::Requested(None),
+            invoke::Visibility::Public
+        )
     );
 }
 
@@ -601,13 +642,19 @@ fn a_docs_package_takes_its_default_features_unless_the_flag_names_some() {
         docs_defaults: defaults.clone(),
         ..rustdoc_lane(&["core"])
     };
-    assert_eq!(features(&from_file).as_deref(), Some("full"));
+    assert_eq!(
+        features(&from_file),
+        RustdocFeatures::Requested(Some("full".into()))
+    );
     let from_flag = Wanted {
         docs_features: Some("lean".into()),
         docs_defaults: defaults,
         ..rustdoc_lane(&["core"])
     };
-    assert_eq!(features(&from_flag).as_deref(), Some("lean"));
+    assert_eq!(
+        features(&from_flag),
+        RustdocFeatures::Requested(Some("lean".into()))
+    );
 }
 
 #[test]

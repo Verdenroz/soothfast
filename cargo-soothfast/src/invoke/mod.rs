@@ -12,6 +12,7 @@ mod hostenv;
 mod root;
 mod run;
 mod rustdoc;
+mod rustdoc_batch;
 mod worktree;
 
 pub use args::{CommonArgs, Shard};
@@ -41,9 +42,10 @@ pub use run::{
 };
 pub(crate) use rustdoc::{RUSTDOC_FORMAT_VERSION, crate_dirs};
 pub use rustdoc::{
-    Visibility, dependency_features, rustdoc_build, rustdoc_holds, rustdoc_json_all,
-    rustdoc_json_exactly, rustdoc_json_in, rustdoc_key,
+    RustdocFeatures, Visibility, dependency_features, rustdoc_build, rustdoc_holds,
+    rustdoc_json_all, rustdoc_json_exactly, rustdoc_json_for, rustdoc_json_in, rustdoc_key_for,
 };
+pub use rustdoc_batch::warm_rustdoc;
 pub use worktree::{
     forget_missing_worktree, sync_untracked_cargo_config, with_merge_base_worktree,
 };

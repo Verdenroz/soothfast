@@ -301,8 +301,11 @@ escape hatch, and outranks anything derived), then the workspace crates, then
 a reported gap. Registry dependencies are never documented: they have no
 source tree here to walk.
 
-Each extra crate costs one nightly rustdoc build, so both halves are
-adjustable per `[[spec]]` entry:
+Each workspace crate is documented with the features the package's own build
+enables in it, so a type gated behind one of those features resolves as the
+package links it. The crates not already stored are documented together in
+one nightly `cargo doc`, which shares their dependencies' checks. Both halves
+are adjustable per `[[spec]]` entry:
 
 ```toml
 [[spec]]

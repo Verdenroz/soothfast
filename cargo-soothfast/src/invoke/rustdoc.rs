@@ -40,7 +40,7 @@ pub(crate) const RUSTDOC_FORMAT_VERSION: u64 = 61;
 /// Pin a dated nightly to keep committed artifacts (generated
 /// specs) reproducible: on a floating `nightly` they are only valid until
 /// rustdoc next changes its output.
-fn rustdoc_toolchain() -> String {
+pub(super) fn rustdoc_toolchain() -> String {
     std::env::var("SOOTHFAST_RUSTDOC_TOOLCHAIN").unwrap_or_else(|_| "nightly".to_string())
 }
 
@@ -165,6 +165,34 @@ pub fn rustdoc_json_exactly(
     rustdoc_json_with(pkg, dir, Features::Exactly(features), visibility)
 }
 
+/// The features one rustdoc build of a package is asked for.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RustdocFeatures {
+    /// `--features` as given, defaults on.
+    Requested(Option<String>),
+    /// This comma-separated set and nothing else; `default` only when listed.
+    Exactly(String),
+}
+
+impl RustdocFeatures {
+    pub(super) fn borrowed(&self) -> Features<'_> {
+        match self {
+            RustdocFeatures::Requested(f) => Features::Requested(f.as_deref()),
+            RustdocFeatures::Exactly(f) => Features::Exactly(f),
+        }
+    }
+}
+
+/// [`rustdoc_json_in`] or [`rustdoc_json_exactly`], as `features` says.
+pub fn rustdoc_json_for(
+    pkg: &str,
+    dir: Option<&Path>,
+    features: &RustdocFeatures,
+    visibility: Visibility,
+) -> io::Result<(Value, PathBuf)> {
+    rustdoc_json_with(pkg, dir, features.borrowed(), visibility)
+}
+
 /// [`rustdoc_json_in`] for `pkg` built with `--all-features`.
 pub fn rustdoc_json_all(
     pkg: &str,
@@ -213,7 +241,7 @@ fn parse_tree_features(text: &str) -> BTreeMap<String, String> {
 
 /// The features a rustdoc build is asked for.
 #[derive(Clone, Copy)]
-enum Features<'a> {
+pub(super) enum Features<'a> {
     /// `--features` as given, defaults on.
     Requested(Option<&'a str>),
     /// This set and nothing else.
@@ -223,7 +251,7 @@ enum Features<'a> {
 }
 
 impl Features<'_> {
-    fn key(self) -> Option<String> {
+    pub(super) fn key(self) -> Option<String> {
         match self {
             Features::Requested(f) => f.map(str::to_string),
             Features::Exactly(f) => Some(format!("--no-default-features {f}")),
@@ -245,9 +273,7 @@ fn rustdoc_json_with(
     };
     // Honor CARGO_TARGET_DIR / build.target-dir: a hardcoded target/ would
     // silently read a STALE json and validate docs against an old surface.
-    let json_path = target_dir(dir)?
-        .join("doc")
-        .join(format!("{}.json", pkg.replace('-', "_")));
+    let json_path = doc_json(&target_dir(dir)?, pkg);
 
     let keyed = features.key();
     let store_key = || rustdoc_store_key(pkg, dir, &root, keyed.as_deref(), visibility, &toolchain);
@@ -320,6 +346,23 @@ pub fn rustdoc_build(root: &Path) -> Option<String> {
 pub fn rustdoc_key(pkg: &str, features: Option<&str>, visibility: Visibility) -> Option<String> {
     let root = workspace_root().ok()?;
     rustdoc_store_key(pkg, None, &root, features, visibility, &rustdoc_toolchain())
+}
+
+/// [`rustdoc_key`] for `pkg` asked for under `features`, as
+/// [`rustdoc_json_for`] looks it up.
+pub fn rustdoc_key_for(
+    pkg: &str,
+    features: &RustdocFeatures,
+    visibility: Visibility,
+) -> Option<String> {
+    rustdoc_key(pkg, features.borrowed().key().as_deref(), visibility)
+}
+
+/// Where rustdoc writes `pkg`'s JSON under the target directory `target`.
+pub(super) fn doc_json(target: &Path, pkg: &str) -> PathBuf {
+    target
+        .join("doc")
+        .join(format!("{}.json", pkg.replace('-', "_")))
 }
 
 /// Whether the store holds the rustdoc JSON under `key`.
@@ -434,14 +477,14 @@ fn toolchain_trouble(stderr: &str, toolchain: &str) -> Option<ToolchainTrouble> 
     })
 }
 
-struct Built {
-    status: std::process::ExitStatus,
-    stdout: Vec<u8>,
-    stderr: String,
+pub(super) struct Built {
+    pub(super) status: std::process::ExitStatus,
+    pub(super) stdout: Vec<u8>,
+    pub(super) stderr: String,
 }
 
 /// Run `cmd`, passing its stderr through as it arrives and keeping a copy.
-fn run_teeing_stderr(mut cmd: Command) -> io::Result<Built> {
+pub(super) fn run_teeing_stderr(mut cmd: Command) -> io::Result<Built> {
     use std::io::{Read, Write};
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn()?;
@@ -490,7 +533,7 @@ pub(crate) fn crate_dirs(pkg: &str, dir: Option<&Path>) -> Option<Vec<PathBuf>> 
     Some(dirs)
 }
 
-fn rustdoc_store_key(
+pub(super) fn rustdoc_store_key(
     pkg: &str,
     dir: Option<&Path>,
     root: &Path,

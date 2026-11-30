@@ -213,7 +213,7 @@ fn build_all(
     let doc = spec_gen::rustdoc_for(pkg, common, None)?;
     // SDKs render the same operations the spec does, so they resolve types
     // out of the same workspace crates.
-    let aux = spec_gen::aux_rustdoc_for(pkg, None, &spec_cfg);
+    let aux = spec_gen::aux_rustdoc_for(pkg, None, &spec_cfg, common.features.as_deref());
     let docs = Docs::new(&doc, &aux);
 
     let mut built = Vec::new();

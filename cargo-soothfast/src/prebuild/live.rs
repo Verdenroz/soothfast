@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::select::{Item, Side, State};
-use crate::invoke::{self, Build, CommonArgs, HostEnv, Shard, Visibility};
+use crate::invoke::{self, Build, CommonArgs, HostEnv, RustdocFeatures, Shard, Visibility};
 use crate::runcache::Runs;
 use crate::{benchexe, buildstamp, docs, spec_config, spec_gen};
 
@@ -141,7 +141,7 @@ impl Live<'_> {
             .rustdoc_keys
             .borrow_mut()
             .entry(item.clone())
-            .or_insert_with(|| invoke::rustdoc_key(pkg, features.as_deref(), visibility(*private)))
+            .or_insert_with(|| invoke::rustdoc_key_for(pkg, features, visibility(*private)))
             .clone()
     }
 
@@ -186,9 +186,13 @@ impl State for Live<'_> {
         self.reference_files(pkg).is_some()
     }
 
-    fn generated_from(&self, pkg: &str) -> Option<Vec<String>> {
+    fn generated_from(
+        &self,
+        pkg: &str,
+        features: Option<&str>,
+    ) -> Option<Vec<(String, RustdocFeatures)>> {
         let cfg = spec_config::generating(pkg)?;
-        Some(spec_gen::aux_crates(pkg, None, &cfg))
+        Some(spec_gen::aux_with_features(pkg, None, &cfg, features))
     }
 
     fn docs_bind_rust(&self, paths: &[PathBuf]) -> bool {
