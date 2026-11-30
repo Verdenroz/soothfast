@@ -1,13 +1,20 @@
 # Changelog
 
-## Unreleased (draft vs v0.12.0)
+## 0.12.1 - 2026-11-29
 
 <!-- soothfast:notes -->
-<!-- ### Overview -->
-<!-- What this release means for someone using it. One paragraph. -->
+### Overview
+A patch release with one fix to test selection. `cargo soothfast test` used
+to walk dev-dependency edges transitively, so in a workspace where a shared
+crate dev-depends on a facade, an edit to any crate under that facade
+selected nearly every package. A package that reaches the change only as a
+dev-dependency is still selected, since its tests link the change, but the
+walk stops there: its library is unchanged, so its own dependents are not
+selected through it.
 
-<!-- ### Upgrade notes -->
-<!-- What a consumer has to do. "Nothing" is a useful answer. -->
+### Upgrade notes
+- Nothing. A run may now select fewer packages than before. Every package
+  whose build or tests can link the change is still selected.
 <!-- /soothfast:notes -->
 
 ### 🐛 Fixes
