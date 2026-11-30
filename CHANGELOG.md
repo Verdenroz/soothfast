@@ -14,6 +14,10 @@
 
 - ci: Run scripts from the workflow's own commit (#576)
 
+### 🔧 Internal
+
+- Let actionlint accept job_workflow_sha in run and comment (#577)
+
 
 ## 0.13.0 - 2026-11-30
 
