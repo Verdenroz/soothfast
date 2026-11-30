@@ -293,6 +293,7 @@ mod tests {
             dir: name.into(),
             manifest_dir: PathBuf::from("/ws").join(name),
             deps: Vec::new(),
+            dev_only: Vec::new(),
         }
     }
 

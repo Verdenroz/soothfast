@@ -565,6 +565,7 @@ mod tests {
             dir: name.into(),
             manifest_dir: repo.root.join(name),
             deps: Vec::new(),
+            dev_only: Vec::new(),
         };
         let pkgs = [pkg("app"), pkg("other")];
         let cfg = TestConfig::default();
@@ -690,6 +691,7 @@ mod tests {
             dir: "pkg".into(),
             manifest_dir: repo.root.join("pkg"),
             deps: Vec::new(),
+            dev_only: Vec::new(),
         }];
         let cfg = TestConfig::default();
         let before = workspace_inputs(&repo.root, &pkgs, &cfg).unwrap();
@@ -711,6 +713,7 @@ mod tests {
             dir: "pkg".into(),
             manifest_dir: repo.root.join("pkg"),
             deps: Vec::new(),
+            dev_only: Vec::new(),
         }];
         let cfg = TestConfig {
             inputs: vec!["pkg/shared/**".into()],
@@ -738,6 +741,7 @@ mod tests {
             dir: dir.into(),
             manifest_dir: root.join(dir),
             deps: Vec::new(),
+            dev_only: Vec::new(),
         }
     }
 

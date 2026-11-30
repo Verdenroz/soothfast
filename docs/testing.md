@@ -38,8 +38,10 @@ history with HEAD, every package is selected and the summary says so.
 
 Each changed file belongs to the workspace package whose manifest directory
 contains it, taking the longest match. That package is selected, and so is
-every workspace package that depends on it, transitively, through any
-dependency kind, dev-dependencies included. A package at the workspace root
+every workspace package that depends on it, transitively. A package that
+reaches it only as a dev-dependency is selected, since its tests link the
+change, but the walk stops there: its library is unchanged, so its own
+dependents are not selected through it. A package at the workspace root
 owns every file no nested member owns, so with a root package a change to
 `docs/` or `.github/` selects it and everything that depends on it unless
 `ignore` covers those paths.
