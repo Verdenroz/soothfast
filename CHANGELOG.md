@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased (draft vs v0.13.1)
+
+<!-- soothfast:notes -->
+<!-- ### Overview -->
+<!-- What this release means for someone using it. One paragraph. -->
+
+<!-- ### Upgrade notes -->
+<!-- What a consumer has to do. "Nothing" is a useful answer. -->
+<!-- /soothfast:notes -->
+
+### 🐛 Fixes
+
+- ci: Stop a run whose soothfast_ref is another version (#581)
+
+
 ## 0.13.1 - 2026-11-30
 
 <!-- soothfast:notes -->
