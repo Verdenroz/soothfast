@@ -14,6 +14,10 @@
 
 - ci: Stop a run whose soothfast_ref is another version (#581)
 
+### ⚡ Performance
+
+- Skip the merge-base build when inputs match (#589)
+
 
 ## 0.13.1 - 2026-11-30
 
