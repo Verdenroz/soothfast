@@ -25,7 +25,10 @@ second round re-measures only the timing-sensitive backends, and the
 per-metric minimum across a side's rounds is its comparison value. When the
 two sides' bench binaries have byte-identical loaded sections, code and
 data alike, no measurable change is possible and the gate short-circuits to a
-single pass whose assertions still run. Under callgrind that pass plans the
+single pass whose assertions still run. The merge-base is not built at all
+when every changed file is a workflow other than the calling one, scratch
+output, or a file of a package the gated package does not depend on: HEAD is
+measured alone, as in the identical pass. Under callgrind that pass plans the
 one binary per item: stored items are spliced in with their claims, only the
 rest are measured, and what is measured is stored along with the run. The
 first identical run, such as the first after an upgrade, therefore costs one
