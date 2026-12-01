@@ -224,6 +224,9 @@ written. Once it has other projects, `[runner]` labels or `ci = false` under
 pin is written twice, as the `uses:` ref and as the `soothfast_ref` input,
 because a called workflow cannot read its own ref; the workflow stops when
 the input is empty, and `init --check` reports a caller where they disagree.
+The scripts and CLI come from `soothfast_ref`, so the workflow also stops when
+that commit is another soothfast version than the workflow itself, naming
+both; `cargo soothfast bump` moves the two pins together.
 It passes no secrets: the bot authenticates by OIDC and comments use the job's
 own token. `--pin REF` writes the `uses:` at another commit, tag or branch,
 so an unreleased commit can be tried; a bare commit pin is kept by later

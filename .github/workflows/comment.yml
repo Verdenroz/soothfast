@@ -20,6 +20,10 @@ on:
 
 permissions: {}
 
+env:
+  # The workspace version this file ships in; a test holds the two equal.
+  SOOTHFAST_WORKFLOW_VERSION: "0.13.1"
+
 jobs:
   comment:
     name: comment
@@ -55,6 +59,17 @@ jobs:
             action.yml
             Cargo.toml
           persist-credentials: false
+      # The scripts and CLI come from soothfast_ref, which the caller pins apart
+      # from its uses: ref; a stale one would run another version's CLI here.
+      - name: Match the soothfast ref to this workflow
+        env:
+          SOOTHFAST_REF: ${{ inputs.soothfast_ref }}
+        run: |
+          pinned=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' .soothfast-action/Cargo.toml)
+          if [ "$pinned" != "$SOOTHFAST_WORKFLOW_VERSION" ]; then
+            echo "::error::soothfast_ref $SOOTHFAST_REF is soothfast $pinned, but this workflow is soothfast $SOOTHFAST_WORKFLOW_VERSION; set soothfast_ref to the ref in your uses: line (cargo soothfast bump moves both)"
+            exit 1
+          fi
       - id: soothfast
         uses: ./.soothfast-action/action/install
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
