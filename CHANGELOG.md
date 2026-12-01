@@ -1,14 +1,30 @@
 # Changelog
 
-## Unreleased (draft vs v0.13.1)
+## 0.13.2 - 2026-12-01
 
 <!-- soothfast:notes -->
-<!-- ### Overview -->
-<!-- What this release means for someone using it. One paragraph. -->
+### Overview
+A patch release that makes the perf gate skip the merge-base build when a pull
+request cannot change the bench binary. A pull request that only touched, say, a
+GitHub Action still built the head bench profile and then the merge-base's,
+about 20 minutes together, before the gate found the binaries identical. The
+gate now decides from the changed files whether the merge-base would build the
+same binary, and if so measures HEAD alone and reaches the same verdict, claims
+check and stored run that the identical-binaries path produces. The list of
+files that count as harmless is deliberately narrow: workflows the calling
+workflow does not run, other `.github/` files, scratch output, and files of
+packages outside the gated package. The skip only fires in Actions. The release
+also stops a run whose `soothfast_ref` names a different version from the
+workflow that called it.
 
-<!-- ### Upgrade notes -->
-<!-- What a consumer has to do. "Nothing" is a useful answer. -->
+### Upgrade notes
+Nothing. Bump the `uses:` pins and `soothfast_ref` together as usual; no config
+changes.
 <!-- /soothfast:notes -->
+
+### ⚡ Performance
+
+- gate: Skip the merge-base build when inputs match (#589)
 
 ### 🐛 Fixes
 
