@@ -7,11 +7,12 @@ use serde_json::Value;
 
 use super::harness::{harness_of, mark_harness};
 use super::identical::{
-    StoredFor, base_method_differs, bench_text_digests, identical_head, identical_pass,
-    identical_pass_cache, recording,
+    Binaries, StoredFor, base_method_differs, bench_text_digests, identical_head, identical_pass,
+    identical_pass_cache, recording, same_binary,
 };
 use super::resolve::{NewTarget, Resolved, head_from_cache_or, narrowed, newly_measured};
 use super::rounds::{combine_rounds, round_duration};
+use super::unchanged::bench_inputs_unchanged;
 use crate::buildstamp;
 use crate::gate_save::HeadRun;
 use crate::headrun::{
@@ -121,195 +122,216 @@ pub(super) fn measure_ref_interleaved(
         }));
     }
 
-    println!("gate: measuring merge-base of {refname} in worktree (interleaved rounds)");
+    let identical_outcome = |d: &Binaries| -> Ref {
+        // Loaded only when the cheap pass can use it.
+        let load = || {
+            let expected = reuse.then(|| headrun::expected_ids(common, &d.head_exe))??;
+            let label = format!("binary {}", d.head);
+            let doc = runs.load_covering(&d.head, &label, &expected)?;
+            Some(Box::new((doc, label, expected)))
+        };
+        let early = if recording() { load() } else { None };
+        let pass = identical_pass(
+            reuse,
+            early.is_some(),
+            recording(),
+            common.backend.as_deref(),
+        );
+        let exe = pass.plan.then_some(d.head_exe.as_path());
+        let mut outcome =
+            measure_head_with(exe, pass.args).map(|(run, planned)| (run, pass.counted(planned)));
+        let covering = match &outcome {
+            Ok((_, false)) => early.or_else(load),
+            _ => None,
+        };
+        if let Ok((run, false)) = &outcome
+            && headrun::uncounted_complexity(run, covering.as_ref().map(|c| &c.0))
+        {
+            println!(
+                "gate: a complexity claim has no counted verdict stored for this binary; measuring with the gating counters"
+            );
+            outcome = measure_head_with(exe, &[]).map(|(run, _)| (run, true));
+        }
+        let counted = outcome.as_ref().is_ok_and(|(_, counted)| *counted);
+        let run = outcome.map(|(run, _)| run);
+        // Head shares that machine code, so a run of it is its
+        // measurement too, and the next commit can reuse it from HEAD.
+        let stored = covering.as_ref().map(|c| &c.0);
+        if let Ok(pass) = &run
+            && let Some(doc) = identical_pass_cache(stored, pass, counted, common.shard)
+        {
+            let settled = if counted {
+                settle("gate", "HEAD's run", pass, || measure(None, RECOUNT).ok())
+            } else {
+                Settled::AsMeasured
+            };
+            // The merge-base has this binary too, so the run is stored under
+            // its commit and the next gate against it builds nothing there.
+            let ids = [head_dig.as_deref(), base_known.then_some(base_sha.as_str())];
+            match settled_doc(doc, &settled) {
+                Some(doc) if counted => store_head(&runs, doc, pass, &ids),
+                Some(doc) => store_identical(&runs, doc, pass, &ids),
+                None => {}
+            }
+        }
+        let stored = covering.filter(|_| !counted);
+        Ref::IdenticalBinaries {
+            run: Box::new(run),
+            counted,
+            stored,
+        }
+    };
+
     let mut reused: BTreeSet<String> = BTreeSet::new();
     let pkg = common.pkg.clone();
     let target = common.target.clone().unwrap_or_else(|| "soothfast".into());
-    let outcome = invoke::with_merge_base_worktree(refname, |wt| {
-        // Only checkable when a package was named; without `-p` cargo picks
-        // the default member and there is nothing to look up.
-        if let Some(pkg) = &pkg
-            && !workspace::has_bench_target(pkg, &target, Some(wt)).map_err(|e| e.to_string())?
-        {
-            let at_head = measure_new
-                && workspace::has_bench_target(pkg, &target, None).map_err(|e| e.to_string())?;
-            let none = invoke::HarnessSync::default();
-            return Ok((Ref::NoBenchTarget(at_head), None, none));
+    let unchanged = bench_inputs_unchanged(common, refname)
+        .then(|| head_exe.as_deref().and_then(same_binary))
+        .flatten();
+    let outcome = match unchanged {
+        Some(d) => {
+            println!("gate: bench inputs unchanged since the merge-base; measuring HEAD only");
+            Ok((
+                identical_outcome(&d),
+                Some(d),
+                invoke::HarnessSync::default(),
+            ))
         }
-        // A local .cargo/config.toml (untracked, e.g. a linker pin) wouldn't
-        // otherwise reach the worktree and would read as a false mismatch.
-        invoke::sync_untracked_cargo_config(wt)?;
-        // Both bench binaries must embed the same soothfast harness: a
-        // measurement-protocol change between the two locked versions would
-        // otherwise be reported as a regression in the measured project.
-        // Pinning must precede the base build the binary comparison does.
-        let harness = invoke::sync_harness_versions(wt)?;
-        if let Some(target) = &wt_target {
-            crate::seed::seed_worktree(wt, target);
-        }
-        let digests = bench_text_digests(common, wt, wt_target.as_deref());
-        // Callgrind counts differ by method, and a path dependency on the
-        // harness is not pinned, so the sides can disagree.
-        let head_cg = runs.env().filter(|e| e.gating_backend == "callgrind");
-        let base_env = head_cg
-            .zip(digests.as_ref())
-            .filter(|(_, d)| d.head != d.base)
-            .map(|(_, d)| invoke::host_env(&d.base_exe, common));
-        let harness = match head_cg
-            .and_then(|head| base_method_differs(head, digests.is_some(), base_env.as_ref()))
-        {
-            Some(base) => harness.with_method(&base, head_cg.map_or("", |h| h.method())),
-            None => harness,
-        };
-        // A run measured from byte-identical machine code under the same
-        // conditions is that binary's measurement, whatever commit built it.
-        let by_binary = match (reuse, &digests) {
-            (true, Some(d)) => runs.load_reference(&d.base, &base_sha),
-            _ => None,
-        }
-        .map(|doc| narrowed(doc, common.shard));
+        None => {
+            println!("gate: measuring merge-base of {refname} in worktree (interleaved rounds)");
+            invoke::with_merge_base_worktree(refname, |wt| {
+                // Only checkable when a package was named; without `-p` cargo picks
+                // the default member and there is nothing to look up.
+                if let Some(pkg) = &pkg
+                    && !workspace::has_bench_target(pkg, &target, Some(wt))
+                        .map_err(|e| e.to_string())?
+                {
+                    let at_head = measure_new
+                        && workspace::has_bench_target(pkg, &target, None)
+                            .map_err(|e| e.to_string())?;
+                    let none = invoke::HarnessSync::default();
+                    return Ok((Ref::NoBenchTarget(at_head), None, none));
+                }
+                // A local .cargo/config.toml (untracked, e.g. a linker pin) wouldn't
+                // otherwise reach the worktree and would read as a false mismatch.
+                invoke::sync_untracked_cargo_config(wt)?;
+                // Both bench binaries must embed the same soothfast harness: a
+                // measurement-protocol change between the two locked versions would
+                // otherwise be reported as a regression in the measured project.
+                // Pinning must precede the base build the binary comparison does.
+                let harness = invoke::sync_harness_versions(wt)?;
+                if let Some(target) = &wt_target {
+                    crate::seed::seed_worktree(wt, target);
+                }
+                let digests = bench_text_digests(common, wt, wt_target.as_deref());
+                // Callgrind counts differ by method, and a path dependency on the
+                // harness is not pinned, so the sides can disagree.
+                let head_cg = runs.env().filter(|e| e.gating_backend == "callgrind");
+                let base_env = head_cg
+                    .zip(digests.as_ref())
+                    .filter(|(_, d)| d.head != d.base)
+                    .map(|(_, d)| invoke::host_env(&d.base_exe, common));
+                let harness = match head_cg.and_then(|head| {
+                    base_method_differs(head, digests.is_some(), base_env.as_ref())
+                }) {
+                    Some(base) => harness.with_method(&base, head_cg.map_or("", |h| h.method())),
+                    None => harness,
+                };
+                // A run measured from byte-identical machine code under the same
+                // conditions is that binary's measurement, whatever commit built it.
+                let by_binary = match (reuse, &digests) {
+                    (true, Some(d)) => runs.load_reference(&d.base, &base_sha),
+                    _ => None,
+                }
+                .map(|doc| narrowed(doc, common.shard));
 
-        if let Some(d) = digests.as_ref().filter(|d| d.head == d.base) {
-            println!(
-                "gate: bench binaries identical (code and data match) — no measurable change possible"
-            );
-            // Loaded only when the cheap pass can use it.
-            let load = || {
-                let expected = reuse.then(|| headrun::expected_ids(common, &d.head_exe))??;
-                let label = format!("binary {}", d.head);
-                let doc = runs.load_covering(&d.head, &label, &expected)?;
-                Some(Box::new((doc, label, expected)))
-            };
-            let early = if recording() { load() } else { None };
-            let pass = identical_pass(
-                reuse,
-                early.is_some(),
-                recording(),
-                common.backend.as_deref(),
-            );
-            let exe = pass.plan.then_some(d.head_exe.as_path());
-            let mut outcome = measure_head_with(exe, pass.args)
-                .map(|(run, planned)| (run, pass.counted(planned)));
-            let covering = match &outcome {
-                Ok((_, false)) => early.or_else(load),
-                _ => None,
-            };
-            if let Ok((run, false)) = &outcome
-                && headrun::uncounted_complexity(run, covering.as_ref().map(|c| &c.0))
-            {
-                println!(
-                    "gate: a complexity claim has no counted verdict stored for this binary; measuring with the gating counters"
-                );
-                outcome = measure_head_with(exe, &[]).map(|(run, _)| (run, true));
-            }
-            let counted = outcome.as_ref().is_ok_and(|(_, counted)| *counted);
-            let run = outcome.map(|(run, _)| run);
-            // Head shares that machine code, so a run of it is its
-            // measurement too, and the next commit can reuse it from HEAD.
-            let stored = covering.as_ref().map(|c| &c.0);
-            if let Ok(pass) = &run
-                && let Some(doc) = identical_pass_cache(stored, pass, counted, common.shard)
-            {
-                let settled = if counted {
-                    settle("gate", "HEAD's run", pass, || measure(None, RECOUNT).ok())
-                } else {
-                    Settled::AsMeasured
-                };
-                // The merge-base built this binary too, so the run is stored
-                // under its commit and the next gate against it builds nothing there.
-                let ids = [head_dig.as_deref(), base_known.then_some(base_sha.as_str())];
-                match settled_doc(doc, &settled) {
-                    Some(doc) if counted => store_head(&runs, doc, pass, &ids),
-                    Some(doc) => store_identical(&runs, doc, pass, &ids),
-                    None => {}
+                if let Some(d) = digests.as_ref().filter(|d| d.head == d.base) {
+                    println!(
+                        "gate: bench binaries identical (code and data match) — no measurable change possible"
+                    );
+                    let identical = identical_outcome(d);
+                    return Ok((identical, digests, harness));
                 }
-            }
-            let stored = covering.filter(|_| !counted);
-            let identical = Ref::IdenticalBinaries {
-                run: Box::new(run),
-                counted,
-                stored,
-            };
-            return Ok((identical, digests, harness));
-        }
-        if let Some(doc) = by_binary {
-            println!("gate: reusing a run measured from the same merge-base binary");
-            return Ok((Ref::Cached(doc), digests, harness));
-        }
-        if !reuse {
-            println!("gate: per-item reuse off (--no-reuse-base); measuring in full");
-        }
-        // A merge-base that counts another way would put its numbers in the
-        // store under HEAD's method, so it neither reuses nor records.
-        let same_method = harness.method().is_none();
-        let item_reuse = digests
-            .as_ref()
-            .filter(|_| reuse && same_method)
-            .and_then(|d| {
-                let head = Bin::head(&d.head_exe, Some(&d.head));
-                let base = Bin {
-                    exe: &d.base_exe,
-                    digest: Some(&d.base),
-                    dir: Some(wt),
-                    target_dir: wt_target.as_deref(),
-                    env: base_env.as_ref().and_then(|e| e.as_ref().ok()),
-                };
-                Reuse::plan(
-                    "gate",
-                    common,
-                    &runs,
-                    &[head, base],
-                    recording(),
-                    "measuring in full",
-                )
-            });
-        let measure_side = |side: usize, extra: &[&str]| -> Result<Run, String> {
-            let dir = (side == 1).then_some(wt);
-            let Some(reuse) = &item_reuse else {
-                return measure(dir, extra);
-            };
-            let stamp = || buildstamp::capture(common, dir);
-            reuse.measure_side(side, extra, stamp, |args| measure(dir, args))
-        };
-        let total = if walltime_advisory { 2 } else { 4 };
-        let timed = |n: usize, side: usize, extra: &[&str]| {
-            let start = Instant::now();
-            let run = measure_side(side, extra);
-            let label = ["head", "base"][side];
-            println!(
-                "gate: round {n}/{total} ({label}) done in {}",
-                round_duration(start.elapsed())
-            );
-            run
-        };
-        let mut rounds = [timed(1, 0, &[]), timed(2, 1, &[])];
-        let timing_rounds = (!walltime_advisory)
-            .then(|| Box::new([timed(3, 0, TIMING_ONLY), timed(4, 1, TIMING_ONLY)]));
-        if let Some(reuse) = &item_reuse {
-            for (side, round) in rounds.iter_mut().enumerate() {
-                if let Ok(run) = round {
-                    reuse.finish(side, run);
+                if let Some(doc) = by_binary {
+                    println!("gate: reusing a run measured from the same merge-base binary");
+                    return Ok((Ref::Cached(doc), digests, harness));
                 }
-            }
-            reused = reuse.reused_ids(1).cloned().collect();
+                if !reuse {
+                    println!("gate: per-item reuse off (--no-reuse-base); measuring in full");
+                }
+                // A merge-base that counts another way would put its numbers in the
+                // store under HEAD's method, so it neither reuses nor records.
+                let same_method = harness.method().is_none();
+                let item_reuse = digests
+                    .as_ref()
+                    .filter(|_| reuse && same_method)
+                    .and_then(|d| {
+                        let head = Bin::head(&d.head_exe, Some(&d.head));
+                        let base = Bin {
+                            exe: &d.base_exe,
+                            digest: Some(&d.base),
+                            dir: Some(wt),
+                            target_dir: wt_target.as_deref(),
+                            env: base_env.as_ref().and_then(|e| e.as_ref().ok()),
+                        };
+                        Reuse::plan(
+                            "gate",
+                            common,
+                            &runs,
+                            &[head, base],
+                            recording(),
+                            "measuring in full",
+                        )
+                    });
+                let measure_side = |side: usize, extra: &[&str]| -> Result<Run, String> {
+                    let dir = (side == 1).then_some(wt);
+                    let Some(reuse) = &item_reuse else {
+                        return measure(dir, extra);
+                    };
+                    let stamp = || buildstamp::capture(common, dir);
+                    reuse.measure_side(side, extra, stamp, |args| measure(dir, args))
+                };
+                let total = if walltime_advisory { 2 } else { 4 };
+                let timed = |n: usize, side: usize, extra: &[&str]| {
+                    let start = Instant::now();
+                    let run = measure_side(side, extra);
+                    let label = ["head", "base"][side];
+                    println!(
+                        "gate: round {n}/{total} ({label}) done in {}",
+                        round_duration(start.elapsed())
+                    );
+                    run
+                };
+                let mut rounds = [timed(1, 0, &[]), timed(2, 1, &[])];
+                let timing_rounds = (!walltime_advisory)
+                    .then(|| Box::new([timed(3, 0, TIMING_ONLY), timed(4, 1, TIMING_ONLY)]));
+                if let Some(reuse) = &item_reuse {
+                    for (side, round) in rounds.iter_mut().enumerate() {
+                        if let Ok(run) = round {
+                            reuse.finish(side, run);
+                        }
+                    }
+                    reused = reuse.reused_ids(1).cloned().collect();
+                }
+                // Read again here, where the merge-base worktree still exists; the
+                // comparison itself uses the first reading either way.
+                let (head_settled, base_settled) = match (&rounds[0], &rounds[1]) {
+                    (Ok(head), Ok(base)) => (
+                        settle("gate", "HEAD's run", head, || measure(None, RECOUNT).ok()),
+                        settle("gate", "the merge-base run", base, || {
+                            measure(Some(wt), RECOUNT).ok()
+                        }),
+                    ),
+                    _ => (Settled::Refused, Settled::Refused),
+                };
+                Ok((
+                    Ref::Rounds(Box::new(rounds), timing_rounds, head_settled, base_settled),
+                    digests,
+                    harness,
+                ))
+            })
         }
-        // Read again here, where the merge-base worktree still exists; the
-        // comparison itself uses the first reading either way.
-        let (head_settled, base_settled) = match (&rounds[0], &rounds[1]) {
-            (Ok(head), Ok(base)) => (
-                settle("gate", "HEAD's run", head, || measure(None, RECOUNT).ok()),
-                settle("gate", "the merge-base run", base, || {
-                    measure(Some(wt), RECOUNT).ok()
-                }),
-            ),
-            _ => (Settled::Refused, Settled::Refused),
-        };
-        Ok((
-            Ref::Rounds(Box::new(rounds), timing_rounds, head_settled, base_settled),
-            digests,
-            harness,
-        ))
-    })?;
+    }?;
     let (outcome, digests, harness) = outcome;
 
     let sides = match outcome {

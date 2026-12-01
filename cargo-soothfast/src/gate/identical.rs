@@ -173,6 +173,17 @@ pub(super) fn bench_text_digests(
     })
 }
 
+/// `exe` standing as both the head and the merge-base binary.
+pub(super) fn same_binary(exe: &std::path::Path) -> Option<Binaries> {
+    let digest = binary_digest(exe)?;
+    Some(Binaries {
+        head: digest.clone(),
+        base: digest,
+        head_exe: exe.to_path_buf(),
+        base_exe: exe.to_path_buf(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
