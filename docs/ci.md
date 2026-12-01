@@ -901,11 +901,6 @@ Only `run.yml` runs these jobs. `cargo soothfast init` writes a workflow that
 calls it whenever the file configures one of them or `[ci] pages`. A cargo
 workspace with none keeps its test, gate and docs jobs in the workflow itself.
 
-`run.yml` and `comment.yml` run their scripts, and install the CLI, from the
-commit GitHub read the workflow from, so the `uses:` ref alone decides the
-version. Their `soothfast_ref` input is only the fallback when GitHub names no
-such commit, and a commit there that differs from it draws a warning.
-
 ### Deploying the site
 
 `[ci] pages = true` in the root `soothfast.toml` publishes the site to GitHub
@@ -1626,9 +1621,9 @@ jobs:
       package: mylib
 ```
 
-The scripts come from the commit GitHub reports for the workflow.
-`soothfast_ref`, the same tag or commit as in the `uses:` line, is the
-fallback when it reports none, and the default branch, with a warning, when
-both are empty. `cli-artifact` names an artifact holding a prebuilt CLI at
+`soothfast_ref` is the same tag or commit as in the `uses:` line, which the
+workflow cannot read for itself. Left empty, the scripts come from the commit
+GitHub reports for the workflow, and from the default branch with a warning
+when it reports none. `cli-artifact` names an artifact holding a prebuilt CLI at
 `bin/cargo-soothfast` from earlier in the same run; without it the workflow
 installs the release matching your `Cargo.lock`.
