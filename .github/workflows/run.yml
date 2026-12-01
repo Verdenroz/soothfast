@@ -229,7 +229,7 @@ jobs:
           && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         run: cargo soothfast ci regen --probe | grep -xE 'generated=true|bot=[A-Za-z0-9-]*' >>"$GITHUB_OUTPUT" || true
       - name: Upload the results of tests that need no job
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-result-test-settled-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/settled
@@ -237,7 +237,7 @@ jobs:
       # The docs job merges these with the gate legs' measurements; a gate it carries measured nothing this run.
       # The plan always writes carried.txt, so a re-run's upload replaces an earlier attempt's.
       - name: Upload the baselines of carried gates
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-baseline-carried-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/carried-baselines
@@ -247,7 +247,7 @@ jobs:
           github.event_name == 'pull_request'
           || (github.event_name == 'push'
           && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-lanes-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/lanes
@@ -337,14 +337,14 @@ jobs:
           rustdoc-cache: "false"
       - name: Upload the gate results
         if: always() && env.GATES_HERE == 'true'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-result-rust-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/soothfast-results
           if-no-files-found: ignore
       - name: Upload the head measurement
         if: always() && env.GATES_HERE == 'true'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-baseline-rust-attempt-${{ github.run_attempt }}
           path: .soothfast/baselines/head.json
@@ -356,7 +356,7 @@ jobs:
         run: if [ -d "$RUNNER_TEMP/store" ]; then tar -C "$RUNNER_TEMP/store" -cf "$RUNNER_TEMP/store.tar" .; fi
       - name: Upload the stores
         if: always() && (env.GATES_HERE != 'true' || needs.plan.outputs.site_in_docs == 'true' || needs.plan.outputs.site_job == 'true')
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-store-bench
           path: ${{ runner.temp }}/store.tar
@@ -379,7 +379,7 @@ jobs:
           done
       - name: Upload the item listing
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-plan
           path: ${{ runner.temp }}/soothfast-plan/plan.json
@@ -457,7 +457,7 @@ jobs:
         run: if [ -d "$RUNNER_TEMP/store" ]; then tar -C "$RUNNER_TEMP/store" -cf "$RUNNER_TEMP/store.tar" .; fi
       - name: Upload the stores
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-store-rustdoc
           path: ${{ runner.temp }}/store.tar
@@ -504,7 +504,7 @@ jobs:
         run: cargo soothfast ci test $ALL
       - name: Upload the test result
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-result-test-rust-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/soothfast-results
@@ -565,13 +565,13 @@ jobs:
           cargo soothfast ci test "${flags[@]}"
       - name: Upload the test result
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-result-test-${{ matrix.name }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/soothfast-results
           if-no-files-found: ignore
       - name: Upload the stored pass
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-pass-${{ matrix.name }}
           path: .soothfast/tests
@@ -754,7 +754,7 @@ jobs:
           rustdoc-cache: "false"
       - name: Upload the gate results
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-result-rust${{ matrix.shard != '' && format('-shard-{0}', matrix.slug) || '' }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/soothfast-results
@@ -763,7 +763,7 @@ jobs:
       # failing package saves nothing, and the merge names its items.
       - name: Upload the head measurement
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-baseline-rust${{ matrix.shard != '' && format('-shard-{0}', matrix.slug) || '' }}-attempt-${{ github.run_attempt }}
           path: .soothfast/baselines/head.json
@@ -963,14 +963,14 @@ jobs:
         run: cargo soothfast ci gate-import --project "$DIR" --name "$NAME"
       - name: Upload the gate results
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-result-${{ matrix.name }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/soothfast-results
           if-no-files-found: ignore
       - name: Upload the imported measurement
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-baseline-import-${{ matrix.name }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/soothfast-baseline/import-${{ matrix.name }}.json
@@ -1084,7 +1084,7 @@ jobs:
         run: cargo soothfast ci docs --no-claims
       - name: Upload the docs result
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-result-docs-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/soothfast-results
@@ -1214,7 +1214,7 @@ jobs:
             --expect-shards "$SHARDS" --plan "$RUNNER_TEMP/plan/plan.json"
       - name: Upload the merged baseline for the site job
         if: ${{ !cancelled() && needs.plan.outputs.site_job == 'true' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-claims-head-attempt-${{ github.run_attempt }}
           path: .soothfast/baselines/head.json
@@ -1255,7 +1255,7 @@ jobs:
           path: ${{ runner.temp }}/soothfast-site
       - name: Upload the claims result
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-result-claims-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/soothfast-results
@@ -1412,7 +1412,7 @@ jobs:
           path: ${{ runner.temp }}/soothfast-site
       - name: Upload the site result
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-result-site-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/soothfast-results
@@ -1561,7 +1561,7 @@ jobs:
         run: ./.soothfast-action/action/verdict.sh
       - name: Upload the verdict for comment.yml
         if: "!cancelled()"
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-verdict-comment-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/soothfast-verdict-comment
