@@ -786,6 +786,25 @@ pub(in crate::plan) mod tests {
     }
 
     #[test]
+    fn the_reusable_workflows_declare_the_version_they_ship_in() {
+        let line = format!(
+            "  SOOTHFAST_WORKFLOW_VERSION: \"{}\"\n",
+            env!("CARGO_PKG_VERSION")
+        );
+        for name in ["run.yml", "comment.yml"] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../.github/workflows")
+                .join(name);
+            let workflow = std::fs::read_to_string(&path).unwrap();
+            assert!(
+                workflow.contains(&line),
+                "{name} does not declare SOOTHFAST_WORKFLOW_VERSION {}",
+                env!("CARGO_PKG_VERSION")
+            );
+        }
+    }
+
+    #[test]
     fn the_docs_job_builds_the_site_when_there_is_one() {
         let site = || Check {
             kind: "site",

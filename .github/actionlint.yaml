@@ -10,11 +10,6 @@ paths:
     ignore:
       - 'shellcheck reported issue in this script: SC2086:info:'
       - 'shellcheck reported issue in this script: SC2012:info:'
-      # A real property of a called workflow that actionlint's context table lacks.
-      - 'property "job_workflow_sha" is not defined'
-  .github/workflows/comment.yml:
-    ignore:
-      - 'property "job_workflow_sha" is not defined'
   # The single quotes hold a literal backtick fence.
   .github/workflows/soothfast-gate.yml:
     ignore:

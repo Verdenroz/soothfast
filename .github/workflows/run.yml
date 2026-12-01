@@ -7,8 +7,8 @@ on:
   workflow_call:
     inputs:
       soothfast_ref:
-        description: "Commit, tag or branch of this repository the caller pins; the scripts come from the commit this workflow was read from when GitHub names it"
-        required: false
+        description: "Commit, tag or branch of this repository the caller pins; the caller writes it"
+        required: true
         type: string
       bot:
         description: "Land regenerated files and act on labels as soothfast-bot"
@@ -41,6 +41,8 @@ permissions: {}
 # Cargo colours its stderr even when piped, and the codes land in the verdict.
 env:
   CARGO_TERM_COLOR: never
+  # The workspace version this file ships in; a test holds the two equal.
+  SOOTHFAST_WORKFLOW_VERSION: "0.13.1"
 
 # Steps default to bash without pipefail otherwise, and a `| tee` would hide
 # the failing command's exit status.
@@ -86,19 +88,14 @@ jobs:
       - uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
         with:
           egress-policy: audit
-      # The scripts and CLI must come from the commit this workflow was read
-      # from; a caller's soothfast_ref is only the fallback when GitHub names none.
+      # An empty ref would check out the default branch, which may predate this workflow.
       - name: Require the soothfast ref
         env:
           SOOTHFAST_REF: ${{ inputs.soothfast_ref }}
-          WORKFLOW_SHA: ${{ github.job_workflow_sha }}
         run: |
-          if [ -z "$WORKFLOW_SHA" ] && [ -z "$SOOTHFAST_REF" ]; then
+          if [ -z "$SOOTHFAST_REF" ]; then
             echo "::error::soothfast_ref is empty; run cargo soothfast init to rewrite the caller"
             exit 1
-          fi
-          if [ -n "$WORKFLOW_SHA" ] && [[ "$SOOTHFAST_REF" =~ ^[0-9a-f]{40}$ ]] && [ "$SOOTHFAST_REF" != "$WORKFLOW_SHA" ]; then
-            echo "::warning::soothfast_ref $SOOTHFAST_REF is not the commit this workflow runs from ($WORKFLOW_SHA); using $WORKFLOW_SHA. Run cargo soothfast init to rewrite the caller."
           fi
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -108,13 +105,24 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           repository: Verdenroz/soothfast
-          ref: ${{ github.job_workflow_sha || inputs.soothfast_ref }}
+          ref: ${{ inputs.soothfast_ref }}
           path: .soothfast-action
           sparse-checkout: |
             action
             action.yml
             Cargo.toml
           persist-credentials: false
+      # The scripts and CLI come from soothfast_ref, which the caller pins apart
+      # from its uses: ref; a stale one would run another version's CLI here.
+      - name: Match the soothfast ref to this workflow
+        env:
+          SOOTHFAST_REF: ${{ inputs.soothfast_ref }}
+        run: |
+          pinned=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' .soothfast-action/Cargo.toml)
+          if [ "$pinned" != "$SOOTHFAST_WORKFLOW_VERSION" ]; then
+            echo "::error::soothfast_ref $SOOTHFAST_REF is soothfast $pinned, but this workflow is soothfast $SOOTHFAST_WORKFLOW_VERSION; set soothfast_ref to the ref in your uses: line (cargo soothfast bump moves both)"
+            exit 1
+          fi
       - id: soothfast
         uses: ./.soothfast-action/action/install
       - name: Labels a writer applied
@@ -271,7 +279,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           repository: Verdenroz/soothfast
-          ref: ${{ github.job_workflow_sha || inputs.soothfast_ref }}
+          ref: ${{ inputs.soothfast_ref }}
           path: .soothfast-action
           sparse-checkout: |
             action
@@ -395,7 +403,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           repository: Verdenroz/soothfast
-          ref: ${{ github.job_workflow_sha || inputs.soothfast_ref }}
+          ref: ${{ inputs.soothfast_ref }}
           path: .soothfast-action
           sparse-checkout: |
             action
@@ -475,7 +483,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           repository: Verdenroz/soothfast
-          ref: ${{ github.job_workflow_sha || inputs.soothfast_ref }}
+          ref: ${{ inputs.soothfast_ref }}
           path: .soothfast-action
           sparse-checkout: |
             action
@@ -522,7 +530,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           repository: Verdenroz/soothfast
-          ref: ${{ github.job_workflow_sha || inputs.soothfast_ref }}
+          ref: ${{ inputs.soothfast_ref }}
           path: .soothfast-action
           sparse-checkout: |
             action
@@ -625,7 +633,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           repository: Verdenroz/soothfast
-          ref: ${{ github.job_workflow_sha || inputs.soothfast_ref }}
+          ref: ${{ inputs.soothfast_ref }}
           path: .soothfast-action
           sparse-checkout: |
             action
@@ -693,7 +701,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           repository: Verdenroz/soothfast
-          ref: ${{ github.job_workflow_sha || inputs.soothfast_ref }}
+          ref: ${{ inputs.soothfast_ref }}
           path: .soothfast-action
           sparse-checkout: |
             action
@@ -784,7 +792,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           repository: Verdenroz/soothfast
-          ref: ${{ github.job_workflow_sha || inputs.soothfast_ref }}
+          ref: ${{ inputs.soothfast_ref }}
           path: .soothfast-action
           sparse-checkout: action
           persist-credentials: false
@@ -833,7 +841,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           repository: Verdenroz/soothfast
-          ref: ${{ github.job_workflow_sha || inputs.soothfast_ref }}
+          ref: ${{ inputs.soothfast_ref }}
           path: .soothfast-action
           sparse-checkout: |
             action
@@ -926,7 +934,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           repository: Verdenroz/soothfast
-          ref: ${{ github.job_workflow_sha || inputs.soothfast_ref }}
+          ref: ${{ inputs.soothfast_ref }}
           path: .soothfast-action
           sparse-checkout: |
             action
@@ -985,7 +993,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           repository: Verdenroz/soothfast
-          ref: ${{ github.job_workflow_sha || inputs.soothfast_ref }}
+          ref: ${{ inputs.soothfast_ref }}
           path: .soothfast-action
           sparse-checkout: |
             action
@@ -1104,7 +1112,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           repository: Verdenroz/soothfast
-          ref: ${{ github.job_workflow_sha || inputs.soothfast_ref }}
+          ref: ${{ inputs.soothfast_ref }}
           path: .soothfast-action
           sparse-checkout: |
             action
@@ -1274,7 +1282,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           repository: Verdenroz/soothfast
-          ref: ${{ github.job_workflow_sha || inputs.soothfast_ref }}
+          ref: ${{ inputs.soothfast_ref }}
           path: .soothfast-action
           sparse-checkout: |
             action
@@ -1435,7 +1443,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           repository: Verdenroz/soothfast
-          ref: ${{ github.job_workflow_sha || inputs.soothfast_ref }}
+          ref: ${{ inputs.soothfast_ref }}
           path: .soothfast-action
           sparse-checkout: |
             action
@@ -1479,7 +1487,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           repository: Verdenroz/soothfast
-          ref: ${{ github.job_workflow_sha || inputs.soothfast_ref }}
+          ref: ${{ inputs.soothfast_ref }}
           path: .soothfast-action
           sparse-checkout: |
             action
@@ -1520,7 +1528,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           repository: Verdenroz/soothfast
-          ref: ${{ github.job_workflow_sha || inputs.soothfast_ref }}
+          ref: ${{ inputs.soothfast_ref }}
           path: .soothfast-action
           sparse-checkout: |
             action
@@ -1578,7 +1586,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           repository: Verdenroz/soothfast
-          ref: ${{ github.job_workflow_sha || inputs.soothfast_ref }}
+          ref: ${{ inputs.soothfast_ref }}
           path: .soothfast-action
           sparse-checkout: |
             action
