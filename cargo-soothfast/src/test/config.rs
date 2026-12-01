@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use soothfast_site::toml::{TomlValue, logical_lines, parse_value};
 
 /// Repo-level settings for `cargo soothfast test`.
-#[derive(Default, Debug, PartialEq)]
+#[derive(Default, Debug, Clone, PartialEq)]
 pub struct TestConfig {
     /// Changed files that never select anything, even outside a package.
     pub ignore: Vec<String>,
@@ -25,7 +25,7 @@ pub struct TestConfig {
 }
 
 /// The only files of one package that select it or enter its key.
-#[derive(Default, Debug, PartialEq)]
+#[derive(Default, Debug, Clone, PartialEq)]
 pub struct AllowList {
     /// The table header as written, `test.packages.NAME`, for messages.
     pub header: String,

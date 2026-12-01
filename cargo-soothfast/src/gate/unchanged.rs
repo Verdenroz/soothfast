@@ -35,7 +35,7 @@ pub(super) fn bench_inputs_unchanged(common: &CommonArgs, refname: &str) -> bool
         let inputs = Inputs::new(
             files.ids(),
             Some(graph),
-            test,
+            test.clone(),
             config.ci_inputs().ok()?,
             setup,
         )?;
@@ -44,7 +44,7 @@ pub(super) fn bench_inputs_unchanged(common: &CommonArgs, refname: &str) -> bool
             &inputs,
             &lane,
             &pkgs,
-            &config.test().ok()?,
+            &test,
             calling_workflow()
                 .and_then(|caller| workflow_closure(&root, &caller))
                 .as_ref(),
@@ -55,7 +55,8 @@ pub(super) fn bench_inputs_unchanged(common: &CommonArgs, refname: &str) -> bool
 }
 
 /// Whether no touched file can change the binary `lane` builds. `[test] ignore`
-/// hides files a build may embed, so only workflows, scratch and other packages' files pass.
+/// hides files a build may embed, so only unused workflows, scratch and other
+/// packages' files pass. `workflows` holds what the calling workflow runs.
 fn leaves_binary_alone(
     inputs: &Inputs,
     lane: &Lane,
@@ -67,7 +68,9 @@ fn leaves_binary_alone(
     touched.iter().all(|file| {
         !build_wide(file)
             && !inputs.reads(lane, file)
-            && ((file.starts_with(".github/") && workflows.is_some_and(|w| !w.contains(file)))
+            && ((file.starts_with(".github/")
+                && !file.starts_with(".github/actions/")
+                && workflows.is_some_and(|w| !w.contains(file)))
                 || is_scratch(Path::new(file))
                 || matches!(reach(pkgs, test, file), Scope::Package(_)))
     })
@@ -94,18 +97,38 @@ fn calling_workflow() -> Option<String> {
 }
 
 /// The calling workflow and every local workflow it uses, transitively.
-fn workflow_closure(_root: &Path, _caller: &str) -> Option<BTreeSet<String>> {
-    None
+fn workflow_closure(root: &Path, caller: &str) -> Option<BTreeSet<String>> {
+    let mut seen = BTreeSet::new();
+    let mut queue = vec![caller.to_string()];
+    while let Some(path) = queue.pop() {
+        if !seen.insert(path.clone()) {
+            continue;
+        }
+        let text = std::fs::read_to_string(root.join(&path)).ok()?;
+        queue.extend(
+            local_uses(&text)
+                .into_iter()
+                .filter(|used| used.ends_with(".yml") || used.ends_with(".yaml")),
+        );
+    }
+    Some(seen)
 }
 
 /// The repository paths a workflow's `uses: ./...` lines name.
-fn local_uses(_text: &str) -> Vec<String> {
-    Vec::new()
+fn local_uses(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| {
+            let line = line.trim_start().trim_start_matches("- ").trim_start();
+            let value = line.strip_prefix("uses:")?.split('#').next()?;
+            let path = value.trim().trim_matches(['\'', '"']).strip_prefix("./")?;
+            Some(path.split('@').next()?.trim_end_matches('/').to_string())
+        })
+        .collect()
 }
 
 fn workflow_path(reference: &str) -> Option<String> {
     let (path, _) = reference.split_once('@')?;
-    Some(path[path.find(".github/")?..].to_string())
+    Some(path.splitn(3, '/').nth(2)?.to_string())
 }
 
 #[cfg(test)]

@@ -122,7 +122,7 @@ pub(super) fn measure_ref_interleaved(
         }));
     }
 
-    let identical_outcome = |d: &Binaries| -> Ref {
+    let identical_outcome = |d: &Binaries, under_base: bool| -> Ref {
         // Loaded only when the cheap pass can use it.
         let load = || {
             let expected = reuse.then(|| headrun::expected_ids(common, &d.head_exe))??;
@@ -165,9 +165,12 @@ pub(super) fn measure_ref_interleaved(
             } else {
                 Settled::AsMeasured
             };
-            // The merge-base has this binary too, so the run is stored under
+            // The merge-base built this binary too, so the run is stored under
             // its commit and the next gate against it builds nothing there.
-            let ids = [head_dig.as_deref(), base_known.then_some(base_sha.as_str())];
+            let ids = [
+                head_dig.as_deref(),
+                (base_known && under_base).then_some(base_sha.as_str()),
+            ];
             match settled_doc(doc, &settled) {
                 Some(doc) if counted => store_head(&runs, doc, pass, &ids),
                 Some(doc) => store_identical(&runs, doc, pass, &ids),
@@ -185,14 +188,15 @@ pub(super) fn measure_ref_interleaved(
     let mut reused: BTreeSet<String> = BTreeSet::new();
     let pkg = common.pkg.clone();
     let target = common.target.clone().unwrap_or_else(|| "soothfast".into());
-    let unchanged = bench_inputs_unchanged(common, refname)
-        .then(|| head_exe.as_deref().and_then(same_binary))
-        .flatten();
+    let unchanged = head_exe
+        .as_deref()
+        .and_then(same_binary)
+        .filter(|_| bench_inputs_unchanged(common, refname));
     let outcome = match unchanged {
         Some(d) => {
             println!("gate: bench inputs unchanged since the merge-base; measuring HEAD only");
             Ok((
-                identical_outcome(&d),
+                identical_outcome(&d, false),
                 Some(d),
                 invoke::HarnessSync::default(),
             ))
@@ -249,7 +253,7 @@ pub(super) fn measure_ref_interleaved(
                     println!(
                         "gate: bench binaries identical (code and data match) — no measurable change possible"
                     );
-                    let identical = identical_outcome(d);
+                    let identical = identical_outcome(d, true);
                     return Ok((identical, digests, harness));
                 }
                 if let Some(doc) = by_binary {
