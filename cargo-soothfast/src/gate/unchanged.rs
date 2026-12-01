@@ -45,7 +45,9 @@ pub(super) fn bench_inputs_unchanged(common: &CommonArgs, refname: &str) -> bool
             &lane,
             &pkgs,
             &config.test().ok()?,
-            calling_workflow().as_deref(),
+            calling_workflow()
+                .and_then(|caller| workflow_closure(&root, &caller))
+                .as_ref(),
             &touched,
         ))
     };
@@ -59,13 +61,13 @@ fn leaves_binary_alone(
     lane: &Lane,
     pkgs: &[Package],
     test: &TestConfig,
-    caller: Option<&str>,
+    workflows: Option<&BTreeSet<String>>,
     touched: &BTreeSet<String>,
 ) -> bool {
     touched.iter().all(|file| {
         !build_wide(file)
             && !inputs.reads(lane, file)
-            && ((file.starts_with(".github/") && caller.is_some_and(|c| c != file))
+            && ((file.starts_with(".github/") && workflows.is_some_and(|w| !w.contains(file)))
                 || is_scratch(Path::new(file))
                 || matches!(reach(pkgs, test, file), Scope::Package(_)))
     })
@@ -89,6 +91,16 @@ fn build_wide(file: &str) -> bool {
 /// It sets the gate's inputs, features and soothfast version.
 fn calling_workflow() -> Option<String> {
     workflow_path(&std::env::var("GITHUB_WORKFLOW_REF").ok()?)
+}
+
+/// The calling workflow and every local workflow it uses, transitively.
+fn workflow_closure(_root: &Path, _caller: &str) -> Option<BTreeSet<String>> {
+    None
+}
+
+/// The repository paths a workflow's `uses: ./...` lines name.
+fn local_uses(_text: &str) -> Vec<String> {
+    Vec::new()
 }
 
 fn workflow_path(reference: &str) -> Option<String> {
@@ -122,12 +134,21 @@ mod tests {
         let repo = TempRepo::new(tag);
         for f in [
             "app/src/lib.rs",
+            "app/benches/gate.rs",
             "lib/src/lib.rs",
             "other/src/lib.rs",
             "Cargo.lock",
+            ".github/workflows/labeler.yml",
+            ".github/workflows/build.yml",
+            ".github/actions/setup/action.yml",
+            ".github/dependabot.yml",
         ] {
             repo.write(f, "1");
         }
+        repo.write(
+            CALLER,
+            "jobs:\n  gate:\n    uses: ./.github/workflows/build.yml\n",
+        );
         let files: BTreeMap<String, String> = Files::read(&repo.root).unwrap().ids().clone();
         let pkgs = graph(&repo.root);
         let setup = Setup {
@@ -152,7 +173,7 @@ mod tests {
             &lane,
             pkgs.packages(),
             &ignoring(),
-            Some(CALLER),
+            workflow_closure(&repo.root, CALLER).as_ref(),
             &touched,
         )
     }
@@ -197,8 +218,51 @@ mod tests {
     }
 
     #[test]
-    fn the_calling_workflow_does_not() {
+    fn the_calling_workflow_and_what_it_uses_do_not() {
         assert!(!alone("gate-unchanged-caller", &[CALLER]));
+        assert!(!alone(
+            "gate-unchanged-reusable",
+            &[".github/workflows/build.yml"]
+        ));
+    }
+
+    #[test]
+    fn a_composite_action_does_not() {
+        assert!(!alone(
+            "gate-unchanged-action",
+            &[".github/actions/setup/action.yml"]
+        ));
+    }
+
+    #[test]
+    fn a_non_workflow_file_under_github_does() {
+        assert!(alone(
+            "gate-unchanged-dependabot",
+            &[".github/dependabot.yml"]
+        ));
+    }
+
+    #[test]
+    fn a_bench_of_the_gated_package_does_not() {
+        assert!(!alone("gate-unchanged-bench", &["app/benches/gate.rs"]));
+    }
+
+    #[test]
+    fn a_deleted_file_of_a_lane_package_does_not() {
+        assert!(!alone("gate-unchanged-deleted", &["lib/build.rs"]));
+    }
+
+    #[test]
+    fn local_uses_lists_the_repository_paths_a_workflow_calls() {
+        let text = "jobs:\n  a:\n    uses: ./.github/workflows/build.yml\n  b:\n    steps:\n      - uses: 'actions/checkout@v4'\n      - uses: ./.github/actions/setup # local\n      - uses: \"./.github/actions/other@main\"\n";
+        assert_eq!(
+            local_uses(text),
+            [
+                ".github/workflows/build.yml",
+                ".github/actions/setup",
+                ".github/actions/other"
+            ]
+        );
     }
 
     #[test]
@@ -223,6 +287,8 @@ mod tests {
     fn the_workflow_ref_names_the_file_in_the_repository() {
         let reference = "o/r/.github/workflows/soothfast.yml@refs/pull/1/merge";
         assert_eq!(workflow_path(reference).as_deref(), Some(CALLER));
+        let dotgithub = "o/.github/.github/workflows/soothfast.yml@refs/heads/x";
+        assert_eq!(workflow_path(dotgithub).as_deref(), Some(CALLER));
         assert_eq!(workflow_path("elsewhere"), None);
     }
 }
