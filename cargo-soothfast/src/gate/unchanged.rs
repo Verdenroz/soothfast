@@ -14,11 +14,20 @@ use crate::test::select::{Package, Scope, reach};
 
 /// Whether `refname` leaves the bench binary of the package under gate
 /// alone, so the merge-base would build the same one. Unknown counts as no.
-pub(super) fn bench_inputs_unchanged(common: &CommonArgs, refname: &str) -> bool {
+pub(crate) fn bench_inputs_unchanged(common: &CommonArgs, refname: &str) -> bool {
+    let root = invoke::project_root();
+    changed_since(&root, Some(refname))
+        .ok()
+        .flatten()
+        .is_some_and(|touched| bench_inputs_untouched(common, &touched))
+}
+
+/// Whether none of the `touched` files can change the bench binary of the
+/// package under gate. Unknown counts as no.
+pub(super) fn bench_inputs_untouched(common: &CommonArgs, touched: &BTreeSet<String>) -> bool {
     let read = || -> Option<bool> {
         let package = common.pkg.as_deref()?;
         let root = invoke::project_root();
-        let touched = changed_since(&root, Some(refname)).ok()??;
         let files = Files::read(&root).ok()?;
         let config = Config::load(&root).ok()?;
         let test = config.test().ok()?;
@@ -48,7 +57,7 @@ pub(super) fn bench_inputs_unchanged(common: &CommonArgs, refname: &str) -> bool
             calling_workflow()
                 .and_then(|caller| workflow_closure(&root, &caller))
                 .as_ref(),
-            &touched,
+            touched,
         ))
     };
     read().unwrap_or(false)

@@ -14,6 +14,7 @@ use crate::invoke::{CommonArgs, RustdocFeatures};
 struct Fake {
     stored: BTreeSet<Item>,
     references: BTreeSet<String>,
+    unchanged: BTreeSet<String>,
     generated: BTreeMap<String, Vec<String>>,
     aux_features: BTreeMap<String, String>,
     no_rust_binds: bool,
@@ -29,6 +30,10 @@ impl State for Fake {
 
     fn reference_stored(&self, pkg: &str) -> bool {
         self.references.contains(pkg)
+    }
+
+    fn inputs_unchanged(&self, pkg: &str) -> bool {
+        self.unchanged.contains(pkg)
     }
 
     fn generated_from(&self, pkg: &str, _: Option<&str>) -> Option<Vec<(String, RustdocFeatures)>> {
@@ -724,5 +729,38 @@ fn each_package_is_built_with_its_own_target_and_features_when_the_packages_diff
     assert_eq!(
         (server.target, server.features),
         (Some("services".into()), None)
+    );
+}
+
+#[test]
+fn a_package_with_unchanged_bench_inputs_gets_no_merge_base_build() {
+    let fake = Fake {
+        unchanged: BTreeSet::from(["core".to_string()]),
+        ..Fake::default()
+    };
+    let steps = select_base(&wanted(), &fake);
+    assert_eq!(
+        actions(&steps),
+        [
+            (&bench("core", Side::Base), &Action::Covered),
+            (&bench("server", Side::Base), &Action::Build),
+        ]
+    );
+}
+
+#[test]
+fn unchanged_bench_inputs_skip_the_merge_base_even_without_reusing_it() {
+    let fake = Fake {
+        unchanged: BTreeSet::from(["core".to_string(), "server".to_string()]),
+        ..Fake::default()
+    };
+    let wanted = Wanted {
+        reuse_base: false,
+        ..wanted()
+    };
+    assert!(
+        select_base(&wanted, &fake)
+            .iter()
+            .all(|s| s.action == Action::Covered)
     );
 }

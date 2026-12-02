@@ -146,6 +146,9 @@ pub(super) trait State {
     /// Whether the run cache holds the merge-base run the gate would reuse
     /// for `pkg`.
     fn reference_stored(&self, pkg: &str) -> bool;
+    /// Whether the merge-base would build the same bench executable as HEAD
+    /// for `pkg`, which the gate then measures once.
+    fn inputs_unchanged(&self, pkg: &str) -> bool;
     /// The workspace crates to document with `pkg`, or `None` when none of
     /// its specs is generated from the code.
     fn generated_from(
@@ -256,8 +259,9 @@ pub(super) fn select(wanted: &Wanted, state: &impl State) -> Vec<Step> {
         .collect()
 }
 
-/// The steps for the merge-base's tree. A package whose merge-base run is
-/// stored needs no executable of that side.
+/// The steps for the merge-base's tree. A package whose bench inputs are
+/// unchanged or whose merge-base run is stored needs no executable of that
+/// side.
 pub(super) fn select_base(wanted: &Wanted, state: &impl State) -> Vec<Step> {
     if !wanted.lanes.contains(&Lane::Bench) || wanted.against_ref.is_none() {
         return Vec::new();
@@ -270,7 +274,7 @@ pub(super) fn select_base(wanted: &Wanted, state: &impl State) -> Vec<Step> {
                 pkg: pkg.clone(),
                 side: Side::Base,
             };
-            if wanted.reuse_base && state.reference_stored(pkg) {
+            if state.inputs_unchanged(pkg) || (wanted.reuse_base && state.reference_stored(pkg)) {
                 return Step {
                     item,
                     action: Action::Covered,

@@ -9,7 +9,7 @@ use super::select::{Item, Side, State};
 use crate::config::Settings;
 use crate::invoke::{self, Build, CommonArgs, HostEnv, RustdocFeatures, Shard, Visibility};
 use crate::runcache::Runs;
-use crate::{benchexe, buildstamp, docs, spec_config, spec_gen};
+use crate::{benchexe, buildstamp, docs, gate, spec_config, spec_gen};
 
 pub(super) struct Tree {
     pub(super) wt: PathBuf,
@@ -41,6 +41,8 @@ pub(super) struct Memo {
     pub(super) rustdoc_keys: RefCell<BTreeMap<Item, Option<String>>>,
     /// The run files that cover a package's merge-base, when they do.
     pub(super) references: RefCell<BTreeMap<String, Option<Vec<PathBuf>>>>,
+    /// Whether each package's bench inputs are unchanged since the merge-base.
+    pub(super) unchanged: RefCell<BTreeMap<String, bool>>,
 }
 
 pub(super) struct Head {
@@ -192,6 +194,24 @@ impl State for Live<'_> {
 
     fn reference_stored(&self, pkg: &str) -> bool {
         self.reference_files(pkg).is_some()
+    }
+
+    fn inputs_unchanged(&self, pkg: &str) -> bool {
+        if let Some(known) = self.memo.unchanged.borrow().get(pkg) {
+            return *known;
+        }
+        let unchanged = !self.base_sha.is_empty()
+            && gate::bench_inputs_unchanged(&self.one(pkg, None), &self.base_sha);
+        if unchanged {
+            println!(
+                "prebuild: {pkg}: bench inputs unchanged since the merge-base, no merge-base build"
+            );
+        }
+        self.memo
+            .unchanged
+            .borrow_mut()
+            .insert(pkg.to_string(), unchanged);
+        unchanged
     }
 
     fn generated_from(

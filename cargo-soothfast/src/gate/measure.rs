@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use serde_json::Value;
 
+use super::bench_inputs_unchanged;
 use super::harness::{harness_of, mark_harness};
 use super::identical::{
     Binaries, StoredFor, base_method_differs, bench_text_digests, identical_head, identical_pass,
@@ -12,7 +13,6 @@ use super::identical::{
 };
 use super::resolve::{NewTarget, Resolved, head_from_cache_or, narrowed, newly_measured};
 use super::rounds::{combine_rounds, round_duration};
-use super::unchanged::bench_inputs_unchanged;
 use crate::buildstamp;
 use crate::gate_save::HeadRun;
 use crate::headrun::{

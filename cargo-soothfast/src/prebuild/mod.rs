@@ -105,10 +105,13 @@ fn base_side(head: &Live, wanted: &Wanted, refname: &str) -> Result<Vec<(Step, O
         action: Action::Covered,
     };
     // The worktree is only made when some package needs the merge-base built.
-    if wanted.packages.is_empty()
-        || (wanted.reuse_base && wanted.packages.iter().all(|p| head.reference_stored(p)))
-    {
-        wanted.packages.iter().for_each(|p| head.stage_reference(p));
+    let needed: Vec<&String> = wanted
+        .packages
+        .iter()
+        .filter(|p| !head.inputs_unchanged(p))
+        .collect();
+    if needed.is_empty() || (wanted.reuse_base && needed.iter().all(|p| head.reference_stored(p))) {
+        needed.iter().for_each(|p| head.stage_reference(p));
         return Ok(wanted
             .packages
             .iter()
