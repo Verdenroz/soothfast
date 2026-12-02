@@ -1,18 +1,36 @@
 # Changelog
 
-## Unreleased (draft vs v0.13.2)
+## 0.14.0 - 2026-12-02
 
 <!-- soothfast:notes -->
-<!-- ### Overview -->
-<!-- What this release means for someone using it. One paragraph. -->
+### Overview
+A release about how long the perf gate takes on a pull request. The bench
+prebuild now skips the merge-base build when a package's bench inputs are
+unchanged, and when the merge-base has no stored run it takes the run of its
+nearest first-parent ancestor if nothing the bench reads changed in between.
+Packages that resolve alike build their benches in one cargo call per side. The
+reusable workflow restores source mtimes from git and caches the bench target
+across runs, so a pull request recompiles only the workspace members it changed
+instead of every member. A new `[package.NAME.gate] pull_requests = "own"`
+setting leaves a package out of the pull-request gate unless its own files (or
+build-wide files) changed; default-branch pushes still gate it.
 
-<!-- ### Upgrade notes -->
-<!-- What a consumer has to do. "Nothing" is a useful answer. -->
+### Upgrade notes
+Bump the `uses:` pins and `soothfast_ref` together as usual. The bench target
+cache is saved by the first default-branch push after the upgrade, so pull
+requests see the cross-run reuse only after that push. Each cache entry is about
+the size of the compressed bench `target/release`; check the repository's
+Actions cache budget. `pull_requests = "own"` is opt-in.
 <!-- /soothfast:notes -->
+
+### ✨ Features
+
+- gate: Gate a package on pull requests by own files (#594)
 
 ### ⚡ Performance
 
 - One prebuild build per side, skip unchanged bases (#592)
+- Reuse compiled workspace members across CI runs (#593)
 
 
 ## 0.13.2 - 2026-12-01
