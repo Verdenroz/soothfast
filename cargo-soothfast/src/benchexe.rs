@@ -367,6 +367,16 @@ pub fn build_together(
         return Ok(());
     }
     let joined: Vec<CommonArgs> = missing.iter().map(|(common, _)| common.clone()).collect();
+    let extra = invoke::unified_features(&joined, dir)?;
+    for (pkg, dep, features) in &extra {
+        eprintln!(
+            "prebuild: not building together: {pkg} would compile {dep} with {} that it does not enable alone",
+            features.join(", ")
+        );
+    }
+    if !extra.is_empty() {
+        return Ok(());
+    }
     let started = SystemTime::now();
     let out = invoke::joint_bench_command(&joined, dir, target_dir)?.output()?;
     if !out.status.success() {
@@ -606,6 +616,62 @@ mod tests {
             .collect();
         assert_ne!(exes[0], exes[1]);
         assert!(exes.iter().all(|exe| exe.is_file()));
+    }
+
+    fn commons() -> [CommonArgs; 2] {
+        [
+            member("fq", "soothfast", None),
+            member("srv", "services", None),
+        ]
+    }
+
+    #[test]
+    fn packages_that_resolve_alike_unify_no_features() {
+        let repo = Repo::new("unify-alike");
+        two_packages(&repo);
+        let extra = invoke::unified_features(&commons(), Some(&repo.0)).unwrap();
+        assert!(extra.is_empty(), "{extra:?}");
+    }
+
+    #[test]
+    fn a_neighbour_enabling_a_feature_is_named_with_the_package_it_changes() {
+        let repo = Repo::new("unify-extra");
+        two_packages(&repo);
+        repo.write(
+            "fq/Cargo.toml",
+            "[package]\nname = \"fq\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+             [features]\ngate = []\nextra = []\n\n[[bench]]\nname = \"soothfast\"\nharness = false\n",
+        );
+        repo.write(
+            "srv/Cargo.toml",
+            "[package]\nname = \"srv\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+             [dependencies]\nfq = { path = \"../fq\", features = [\"extra\"] }\n\n\
+             [[bench]]\nname = \"services\"\nharness = false\n",
+        );
+        let extra = invoke::unified_features(&commons(), Some(&repo.0)).unwrap();
+        let [(pkg, dep, features)] = extra.as_slice() else {
+            panic!("{extra:?}");
+        };
+        assert_eq!(
+            (pkg.as_str(), features.as_slice()),
+            ("fq", ["extra".to_string()].as_slice())
+        );
+        assert!(dep.starts_with("fq v0.1.0"), "{dep}");
+    }
+
+    #[test]
+    fn a_package_that_does_not_compile_fails_the_joint_call_and_not_its_neighbour_alone() {
+        let repo = Repo::new("joint-failure");
+        two_packages(&repo);
+        repo.write("srv/benches/services.rs", "fn main() { nope() }\n");
+        let target = repo.0.join("target");
+        let mut joint =
+            invoke::joint_bench_command(&commons(), Some(&repo.0), Some(&target)).unwrap();
+        joint.stderr(Stdio::null());
+        assert!(!joint.output().unwrap().status.success());
+        let [fq, _] = commons();
+        let mut alone = no_run_command(&fq, Some(&repo.0), Some(&target), Build::Measure).unwrap();
+        assert!(alone.output().unwrap().status.success());
     }
 
     #[test]

@@ -13,6 +13,7 @@ mod root;
 mod run;
 mod rustdoc;
 mod rustdoc_batch;
+mod unify;
 mod worktree;
 
 pub use args::{CommonArgs, Shard};
@@ -49,6 +50,7 @@ pub use rustdoc::{
     rustdoc_json_all, rustdoc_json_exactly, rustdoc_json_for, rustdoc_json_in, rustdoc_key_for,
 };
 pub use rustdoc_batch::warm_rustdoc;
+pub(crate) use unify::unified_features;
 pub use worktree::{
     forget_missing_worktree, sync_untracked_cargo_config, with_merge_base_worktree,
 };

@@ -102,23 +102,17 @@ fn cargo_prefix(
     Ok(cmd)
 }
 
-/// `cargo bench --no-run` over several packages, each built with its own
-/// bench target and features, so one invocation shares their dependency
-/// graph. Settings other than those come from the first.
-pub(crate) fn joint_bench_command(
+/// The `-p` and `--features` arguments that select `commons` in one cargo
+/// call, with each package's features qualified by its name.
+pub(super) fn joint_selection(
     commons: &[CommonArgs],
     dir: Option<&Path>,
-    target_dir: Option<&Path>,
-) -> io::Result<Command> {
-    let first = commons
-        .first()
-        .ok_or_else(|| io::Error::other("no packages"))?;
-    let mut cmd = cargo_prefix("bench", first, dir, target_dir, Build::Measure)?;
+) -> io::Result<Vec<String>> {
+    let mut args = Vec::new();
     let mut features = Vec::new();
-    let mut targets: Vec<&str> = Vec::new();
     for common in commons {
         let pkg = common.pkg.as_deref().unwrap_or_default();
-        cmd.args(["-p", pkg]);
+        args.extend(["-p".to_string(), pkg.to_string()]);
         for feature in common
             .bench_features(dir)
             .map_err(io::Error::other)?
@@ -133,13 +127,32 @@ pub(crate) fn joint_bench_command(
             }
             features.push(format!("{pkg}/{feature}"));
         }
+    }
+    if !features.is_empty() {
+        args.extend(["--features".to_string(), features.join(",")]);
+    }
+    Ok(args)
+}
+
+/// `cargo bench --no-run` over several packages, each built with its own
+/// bench target and features, so one invocation shares their dependency
+/// graph. Settings other than those come from the first.
+pub(crate) fn joint_bench_command(
+    commons: &[CommonArgs],
+    dir: Option<&Path>,
+    target_dir: Option<&Path>,
+) -> io::Result<Command> {
+    let first = commons
+        .first()
+        .ok_or_else(|| io::Error::other("no packages"))?;
+    let mut cmd = cargo_prefix("bench", first, dir, target_dir, Build::Measure)?;
+    cmd.args(joint_selection(commons, dir)?);
+    let mut targets: Vec<&str> = Vec::new();
+    for common in commons {
         let target = common.target.as_deref().unwrap_or("soothfast");
         if !targets.contains(&target) {
             targets.push(target);
         }
-    }
-    if !features.is_empty() {
-        cmd.args(["--features", &features.join(",")]);
     }
     for target in targets {
         cmd.args(["--bench", target]);
