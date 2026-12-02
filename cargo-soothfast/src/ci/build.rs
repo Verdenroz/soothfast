@@ -161,8 +161,9 @@ fn entries(lane: &str) -> impl Iterator<Item = &'static LaneKind> {
 }
 
 /// The `prebuild` calls for one entry's packages. Gated packages that resolve
-/// different defaults build apart, in the order they first appear, since a
-/// call takes one set of features. `prebuild` resolves the rest per package.
+/// different defaults build apart, in the order they first appear, except for
+/// `features` and `target`, which `prebuild` settles per package so that one
+/// cargo build serves them all.
 fn invocations(
     job: &Job,
     kind: &LaneKind,
@@ -173,7 +174,11 @@ fn invocations(
     let mut buckets: Vec<(Settings, Vec<&String>)> = Vec::new();
     for pkg in packages {
         let settings = match kind.group {
-            Group::Gate => resolve(pkg, kind.group)?,
+            Group::Gate => Settings {
+                features: None,
+                target: None,
+                ..resolve(pkg, kind.group)?
+            },
             _ => Settings::default(),
         };
         match buckets.iter_mut().find(|(s, _)| *s == settings) {
@@ -763,13 +768,44 @@ mod tests {
     }
 
     #[test]
-    fn packages_that_resolve_differently_build_apart_in_first_seen_order() {
+    fn packages_that_differ_in_features_or_target_share_one_call() {
         let shape = shape(&env(Event::Other, None, false), 1, || false);
+        let by_target = |pkg: &str, _| {
+            Ok(Settings {
+                features: (pkg == "b").then(|| "full".to_string()),
+                target: (pkg == "c").then(|| "services".to_string()),
+                ..Settings::default()
+            })
+        };
         let calls = invocations(
             &job("bench", None),
             &argv(&["a", "b", "c"]),
             &shape,
-            features("b", "full"),
+            by_target,
+        )
+        .unwrap();
+        assert_eq!(
+            calls,
+            [argv(&[
+                "prebuild", "--only", "bench", "-p", "a", "-p", "b", "-p", "c"
+            ])]
+        );
+    }
+
+    #[test]
+    fn packages_that_resolve_differently_build_apart_in_first_seen_order() {
+        let shape = shape(&env(Event::Other, None, false), 1, || false);
+        let by_baseline = |pkg: &str, _| {
+            Ok(Settings {
+                baseline: (pkg == "b").then(|| "other".to_string()),
+                ..Settings::default()
+            })
+        };
+        let calls = invocations(
+            &job("bench", None),
+            &argv(&["a", "b", "c"]),
+            &shape,
+            by_baseline,
         )
         .unwrap();
         assert_eq!(

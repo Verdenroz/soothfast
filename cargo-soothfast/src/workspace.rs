@@ -148,6 +148,39 @@ pub fn has_bench_target(pkg: &str, target: &str, dir: Option<&Path>) -> io::Resu
     Ok(bench_target_in(&metadata(dir, false)?, pkg, target))
 }
 
+/// The package ids `manifest`'s package builds with, itself included: every
+/// normal, build and dev dependency, transitively.
+pub(crate) fn dependency_closure(meta: &Value, manifest: &Path) -> BTreeSet<String> {
+    let id_of = |p: &Value| p["id"].as_str().map(String::from);
+    let root = meta["packages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|p| p["manifest_path"].as_str().map(Path::new) == Some(manifest))
+        .and_then(id_of);
+    let nodes: HashMap<&str, &Value> = meta["resolve"]["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|n| Some((n["id"].as_str()?, n)))
+        .collect();
+    let mut seen = BTreeSet::new();
+    let mut queue: Vec<String> = root.into_iter().collect();
+    while let Some(id) = queue.pop() {
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        let deps = nodes.get(id.as_str()).map(|n| &n["dependencies"]);
+        queue.extend(
+            deps.and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|d| d.as_str().map(String::from)),
+        );
+    }
+    seen
+}
+
 /// The lookup itself, over metadata already in hand — the seam tests use.
 pub(crate) fn bench_target_in(meta: &Value, pkg: &str, target: &str) -> bool {
     meta["packages"]

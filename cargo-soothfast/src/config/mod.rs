@@ -45,6 +45,23 @@ pub fn apply_to(common: &mut CommonArgs, group: Group, pkgs: &[String]) -> Resul
     Config::load(&root)?.fill(common, group, pkgs)
 }
 
+/// [`apply_to`] for `pkgs` that may differ in `features` and `target`: the
+/// flags take the value they share, and each package's own settings come back.
+pub fn apply_shared(
+    common: &mut CommonArgs,
+    group: Group,
+    pkgs: &[String],
+) -> Result<Vec<(String, Settings)>, String> {
+    let Ok(root) = invoke::workspace_root() else {
+        common.settle_cpu()?;
+        return Ok(Vec::new());
+    };
+    let config = Config::load(&root)?;
+    let (shared, each) = config.resolve_shared(pkgs, group)?;
+    config.fill_from(common, group, shared)?;
+    Ok(each)
+}
+
 /// The defaults of `pkgs` in `group` from the project's `soothfast.toml`, for
 /// a command that has no [`CommonArgs`] to fill.
 pub fn defaults(pkgs: &[String], group: Group) -> Result<Settings, String> {
@@ -104,8 +121,17 @@ impl Config {
         group: Group,
         pkgs: &[String],
     ) -> Result<Applied, String> {
-        let gate = self.gate()?;
         let settings = self.resolve(pkgs, group)?;
+        self.fill_from(common, group, settings)
+    }
+
+    fn fill_from(
+        &self,
+        common: &mut CommonArgs,
+        group: Group,
+        settings: Settings,
+    ) -> Result<Applied, String> {
+        let gate = self.gate()?;
         if common.codegen_units.is_none() {
             common.codegen_units = gate.codegen_units.clone();
         }

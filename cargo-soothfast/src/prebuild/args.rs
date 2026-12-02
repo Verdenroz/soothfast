@@ -58,6 +58,7 @@ pub(super) fn parse(args: &[String]) -> Result<Args, String> {
     let mut wanted = Wanted {
         lanes: BTreeSet::new(),
         packages: Vec::new(),
+        settings: BTreeMap::new(),
         docs: Vec::new(),
         spec: Vec::new(),
         docs_features: None,
@@ -129,7 +130,9 @@ pub(super) fn parse(args: &[String]) -> Result<Args, String> {
             wanted.changelog.push((pkg, features));
         }
     }
-    config::apply_to(&mut common, Group::Gate, &wanted.packages)?;
+    wanted.settings = config::apply_shared(&mut common, Group::Gate, &wanted.packages)?
+        .into_iter()
+        .collect();
     wanted.lanes = if lanes.is_empty() {
         BTreeSet::from([Lane::Bench, Lane::Routes, Lane::Rustdoc])
     } else {

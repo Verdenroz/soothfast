@@ -7,6 +7,7 @@
 //! configured `runner` are not reproduced, so a tree with a runner is never
 //! served.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -348,6 +349,104 @@ pub fn executable(
     exe
 }
 
+/// Build the executables of `commons` that the store lacks in one cargo
+/// invocation and keep each, so the per-package lookups after it hit the
+/// store. A package whose build cannot be keyed is left to its own build, and
+/// so is every package when one call would not build them as they build alone.
+pub fn build_together(
+    commons: &[CommonArgs],
+    dir: Option<&Path>,
+    target_dir: Option<&Path>,
+) -> std::io::Result<()> {
+    let missing: Vec<(CommonArgs, Arc<Plan>)> = commons
+        .iter()
+        .filter_map(|common| {
+            let plan = plan(common, dir, target_dir, Build::Measure)?;
+            plan.load().is_none().then(|| (common.clone(), plan))
+        })
+        .collect();
+    if missing.len() < 2 {
+        return Ok(());
+    }
+    let joined: Vec<CommonArgs> = missing.iter().map(|(common, _)| common.clone()).collect();
+    let graphs = match joint_graphs(&joined, dir) {
+        Ok(Some(graphs)) => graphs,
+        Ok(None) => return Ok(()),
+        Err(e) => {
+            eprintln!("prebuild: not building together: {e}");
+            return Ok(());
+        }
+    };
+    let started = SystemTime::now();
+    let out = invoke::joint_bench_command(&joined, dir, target_dir)?.output()?;
+    if !out.status.success() {
+        return Err(std::io::Error::other(format!(
+            "cargo bench --no-run exited {}",
+            out.status
+        )));
+    }
+    for ((common, plan), graph) in missing.iter().zip(&graphs) {
+        let target = common.target.as_deref().unwrap_or("soothfast");
+        let package_dir = plan.crate_dirs.first().map(PathBuf::as_path);
+        if let Some(exe) = invoke::bench_artifact_in(&out.stdout, target, package_dir) {
+            plan.keep(&invoke::messages_within(&out.stdout, graph), &exe, started);
+        }
+    }
+    Ok(())
+}
+
+/// What a joint build of `commons` is checked against: each package's
+/// dependency graph, for the inputs it keeps. `None`, after saying why, when
+/// the packages would not build as they build alone.
+fn joint_graphs(
+    commons: &[CommonArgs],
+    dir: Option<&Path>,
+) -> std::io::Result<Option<Vec<BTreeSet<String>>>> {
+    let meta = crate::workspace::metadata(dir, false)?;
+    let targets: BTreeSet<&str> = commons
+        .iter()
+        .map(|c| c.target.as_deref().unwrap_or("soothfast"))
+        .collect();
+    for common in commons {
+        let pkg = common.pkg.as_deref().unwrap_or_default();
+        let own = common.target.as_deref().unwrap_or("soothfast");
+        if let Some(other) = targets
+            .iter()
+            .find(|t| **t != own && crate::workspace::bench_target_in(&meta, pkg, t))
+        {
+            eprintln!(
+                "prebuild: not building together: {pkg} also has a bench target {other} that the call would build"
+            );
+            return Ok(None);
+        }
+    }
+    let extra = invoke::unified_features(commons, dir)?;
+    for (pkg, dep, features) in &extra {
+        eprintln!(
+            "prebuild: not building together: {pkg} would compile {dep} with {} that it does not enable alone",
+            features.join(", ")
+        );
+    }
+    if !extra.is_empty() {
+        return Ok(None);
+    }
+    let mut graphs = Vec::new();
+    for common in commons {
+        let pkg = common.pkg.as_deref().unwrap_or_default();
+        let manifest = invoke::crate_dirs(pkg, dir)
+            .and_then(|dirs| dirs.first().map(|d| d.join("Cargo.toml")))
+            .unwrap_or_default();
+        let graph = crate::workspace::dependency_closure(&meta, &manifest);
+        if graph.is_empty() {
+            return Err(std::io::Error::other(format!(
+                "no dependency graph for {pkg}"
+            )));
+        }
+        graphs.push(graph);
+    }
+    Ok(Some(graphs))
+}
+
 /// Say once per process why `pkg`'s executable is not kept.
 fn note_once(pkg: &str, why: &str) {
     static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -500,6 +599,214 @@ mod tests {
         let built = build_bench(&repo, exits, "b").unwrap();
         let status = Command::new(&built.exe).status().unwrap();
         assert_eq!(status.code(), Some(3));
+    }
+
+    fn two_packages(repo: &Repo) {
+        repo.write(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"fq\", \"srv\"]\nresolver = \"2\"\n",
+        );
+        repo.write(
+            "fq/Cargo.toml",
+            "[package]\nname = \"fq\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+             [features]\ngate = []\n\n[[bench]]\nname = \"soothfast\"\nharness = false\n",
+        );
+        repo.write("fq/src/lib.rs", "");
+        repo.write("fq/benches/soothfast.rs", "fn main() {}\n");
+        repo.write(
+            "srv/Cargo.toml",
+            "[package]\nname = \"srv\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+             [dependencies]\nfq = { path = \"../fq\" }\n\n\
+             [[bench]]\nname = \"services\"\nharness = false\n",
+        );
+        repo.write("srv/src/lib.rs", "");
+        repo.write("srv/benches/services.rs", "fn main() {}\n");
+    }
+
+    fn member(pkg: &str, target: &str, features: Option<&str>) -> CommonArgs {
+        CommonArgs {
+            pkg: Some(pkg.into()),
+            target: Some(target.into()),
+            features: features.map(Into::into),
+            ..CommonArgs::default()
+        }
+    }
+
+    #[test]
+    fn one_joint_invocation_yields_each_packages_own_executable() {
+        let repo = Repo::new("joint");
+        two_packages(&repo);
+        let commons = [
+            member("fq", "soothfast", Some("gate")),
+            member("srv", "services", None),
+        ];
+        let target = repo.0.join("target");
+        let mut cmd = invoke::joint_bench_command(&commons, Some(&repo.0), Some(&target)).unwrap();
+        for var in ["CARGO_BUILD_TARGET", "RUSTFLAGS", "RUSTC_WRAPPER"] {
+            cmd.env_remove(var);
+        }
+        let args: Vec<_> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            args.windows(2).any(|w| w == ["--features", "fq/gate"]),
+            "{args:?}"
+        );
+        let out = cmd.stderr(Stdio::null()).output().unwrap();
+        assert!(out.status.success());
+        let exes: Vec<_> = commons
+            .iter()
+            .map(|c| {
+                let dir = repo.0.join(c.pkg.as_deref().unwrap());
+                invoke::bench_artifact_in(&out.stdout, c.target.as_deref().unwrap(), Some(&dir))
+                    .unwrap()
+            })
+            .collect();
+        assert_ne!(exes[0], exes[1]);
+        assert!(exes.iter().all(|exe| exe.is_file()));
+    }
+
+    fn commons() -> [CommonArgs; 2] {
+        [
+            member("fq", "soothfast", None),
+            member("srv", "services", None),
+        ]
+    }
+
+    #[test]
+    fn packages_that_resolve_alike_unify_no_features() {
+        let repo = Repo::new("unify-alike");
+        two_packages(&repo);
+        let extra = invoke::unified_features(&commons(), Some(&repo.0)).unwrap();
+        assert!(extra.is_empty(), "{extra:?}");
+    }
+
+    #[test]
+    fn a_neighbour_enabling_a_feature_is_named_with_the_package_it_changes() {
+        let repo = Repo::new("unify-extra");
+        two_packages(&repo);
+        repo.write(
+            "fq/Cargo.toml",
+            "[package]\nname = \"fq\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+             [features]\ngate = []\nextra = []\n\n[[bench]]\nname = \"soothfast\"\nharness = false\n",
+        );
+        repo.write(
+            "srv/Cargo.toml",
+            "[package]\nname = \"srv\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+             [dependencies]\nfq = { path = \"../fq\", features = [\"extra\"] }\n\n\
+             [[bench]]\nname = \"services\"\nharness = false\n",
+        );
+        let extra = invoke::unified_features(&commons(), Some(&repo.0)).unwrap();
+        let [(pkg, dep, features)] = extra.as_slice() else {
+            panic!("{extra:?}");
+        };
+        assert_eq!(
+            (pkg.as_str(), features.as_slice()),
+            ("fq", ["extra".to_string()].as_slice())
+        );
+        assert!(dep.starts_with("fq v0.1.0"), "{dep}");
+    }
+
+    #[test]
+    fn a_package_that_does_not_compile_fails_the_joint_call_and_not_its_neighbour_alone() {
+        let repo = Repo::new("joint-failure");
+        two_packages(&repo);
+        repo.write("srv/benches/services.rs", "fn main() { nope() }\n");
+        let target = repo.0.join("target");
+        let mut joint =
+            invoke::joint_bench_command(&commons(), Some(&repo.0), Some(&target)).unwrap();
+        joint.stderr(Stdio::null());
+        assert!(!joint.output().unwrap().status.success());
+        let [fq, _] = commons();
+        let mut alone = no_run_command(&fq, Some(&repo.0), Some(&target), Build::Measure).unwrap();
+        assert!(alone.output().unwrap().status.success());
+    }
+
+    #[test]
+    fn a_neighbours_same_named_bench_would_be_built_too_so_the_call_is_refused() {
+        let repo = Repo::new("joint-same-name");
+        two_packages(&repo);
+        repo.write(
+            "fq/Cargo.toml",
+            "[package]\nname = \"fq\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+             [[bench]]\nname = \"soothfast\"\nharness = false\n\n\
+             [[bench]]\nname = \"services\"\nharness = false\n",
+        );
+        repo.write("fq/benches/services.rs", "fn main() {}\n");
+        assert!(joint_graphs(&commons(), Some(&repo.0)).unwrap().is_none());
+    }
+
+    #[test]
+    fn each_package_of_a_joint_build_gets_its_own_graph() {
+        let repo = Repo::new("joint-graphs");
+        two_packages(&repo);
+        let graphs = joint_graphs(&commons(), Some(&repo.0)).unwrap().unwrap();
+        assert!(graphs[0].len() < graphs[1].len());
+    }
+
+    #[test]
+    fn a_feature_naming_a_dependency_cannot_be_qualified_for_a_joint_build() {
+        let repo = Repo::new("joint-dep-feature");
+        two_packages(&repo);
+        let commons = [
+            member("fq", "soothfast", Some("serde/std")),
+            member("srv", "services", None),
+        ];
+        let err = invoke::joint_bench_command(&commons, Some(&repo.0), None).err();
+        assert!(err.is_some_and(|e| e.to_string().contains("serde/std")));
+    }
+
+    #[test]
+    fn an_artifact_is_taken_from_the_package_whose_manifest_it_names() {
+        let message = |dir: &str, exe: &str| {
+            json!({
+                "reason": "compiler-artifact",
+                "manifest_path": format!("{dir}/Cargo.toml"),
+                "target": {"name": "soothfast", "kind": ["bench"]},
+                "executable": exe,
+            })
+            .to_string()
+        };
+        let stdout = format!(
+            "{}\n{}\n",
+            message("/w", "/t/root-1"),
+            message("/w/b", "/t/b-2")
+        );
+        let found =
+            |dir| invoke::bench_artifact_in(stdout.as_bytes(), "soothfast", Some(Path::new(dir)));
+        assert_eq!(found("/w/b"), Some(PathBuf::from("/t/b-2")));
+        assert_eq!(found("/w"), Some(PathBuf::from("/t/root-1")));
+    }
+
+    #[test]
+    fn messages_are_kept_only_for_the_packages_of_a_graph() {
+        let line = |id: &str| json!({"reason": "compiler-artifact", "package_id": id}).to_string();
+        let stdout = format!(
+            "{}\n{}\n{{\"reason\":\"build-finished\"}}\n",
+            line("a"),
+            line("b")
+        );
+        let kept = invoke::messages_within(stdout.as_bytes(), &BTreeSet::from(["a".to_string()]));
+        let text = String::from_utf8(kept).unwrap();
+        assert!(
+            text.contains("\"a\"") && !text.contains("\"b\"") && text.contains("build-finished")
+        );
+    }
+
+    #[test]
+    fn a_dependency_closure_follows_dependencies_from_the_named_manifest() {
+        let node = |id: &str, deps: &[&str]| json!({"id": id, "dependencies": deps});
+        let package = |id: &str, manifest: &str| json!({"id": id, "manifest_path": manifest});
+        let meta = json!({
+            "packages": [package("root", "/w/Cargo.toml"), package("m", "/w/m/Cargo.toml")],
+            "resolve": {"nodes": [node("root", &["dep"]), node("m", &["leaf"]), node("dep", &[]), node("leaf", &[])]},
+        });
+        let closure = crate::workspace::dependency_closure(&meta, Path::new("/w/m/Cargo.toml"));
+        assert_eq!(
+            closure,
+            BTreeSet::from(["m".to_string(), "leaf".to_string()])
+        );
     }
 
     fn plan(repo: &Repo, store: PathBuf) -> Plan {

@@ -7,12 +7,15 @@ use super::select::{
 };
 use super::stage::stage_entry;
 use super::*;
+use crate::config::Settings;
 use crate::invoke::{CommonArgs, RustdocFeatures};
 
 #[derive(Default)]
 struct Fake {
     stored: BTreeSet<Item>,
     references: BTreeSet<String>,
+    unchanged: BTreeSet<String>,
+    staged: RefCell<Vec<String>>,
     generated: BTreeMap<String, Vec<String>>,
     aux_features: BTreeMap<String, String>,
     no_rust_binds: bool,
@@ -28,6 +31,14 @@ impl State for Fake {
 
     fn reference_stored(&self, pkg: &str) -> bool {
         self.references.contains(pkg)
+    }
+
+    fn inputs_unchanged(&self, pkg: &str) -> bool {
+        self.unchanged.contains(pkg)
+    }
+
+    fn stage_reference(&self, pkg: &str) {
+        self.staged.borrow_mut().push(pkg.to_string());
     }
 
     fn generated_from(&self, pkg: &str, _: Option<&str>) -> Option<Vec<(String, RustdocFeatures)>> {
@@ -82,6 +93,7 @@ fn wanted() -> Wanted {
     Wanted {
         lanes: BTreeSet::from([Lane::Bench, Lane::Routes, Lane::Rustdoc]),
         packages: vec!["core".into(), "server".into()],
+        settings: BTreeMap::new(),
         docs: vec!["core".into()],
         spec: vec![SpecPackage {
             pkg: "server".into(),
@@ -556,6 +568,7 @@ fn a_docs_package_is_keyed_as_docs_check_looks_it_up() {
     let memo = Memo::default();
     let live = Live {
         common: &common,
+        settings: &BTreeMap::new(),
         base: None,
         base_sha: String::new(),
         stage: None,
@@ -681,4 +694,99 @@ fn a_spec_package_names_its_target_and_takes_the_features_flag() {
             ("b", "soothfast", Some("full"))
         ]
     );
+}
+
+#[test]
+fn each_package_is_built_with_its_own_target_and_features_when_the_packages_differ() {
+    let settings = BTreeMap::from([
+        (
+            "core".to_string(),
+            Settings {
+                features: Some("bench-gate".into()),
+                ..Settings::default()
+            },
+        ),
+        (
+            "server".to_string(),
+            Settings {
+                target: Some("services".into()),
+                ..Settings::default()
+            },
+        ),
+    ]);
+    let common = CommonArgs::default();
+    let memo = Memo::default();
+    let live = Live {
+        common: &common,
+        settings: &settings,
+        base: None,
+        base_sha: String::new(),
+        stage: None,
+        shards: 1,
+        reuse_base: true,
+        memo: &memo,
+    };
+    let (core, server) = (live.one("core", None), live.one("server", None));
+    assert_eq!(
+        (core.target, core.features),
+        (None, Some("bench-gate".into()))
+    );
+    assert_eq!(
+        (server.target, server.features),
+        (Some("services".into()), None)
+    );
+}
+
+#[test]
+fn a_package_with_unchanged_bench_inputs_gets_no_merge_base_build() {
+    let fake = Fake {
+        unchanged: BTreeSet::from(["core".to_string()]),
+        ..Fake::default()
+    };
+    let steps = select_base(&wanted(), &fake);
+    assert_eq!(
+        actions(&steps),
+        [
+            (&bench("core", Side::Base), &Action::Covered),
+            (&bench("server", Side::Base), &Action::Build),
+        ]
+    );
+}
+
+#[test]
+fn unchanged_bench_inputs_skip_the_merge_base_even_without_reusing_it() {
+    let fake = Fake {
+        unchanged: BTreeSet::from(["core".to_string(), "server".to_string()]),
+        ..Fake::default()
+    };
+    let wanted = Wanted {
+        reuse_base: false,
+        ..wanted()
+    };
+    assert!(
+        select_base(&wanted, &fake)
+            .iter()
+            .all(|s| s.action == Action::Covered)
+    );
+}
+
+#[test]
+fn skipping_the_merge_base_still_stages_every_packages_reference() {
+    let fake = Fake {
+        unchanged: BTreeSet::from(["core".to_string()]),
+        references: BTreeSet::from(["server".to_string()]),
+        ..Fake::default()
+    };
+    assert!(base_skipped(&wanted(), &fake));
+    assert_eq!(*fake.staged.borrow(), ["core", "server"]);
+}
+
+#[test]
+fn a_package_that_needs_the_merge_base_keeps_it_built() {
+    let fake = Fake {
+        unchanged: BTreeSet::from(["core".to_string()]),
+        ..Fake::default()
+    };
+    assert!(!base_skipped(&wanted(), &fake));
+    assert!(fake.staged.borrow().is_empty());
 }

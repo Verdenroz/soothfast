@@ -1,7 +1,7 @@
 //! `cargo bench` and `cargo build` invocation, bench record collection, and
 //! the sharded prebuild of bench executables.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -49,6 +49,28 @@ fn cargo_command(
     build: Build,
     pkgs: &[&str],
 ) -> io::Result<Command> {
+    let mut cmd = cargo_prefix(verb, common, dir, target_dir, build)?;
+    for p in pkgs {
+        cmd.args(["-p", p]);
+    }
+    // Cargo-level flag: must precede the `--` separating runner args.
+    if let Some(f) = common.bench_features(dir).map_err(io::Error::other)? {
+        cmd.args(["--features", &f]);
+    }
+    let target = common.target.as_deref().unwrap_or("soothfast");
+    cmd.args(["--bench", target]);
+    Ok(cmd)
+}
+
+/// Everything of a `cargo <verb>` call that does not name packages, features
+/// or bench targets.
+fn cargo_prefix(
+    verb: &str,
+    common: &CommonArgs,
+    dir: Option<&Path>,
+    target_dir: Option<&Path>,
+    build: Build,
+) -> io::Result<Command> {
     let mut cmd = Command::new("cargo");
     if let Some(toolchain) = bench_toolchain() {
         cmd.arg(format!("+{toolchain}"));
@@ -74,18 +96,70 @@ fn cargo_command(
     if let Build::Discover = build {
         cmd.args(["--profile", "dev"]);
     }
-    for p in pkgs {
-        cmd.args(["-p", p]);
-    }
-    // Cargo-level flag: must precede the `--` separating runner args.
-    if let Some(f) = common.bench_features(dir).map_err(io::Error::other)? {
-        cmd.args(["--features", &f]);
-    }
-    let target = common.target.as_deref().unwrap_or("soothfast");
-    cmd.args(["--bench", target]);
     if let Some(d) = dir {
         cmd.current_dir(d);
     }
+    Ok(cmd)
+}
+
+/// The `-p` and `--features` arguments that select `commons` in one cargo
+/// call, with each package's features qualified by its name.
+pub(super) fn joint_selection(
+    commons: &[CommonArgs],
+    dir: Option<&Path>,
+) -> io::Result<Vec<String>> {
+    let mut args = Vec::new();
+    let mut features = Vec::new();
+    for common in commons {
+        let pkg = common.pkg.as_deref().unwrap_or_default();
+        args.extend(["-p".to_string(), pkg.to_string()]);
+        for feature in common
+            .bench_features(dir)
+            .map_err(io::Error::other)?
+            .iter()
+            .flat_map(|f| f.split([',', ' ']))
+            .filter(|f| !f.is_empty())
+        {
+            if feature.contains('/') {
+                return Err(io::Error::other(format!(
+                    "feature {feature} of {pkg} cannot be qualified for a joint build"
+                )));
+            }
+            features.push(format!("{pkg}/{feature}"));
+        }
+    }
+    if !features.is_empty() {
+        args.extend(["--features".to_string(), features.join(",")]);
+    }
+    Ok(args)
+}
+
+/// `cargo bench --no-run` over several packages, each built with its own
+/// bench target and features, so one invocation shares their dependency
+/// graph. Settings other than those come from the first.
+pub(crate) fn joint_bench_command(
+    commons: &[CommonArgs],
+    dir: Option<&Path>,
+    target_dir: Option<&Path>,
+) -> io::Result<Command> {
+    let first = commons
+        .first()
+        .ok_or_else(|| io::Error::other("no packages"))?;
+    let mut cmd = cargo_prefix("bench", first, dir, target_dir, Build::Measure)?;
+    cmd.args(joint_selection(commons, dir)?);
+    let mut targets: Vec<&str> = Vec::new();
+    for common in commons {
+        let target = common.target.as_deref().unwrap_or("soothfast");
+        if !targets.contains(&target) {
+            targets.push(target);
+        }
+    }
+    for target in targets {
+        cmd.args(["--bench", target]);
+    }
+    cmd.args(["--no-run", "--message-format=json-render-diagnostics"]);
+    cmd.stdout(Stdio::piped());
+    cmd.stderr(Stdio::inherit());
     Ok(cmd)
 }
 
@@ -114,6 +188,17 @@ pub fn build_link_map(
 /// The executable cargo's `--message-format=json` output names for the bench
 /// target `target`.
 pub(crate) fn bench_artifact(stdout: &[u8], target: &str) -> Option<PathBuf> {
+    bench_artifact_in(stdout, target, None)
+}
+
+/// [`bench_artifact`] for the bench target of the package whose manifest is
+/// in `package_dir`, since a build of several packages can name one target of
+/// the same name for each.
+pub(crate) fn bench_artifact_in(
+    stdout: &[u8],
+    target: &str,
+    package_dir: Option<&Path>,
+) -> Option<PathBuf> {
     cargo_messages(stdout)
         .filter(|m| m["reason"] == "compiler-artifact")
         .filter(|m| m["target"]["name"] == target)
@@ -124,7 +209,30 @@ pub(crate) fn bench_artifact(stdout: &[u8], target: &str) -> Option<PathBuf> {
                 .flatten()
                 .any(|k| k == "bench")
         })
+        .filter(|m| {
+            package_dir.is_none_or(|dir| {
+                m["manifest_path"]
+                    .as_str()
+                    .is_some_and(|manifest| Path::new(manifest).parent() == Some(dir))
+            })
+        })
         .find_map(|m| m["executable"].as_str().map(PathBuf::from))
+}
+
+/// The lines of cargo's `--message-format=json` output that concern the
+/// packages in `ids`, or no package at all.
+pub(crate) fn messages_within(stdout: &[u8], ids: &BTreeSet<String>) -> Vec<u8> {
+    let mut kept = Vec::new();
+    for line in stdout.split(|&b| b == b'\n') {
+        let package = serde_json::from_slice::<Value>(line)
+            .ok()
+            .and_then(|m| m["package_id"].as_str().map(String::from));
+        if package.is_none_or(|id| ids.contains(&id)) {
+            kept.extend_from_slice(line);
+            kept.push(b'\n');
+        }
+    }
+    kept
 }
 
 /// Each line of cargo's `--message-format=json` output that parses as JSON.

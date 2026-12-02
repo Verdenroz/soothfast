@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased (draft vs v0.13.2)
+
+<!-- soothfast:notes -->
+<!-- ### Overview -->
+<!-- What this release means for someone using it. One paragraph. -->
+
+<!-- ### Upgrade notes -->
+<!-- What a consumer has to do. "Nothing" is a useful answer. -->
+<!-- /soothfast:notes -->
+
+### ⚡ Performance
+
+- One prebuild build per side, skip unchanged bases (#592)
+
+
 ## 0.13.2 - 2026-12-01
 
 <!-- soothfast:notes -->
