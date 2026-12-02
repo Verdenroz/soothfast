@@ -7,6 +7,7 @@
 //! configured `runner` are not reproduced, so a tree with a runner is never
 //! served.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -350,7 +351,8 @@ pub fn executable(
 
 /// Build the executables of `commons` that the store lacks in one cargo
 /// invocation and keep each, so the per-package lookups after it hit the
-/// store. A package whose build cannot be keyed is left to its own build.
+/// store. A package whose build cannot be keyed is left to its own build, and
+/// so is every package when one call would not build them as they build alone.
 pub fn build_together(
     commons: &[CommonArgs],
     dir: Option<&Path>,
@@ -367,16 +369,14 @@ pub fn build_together(
         return Ok(());
     }
     let joined: Vec<CommonArgs> = missing.iter().map(|(common, _)| common.clone()).collect();
-    let extra = invoke::unified_features(&joined, dir)?;
-    for (pkg, dep, features) in &extra {
-        eprintln!(
-            "prebuild: not building together: {pkg} would compile {dep} with {} that it does not enable alone",
-            features.join(", ")
-        );
-    }
-    if !extra.is_empty() {
-        return Ok(());
-    }
+    let graphs = match joint_graphs(&joined, dir) {
+        Ok(Some(graphs)) => graphs,
+        Ok(None) => return Ok(()),
+        Err(e) => {
+            eprintln!("prebuild: not building together: {e}");
+            return Ok(());
+        }
+    };
     let started = SystemTime::now();
     let out = invoke::joint_bench_command(&joined, dir, target_dir)?.output()?;
     if !out.status.success() {
@@ -385,17 +385,66 @@ pub fn build_together(
             out.status
         )));
     }
-    for (common, plan) in &missing {
+    for ((common, plan), graph) in missing.iter().zip(&graphs) {
         let target = common.target.as_deref().unwrap_or("soothfast");
-        if let Some(exe) = invoke::bench_artifact_in(
-            &out.stdout,
-            target,
-            plan.crate_dirs.first().map(PathBuf::as_path),
-        ) {
-            plan.keep(&out.stdout, &exe, started);
+        let package_dir = plan.crate_dirs.first().map(PathBuf::as_path);
+        if let Some(exe) = invoke::bench_artifact_in(&out.stdout, target, package_dir) {
+            plan.keep(&invoke::messages_within(&out.stdout, graph), &exe, started);
         }
     }
     Ok(())
+}
+
+/// What a joint build of `commons` is checked against: each package's
+/// dependency graph, for the inputs it keeps. `None`, after saying why, when
+/// the packages would not build as they build alone.
+fn joint_graphs(
+    commons: &[CommonArgs],
+    dir: Option<&Path>,
+) -> std::io::Result<Option<Vec<BTreeSet<String>>>> {
+    let meta = crate::workspace::metadata(dir, false)?;
+    let targets: BTreeSet<&str> = commons
+        .iter()
+        .map(|c| c.target.as_deref().unwrap_or("soothfast"))
+        .collect();
+    for common in commons {
+        let pkg = common.pkg.as_deref().unwrap_or_default();
+        let own = common.target.as_deref().unwrap_or("soothfast");
+        if let Some(other) = targets
+            .iter()
+            .find(|t| **t != own && crate::workspace::bench_target_in(&meta, pkg, t))
+        {
+            eprintln!(
+                "prebuild: not building together: {pkg} also has a bench target {other} that the call would build"
+            );
+            return Ok(None);
+        }
+    }
+    let extra = invoke::unified_features(commons, dir)?;
+    for (pkg, dep, features) in &extra {
+        eprintln!(
+            "prebuild: not building together: {pkg} would compile {dep} with {} that it does not enable alone",
+            features.join(", ")
+        );
+    }
+    if !extra.is_empty() {
+        return Ok(None);
+    }
+    let mut graphs = Vec::new();
+    for common in commons {
+        let pkg = common.pkg.as_deref().unwrap_or_default();
+        let manifest = invoke::crate_dirs(pkg, dir)
+            .and_then(|dirs| dirs.first().map(|d| d.join("Cargo.toml")))
+            .unwrap_or_default();
+        let graph = crate::workspace::dependency_closure(&meta, &manifest);
+        if graph.is_empty() {
+            return Err(std::io::Error::other(format!(
+                "no dependency graph for {pkg}"
+            )));
+        }
+        graphs.push(graph);
+    }
+    Ok(Some(graphs))
 }
 
 /// Say once per process why `pkg`'s executable is not kept.
@@ -675,6 +724,28 @@ mod tests {
     }
 
     #[test]
+    fn a_neighbours_same_named_bench_would_be_built_too_so_the_call_is_refused() {
+        let repo = Repo::new("joint-same-name");
+        two_packages(&repo);
+        repo.write(
+            "fq/Cargo.toml",
+            "[package]\nname = \"fq\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+             [[bench]]\nname = \"soothfast\"\nharness = false\n\n\
+             [[bench]]\nname = \"services\"\nharness = false\n",
+        );
+        repo.write("fq/benches/services.rs", "fn main() {}\n");
+        assert!(joint_graphs(&commons(), Some(&repo.0)).unwrap().is_none());
+    }
+
+    #[test]
+    fn each_package_of_a_joint_build_gets_its_own_graph() {
+        let repo = Repo::new("joint-graphs");
+        two_packages(&repo);
+        let graphs = joint_graphs(&commons(), Some(&repo.0)).unwrap().unwrap();
+        assert!(graphs[0].len() < graphs[1].len());
+    }
+
+    #[test]
     fn a_feature_naming_a_dependency_cannot_be_qualified_for_a_joint_build() {
         let repo = Repo::new("joint-dep-feature");
         two_packages(&repo);
@@ -687,23 +758,55 @@ mod tests {
     }
 
     #[test]
-    fn an_artifact_is_taken_from_the_package_whose_source_it_names() {
+    fn an_artifact_is_taken_from_the_package_whose_manifest_it_names() {
         let message = |dir: &str, exe: &str| {
             json!({
                 "reason": "compiler-artifact",
-                "target": {"name": "soothfast", "kind": ["bench"], "src_path": format!("{dir}/benches/soothfast.rs")},
+                "manifest_path": format!("{dir}/Cargo.toml"),
+                "target": {"name": "soothfast", "kind": ["bench"]},
                 "executable": exe,
             })
             .to_string()
         };
         let stdout = format!(
             "{}\n{}\n",
-            message("/w/a", "/t/a-1"),
+            message("/w", "/t/root-1"),
             message("/w/b", "/t/b-2")
         );
         let found =
-            invoke::bench_artifact_in(stdout.as_bytes(), "soothfast", Some(Path::new("/w/b")));
-        assert_eq!(found, Some(PathBuf::from("/t/b-2")));
+            |dir| invoke::bench_artifact_in(stdout.as_bytes(), "soothfast", Some(Path::new(dir)));
+        assert_eq!(found("/w/b"), Some(PathBuf::from("/t/b-2")));
+        assert_eq!(found("/w"), Some(PathBuf::from("/t/root-1")));
+    }
+
+    #[test]
+    fn messages_are_kept_only_for_the_packages_of_a_graph() {
+        let line = |id: &str| json!({"reason": "compiler-artifact", "package_id": id}).to_string();
+        let stdout = format!(
+            "{}\n{}\n{{\"reason\":\"build-finished\"}}\n",
+            line("a"),
+            line("b")
+        );
+        let kept = invoke::messages_within(stdout.as_bytes(), &BTreeSet::from(["a".to_string()]));
+        let text = String::from_utf8(kept).unwrap();
+        assert!(
+            text.contains("\"a\"") && !text.contains("\"b\"") && text.contains("build-finished")
+        );
+    }
+
+    #[test]
+    fn a_dependency_closure_follows_dependencies_from_the_named_manifest() {
+        let node = |id: &str, deps: &[&str]| json!({"id": id, "dependencies": deps});
+        let package = |id: &str, manifest: &str| json!({"id": id, "manifest_path": manifest});
+        let meta = json!({
+            "packages": [package("root", "/w/Cargo.toml"), package("m", "/w/m/Cargo.toml")],
+            "resolve": {"nodes": [node("root", &["dep"]), node("m", &["leaf"]), node("dep", &[]), node("leaf", &[])]},
+        });
+        let closure = crate::workspace::dependency_closure(&meta, Path::new("/w/m/Cargo.toml"));
+        assert_eq!(
+            closure,
+            BTreeSet::from(["m".to_string(), "leaf".to_string()])
+        );
     }
 
     fn plan(repo: &Repo, store: PathBuf) -> Plan {

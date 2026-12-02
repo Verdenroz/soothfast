@@ -21,7 +21,8 @@ pub(super) fn ancestors(root: &Path, sha: &str) -> Vec<String> {
     .unwrap_or_default()
 }
 
-/// The files that differ between `from` and `to`.
+/// The files under `root` that differ between `from` and `to`, named from
+/// `root`.
 pub(super) fn touched(root: &Path, from: &str, to: &str) -> Option<BTreeSet<String>> {
     let list = invoke::git_in(
         root,
@@ -31,6 +32,7 @@ pub(super) fn touched(root: &Path, from: &str, to: &str) -> Option<BTreeSet<Stri
             "diff",
             "--name-only",
             "--no-renames",
+            "--relative",
             from,
             to,
         ],
@@ -84,6 +86,25 @@ mod tests {
     #[test]
     fn no_stored_ancestor_is_no_reference() {
         assert_eq!(nearest(names(&["a"]), |_| None::<()>, |_| true), None);
+    }
+
+    #[test]
+    fn touched_names_files_from_a_project_below_the_repository_root() {
+        let repo = TempRepo::new("ancestor-subdir");
+        repo.write("sub/a.txt", "1");
+        repo.write("other.txt", "1");
+        repo.git(&["add", "-A"]);
+        repo.commit();
+        let from = repo.git(&["rev-parse", "HEAD"]);
+        repo.write("sub/a.txt", "2");
+        repo.write("other.txt", "2");
+        repo.git(&["add", "-A"]);
+        repo.commit();
+        let to = repo.git(&["rev-parse", "HEAD"]);
+        assert_eq!(
+            touched(&repo.root.join("sub"), &from, &to),
+            Some(BTreeSet::from(["a.txt".to_string()]))
+        );
     }
 
     #[test]

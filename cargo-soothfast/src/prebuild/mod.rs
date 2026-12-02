@@ -30,7 +30,7 @@ use crate::{seed, workspace};
 use args::{Args, parse};
 use build::execute;
 use live::{Live, Memo, Tree};
-use select::{Action, Item, Lane, Outcome, Side, State, Step, Wanted, select, select_base};
+use select::{Action, Item, Lane, Outcome, Side, Step, Wanted, base_skipped, select, select_base};
 
 pub fn run(args: &[String]) -> i32 {
     let Args { common, wanted } = match parse(args) {
@@ -105,13 +105,7 @@ fn base_side(head: &Live, wanted: &Wanted, refname: &str) -> Result<Vec<(Step, O
         action: Action::Covered,
     };
     // The worktree is only made when some package needs the merge-base built.
-    let needed: Vec<&String> = wanted
-        .packages
-        .iter()
-        .filter(|p| !head.inputs_unchanged(p))
-        .collect();
-    if needed.is_empty() || (wanted.reuse_base && needed.iter().all(|p| head.reference_stored(p))) {
-        needed.iter().for_each(|p| head.stage_reference(p));
+    if base_skipped(wanted, head) {
         return Ok(wanted
             .packages
             .iter()

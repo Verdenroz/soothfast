@@ -149,6 +149,8 @@ pub(super) trait State {
     /// Whether the merge-base would build the same bench executable as HEAD
     /// for `pkg`, which the gate then measures once.
     fn inputs_unchanged(&self, pkg: &str) -> bool;
+    /// Hand the stored merge-base run of `pkg` to the gate job, if one is.
+    fn stage_reference(&self, pkg: &str);
     /// The workspace crates to document with `pkg`, or `None` when none of
     /// its specs is generated from the code.
     fn generated_from(
@@ -283,6 +285,24 @@ pub(super) fn select_base(wanted: &Wanted, state: &impl State) -> Vec<Step> {
             step(item, state)
         })
         .collect()
+}
+
+/// Whether the merge-base side needs no build and no worktree: every package
+/// has unchanged inputs or a stored run. The stored runs of all packages are
+/// staged either way, since the gate job reads them.
+pub(super) fn base_skipped(wanted: &Wanted, state: &impl State) -> bool {
+    let mut needed = wanted
+        .packages
+        .iter()
+        .filter(|p| !state.inputs_unchanged(p));
+    let skipped = needed.all(|p| wanted.reuse_base && state.reference_stored(p));
+    if skipped {
+        wanted
+            .packages
+            .iter()
+            .for_each(|p| state.stage_reference(p));
+    }
+    skipped
 }
 
 #[derive(Debug, PartialEq)]

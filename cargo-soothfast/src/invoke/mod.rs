@@ -23,7 +23,7 @@ pub use baseline::{
 };
 pub(crate) use bench::{
     Build, bench_artifact, bench_artifact_in, bench_build_command, bench_toolchain,
-    joint_bench_command,
+    joint_bench_command, messages_within,
 };
 pub use bench::{
     bench_executable, build_link_map, cargo_messages, listed_ids, prebuild_benches, run_bench,

@@ -15,6 +15,7 @@ struct Fake {
     stored: BTreeSet<Item>,
     references: BTreeSet<String>,
     unchanged: BTreeSet<String>,
+    staged: RefCell<Vec<String>>,
     generated: BTreeMap<String, Vec<String>>,
     aux_features: BTreeMap<String, String>,
     no_rust_binds: bool,
@@ -34,6 +35,10 @@ impl State for Fake {
 
     fn inputs_unchanged(&self, pkg: &str) -> bool {
         self.unchanged.contains(pkg)
+    }
+
+    fn stage_reference(&self, pkg: &str) {
+        self.staged.borrow_mut().push(pkg.to_string());
     }
 
     fn generated_from(&self, pkg: &str, _: Option<&str>) -> Option<Vec<(String, RustdocFeatures)>> {
@@ -763,4 +768,25 @@ fn unchanged_bench_inputs_skip_the_merge_base_even_without_reusing_it() {
             .iter()
             .all(|s| s.action == Action::Covered)
     );
+}
+
+#[test]
+fn skipping_the_merge_base_still_stages_every_packages_reference() {
+    let fake = Fake {
+        unchanged: BTreeSet::from(["core".to_string()]),
+        references: BTreeSet::from(["server".to_string()]),
+        ..Fake::default()
+    };
+    assert!(base_skipped(&wanted(), &fake));
+    assert_eq!(*fake.staged.borrow(), ["core", "server"]);
+}
+
+#[test]
+fn a_package_that_needs_the_merge_base_keeps_it_built() {
+    let fake = Fake {
+        unchanged: BTreeSet::from(["core".to_string()]),
+        ..Fake::default()
+    };
+    assert!(!base_skipped(&wanted(), &fake));
+    assert!(fake.staged.borrow().is_empty());
 }

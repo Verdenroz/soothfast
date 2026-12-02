@@ -202,6 +202,10 @@ impl State for Live<'_> {
         self.reference_files(pkg).is_some()
     }
 
+    fn stage_reference(&self, pkg: &str) {
+        Live::stage_reference(self, pkg);
+    }
+
     fn inputs_unchanged(&self, pkg: &str) -> bool {
         if let Some(known) = self.memo.unchanged.borrow().get(pkg) {
             return *known;

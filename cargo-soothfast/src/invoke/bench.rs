@@ -1,7 +1,7 @@
 //! `cargo bench` and `cargo build` invocation, bench record collection, and
 //! the sharded prebuild of bench executables.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -191,8 +191,8 @@ pub(crate) fn bench_artifact(stdout: &[u8], target: &str) -> Option<PathBuf> {
     bench_artifact_in(stdout, target, None)
 }
 
-/// [`bench_artifact`] for the bench target whose source lies under
-/// `package_dir`, since a build of several packages can name one target of
+/// [`bench_artifact`] for the bench target of the package whose manifest is
+/// in `package_dir`, since a build of several packages can name one target of
 /// the same name for each.
 pub(crate) fn bench_artifact_in(
     stdout: &[u8],
@@ -211,12 +211,28 @@ pub(crate) fn bench_artifact_in(
         })
         .filter(|m| {
             package_dir.is_none_or(|dir| {
-                m["target"]["src_path"]
+                m["manifest_path"]
                     .as_str()
-                    .is_some_and(|src| Path::new(src).starts_with(dir))
+                    .is_some_and(|manifest| Path::new(manifest).parent() == Some(dir))
             })
         })
         .find_map(|m| m["executable"].as_str().map(PathBuf::from))
+}
+
+/// The lines of cargo's `--message-format=json` output that concern the
+/// packages in `ids`, or no package at all.
+pub(crate) fn messages_within(stdout: &[u8], ids: &BTreeSet<String>) -> Vec<u8> {
+    let mut kept = Vec::new();
+    for line in stdout.split(|&b| b == b'\n') {
+        let package = serde_json::from_slice::<Value>(line)
+            .ok()
+            .and_then(|m| m["package_id"].as_str().map(String::from));
+        if package.is_none_or(|id| ids.contains(&id)) {
+            kept.extend_from_slice(line);
+            kept.push(b'\n');
+        }
+    }
+    kept
 }
 
 /// Each line of cargo's `--message-format=json` output that parses as JSON.

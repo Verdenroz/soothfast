@@ -10,8 +10,9 @@ use std::process::Command;
 use super::CommonArgs;
 use super::bench::{bench_toolchain, joint_selection};
 
-/// Each package's resolved dependency graph: package to its enabled features.
-type Resolved = BTreeMap<String, BTreeSet<String>>;
+/// Each package's resolved dependency graph: package to the feature sets it
+/// appears with, one per host or target node.
+type Resolved = BTreeMap<String, BTreeSet<BTreeSet<String>>>;
 
 /// The packages of `commons` whose graph resolves with more features in one
 /// call than alone, each with the dependency and the extra features. Empty
@@ -25,9 +26,19 @@ pub(crate) fn unified_features(
     for common in commons {
         let pkg = common.pkg.clone().unwrap_or_default();
         let alone = resolved(std::slice::from_ref(common), dir)?;
-        let more = alone.iter().find_map(|(dep, features)| {
-            let extras: Vec<String> = joint.get(dep)?.difference(features).cloned().collect();
-            (!extras.is_empty()).then(|| (dep.clone(), extras))
+        let more = alone.iter().find_map(|(dep, sets)| {
+            let joint_sets = joint.get(dep).filter(|j| *j != sets)?;
+            let known: BTreeSet<&String> = sets.iter().flatten().collect();
+            let mut extras: Vec<String> = joint_sets
+                .iter()
+                .flatten()
+                .filter(|f| !known.contains(f))
+                .cloned()
+                .collect();
+            if extras.is_empty() {
+                extras = joint_sets.iter().flatten().cloned().collect();
+            }
+            Some((dep.clone(), extras))
         });
         if let Some((dep, extras)) = more {
             extra.push((pkg, dep, extras));
@@ -73,12 +84,12 @@ fn parse(tree: &str) -> Resolved {
             continue;
         };
         let features = features.trim_end_matches(" (*)");
-        resolved.entry(package.to_string()).or_default().extend(
-            features
-                .split(',')
-                .filter(|f| !f.is_empty())
-                .map(String::from),
-        );
+        let set = features
+            .split(',')
+            .filter(|f| !f.is_empty())
+            .map(String::from)
+            .collect();
+        resolved.entry(package.to_string()).or_default().insert(set);
     }
     resolved
 }
@@ -88,13 +99,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_repeated_package_line_keeps_the_features_of_both() {
-        let tree = "fq v0.1.0 (/w/fq)|gate\nfq v0.1.0 (/w/fq)|extra (*)\nserde v1.0.0|\n";
+    fn a_package_keeps_each_feature_set_it_appears_with() {
+        let tree = "fq v0.1.0 (/w/fq)|gate\nfq v0.1.0 (/w/fq)|gate (*)\nfq v0.1.0 (/w/fq)|gate,extra\nserde v1.0.0|\n";
         let resolved = parse(tree);
+        let set = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<BTreeSet<_>>();
         assert_eq!(
             resolved["fq v0.1.0 (/w/fq)"],
-            BTreeSet::from(["gate".to_string(), "extra".to_string()])
+            BTreeSet::from([set(&["gate"]), set(&["gate", "extra"])])
         );
-        assert!(resolved["serde v1.0.0"].is_empty());
+        assert_eq!(resolved["serde v1.0.0"], BTreeSet::from([set(&[])]));
     }
 }
