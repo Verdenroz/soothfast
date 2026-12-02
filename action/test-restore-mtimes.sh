@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Proves the cross-run reuse of workspace members: after a fresh checkout over
+# a cached target, restore-mtimes.sh lets cargo skip an unchanged member and
+# still rebuilds a changed one and its dependents, even when the change's
+# commit is older than the cached artifacts.
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+export CARGO_TARGET_DIR=$work/target CARGO_INCREMENTAL=0
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+origin=$work/origin
+src=$work/src
+
+commit() {
+  git -C "$origin" add -A
+  GIT_AUTHOR_DATE=$2 GIT_COMMITTER_DATE=$2 git -C "$origin" commit -qm "$1"
+}
+
+mkdir -p "$origin"
+git -C "$origin" init -q
+cd "$origin"
+printf '[workspace]\nmembers = ["leaf", "mid", "side", "app"]\nresolver = "2"\n' >Cargo.toml
+printf 'target\n' >.gitignore
+for crate in leaf mid side app; do
+  mkdir -p "$crate/src"
+  deps=
+  case $crate in
+  mid) deps='leaf = { path = "../leaf" }' ;;
+  app) deps=$'mid = { path = "../mid" }\nside = { path = "../side" }' ;;
+  esac
+  printf '[package]\nname = "%s"\nversion = "0.0.0"\nedition = "2021"\n\n[dependencies]\n%s\n' "$crate" "$deps" >"$crate/Cargo.toml"
+  echo "pub fn $crate() -> u32 { 1 }" >"$crate/src/lib.rs"
+done
+commit base 2020-01-01T00:00:00
+base=$(git rev-parse HEAD)
+echo "pub fn mid() -> u32 { 2 }" >mid/src/lib.rs
+commit change 2020-01-02T00:00:00
+change=$(git rev-parse HEAD)
+
+# A fresh checkout at the same path, as CI has after restoring a cache.
+checkout() {
+  rm -rf "$src"
+  git clone -q --no-checkout "$origin" "$src"
+  git -C "$src" checkout -q --detach "$1"
+}
+
+# Prints the crates cargo compiled, sorted.
+built() {
+  (cd "$src" && cargo build --workspace 2>&1) |
+    sed -n 's/^ *Compiling \([a-z]*\) .*/\1/p' | sort | tr '\n' ' '
+}
+
+expect() {
+  if [ "$2" != "$3" ]; then
+    echo "FAIL $1: built [$2], want [$3]" >&2
+    exit 1
+  fi
+  echo "ok   $1: built [$2]"
+}
+
+checkout "$base"
+built >/dev/null
+sleep 1
+
+checkout "$base"
+expect "fresh checkout rebuilds every member without the restore" "$(built)" "app leaf mid side "
+
+sleep 1
+checkout "$base"
+BASE=$base DIR=$src "$here/restore-mtimes.sh"
+expect "unchanged members are skipped" "$(built)" ""
+
+checkout "$change"
+BASE=$base DIR=$src "$here/restore-mtimes.sh"
+expect "a changed member and its dependents rebuild" "$(built)" "app mid "

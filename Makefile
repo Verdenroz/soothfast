@@ -37,10 +37,11 @@ check: ## fmt + clippy (-D warnings) + docs without broken links + tests (--all-
 	RUSTDOCFLAGS="-D warnings" $(CARGO) doc --workspace --no-deps --all-features
 	$(SOOTHFAST) test --all-features
 
-bot-check: ## Type-check + test the soothfast-bot Worker, shellcheck the action scripts
+bot-check: ## Type-check + test the soothfast-bot Worker, shellcheck and test the action scripts
 	npm --prefix bot run check
 	npm --prefix bot test
 	shellcheck action/*.sh
+	action/test-restore-mtimes.sh
 
 baselines: ## Measure every self-bench crate into the "self" baseline
 	@for crate in $(BENCH_CRATES); do \
