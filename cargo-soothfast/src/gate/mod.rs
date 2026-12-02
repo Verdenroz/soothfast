@@ -17,7 +17,7 @@ mod rounds;
 #[cfg(test)]
 mod test_support;
 mod thresholds;
-mod unchanged;
+pub(crate) mod unchanged;
 mod walltime;
 
 use self::accept::accept_cmd;

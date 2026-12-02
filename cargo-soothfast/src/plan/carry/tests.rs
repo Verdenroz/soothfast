@@ -275,6 +275,21 @@ fn a_carried_lane_leaves_a_settled_pass_naming_its_commit() {
     assert_eq!(read("carried-node.json")["kind"], "import");
 }
 
+#[test]
+fn a_skipped_package_leaves_a_record_that_measured_nothing() {
+    let mut p = plan(Some(&["lib"]), vec![]);
+    p.skipped = vec!["server".into()];
+    assert!(p.outputs().contains("packages=lib\n"));
+    let out = TempDir::new("plan-carry-skipped");
+    p.write_settled(&out).unwrap();
+    let rec: Value =
+        serde_json::from_str(&std::fs::read_to_string(out.join("skipped-server.json")).unwrap())
+            .unwrap();
+    assert_eq!(rec["verdict"], "nothing-to-compare");
+    assert_eq!(rec["kind"], "rust");
+    assert!(rec["tail"].as_str().unwrap().starts_with("skipped: "));
+}
+
 fn documented(checks: &[(&'static str, Option<&str>)]) -> Plan {
     let mut p = checked(checks);
     p.docs = true;

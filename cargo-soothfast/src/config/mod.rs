@@ -3,6 +3,7 @@
 //! The file is shared with the site and spec engines, so each section parser
 //! skips every table it doesn't own.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 pub mod changelog;
@@ -227,6 +228,16 @@ impl Config {
             )));
         }
         Ok(first.clone())
+    }
+
+    /// The packages whose `[package.NAME.gate] pull_requests` is `"own"`.
+    pub fn own_on_pull_requests(&self) -> Result<BTreeSet<String>, String> {
+        let tables = package::parse(&self.text).map_err(|e| self.located(e))?;
+        Ok(tables
+            .into_iter()
+            .filter(|(_, t)| t.pull_requests() == package::PullRequests::Own)
+            .map(|(name, _)| name)
+            .collect())
     }
 
     /// What each of `pkgs` resolves to in `group`, in the order given.

@@ -1134,6 +1134,7 @@ mod tests {
             features: Some("all".into()),
             target: Some("t".into()),
             baseline: Some("main".into()),
+            pull_requests: None,
             paths: Some(vec!["book".into()]),
             coverage: None,
             cpu: None,

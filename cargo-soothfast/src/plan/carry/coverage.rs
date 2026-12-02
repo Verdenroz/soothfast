@@ -16,7 +16,7 @@ use crate::unmeasured::{self, Unmeasured};
 /// Every claim of the markdown files in `files`, or none when one cannot be
 /// read, since a claim unseen could be the one the baseline lacks. A claim
 /// that does not parse is left to the docs check, which fails it either way.
-pub(super) fn read(root: &Path, files: &BTreeMap<String, String>) -> Option<Vec<Claim>> {
+pub(in crate::plan) fn read(root: &Path, files: &BTreeMap<String, String>) -> Option<Vec<Claim>> {
     let mut all = Vec::new();
     for path in files.keys().filter(|f| f.ends_with(".md")) {
         let text = std::fs::read_to_string(root.join(path)).ok()?;
@@ -28,6 +28,16 @@ pub(super) fn read(root: &Path, files: &BTreeMap<String, String>) -> Option<Vec<
         );
     }
     Some(all)
+}
+
+/// Whether a claim reads an item under the crate name of `package`.
+pub(in crate::plan) fn names_package(package: &str, claims: &[Claim]) -> bool {
+    let krate = package.replace('-', "_");
+    claims.iter().any(|claim| {
+        std::iter::once(&claim.item)
+            .chain(claim.minus.iter().map(|m| &m.item))
+            .any(|item| invoke::id_pkg(item) == krate)
+    })
 }
 
 /// Whether the lane `lane`, whose stored baseline is `baseline`, accounts for
