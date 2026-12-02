@@ -6,9 +6,10 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::select::{Item, Side, State};
+use crate::config::Settings;
 use crate::invoke::{self, Build, CommonArgs, HostEnv, RustdocFeatures, Shard, Visibility};
 use crate::runcache::Runs;
-use crate::{benchexe, buildstamp, docs, spec_config, spec_gen};
+use crate::{benchexe, buildstamp, docs, gate, spec_config, spec_gen};
 
 pub(super) struct Tree {
     pub(super) wt: PathBuf,
@@ -19,6 +20,9 @@ pub(super) struct Tree {
 /// with `base`, from the merge-base's worktree.
 pub(super) struct Live<'a> {
     pub(super) common: &'a CommonArgs,
+    /// What each gated package resolves where the packages differ and
+    /// `common` has no value.
+    pub(super) settings: &'a BTreeMap<String, Settings>,
     pub(super) base: Option<Tree>,
     pub(super) base_sha: String,
     /// Where the entries this run needs are copied to, when asked.
@@ -37,6 +41,8 @@ pub(super) struct Memo {
     pub(super) rustdoc_keys: RefCell<BTreeMap<Item, Option<String>>>,
     /// The run files that cover a package's merge-base, when they do.
     pub(super) references: RefCell<BTreeMap<String, Option<Vec<PathBuf>>>>,
+    /// Whether each package's bench inputs are unchanged since the merge-base.
+    pub(super) unchanged: RefCell<BTreeMap<String, bool>>,
 }
 
 pub(super) struct Head {
@@ -46,11 +52,15 @@ pub(super) struct Head {
 
 impl Live<'_> {
     pub(super) fn one(&self, pkg: &str, target: Option<&str>) -> CommonArgs {
+        let own = self.settings.get(pkg);
         CommonArgs {
             pkg: Some(pkg.to_string()),
             target: target
                 .map(str::to_string)
-                .or_else(|| self.common.target.clone()),
+                .or_else(|| self.common.target.clone())
+                .or_else(|| own.and_then(|s| s.target.clone())),
+            features: (self.common.features.clone())
+                .or_else(|| own.and_then(|s| s.features.clone())),
             ..self.common.clone()
         }
     }
@@ -92,9 +102,15 @@ impl Live<'_> {
                 shard,
                 ..one.clone()
             };
-            Runs::new(&stamp, &common, env.clone())
-                .reusable_reference(self.reuse_base, &self.base_sha)
-                .map(|(path, _)| path)
+            let found = Runs::new(&stamp, &common, env.clone())
+                .reference_from(self.reuse_base, &self.base_sha)?;
+            if found.from != self.base_sha {
+                println!(
+                    "prebuild: {pkg}: reference from {}, inputs unchanged since",
+                    found.from
+                );
+            }
+            Some(found.path)
         };
         let legs: Vec<Option<Shard>> = match self.shards {
             0 | 1 => vec![None],
@@ -184,6 +200,28 @@ impl State for Live<'_> {
 
     fn reference_stored(&self, pkg: &str) -> bool {
         self.reference_files(pkg).is_some()
+    }
+
+    fn stage_reference(&self, pkg: &str) {
+        Live::stage_reference(self, pkg);
+    }
+
+    fn inputs_unchanged(&self, pkg: &str) -> bool {
+        if let Some(known) = self.memo.unchanged.borrow().get(pkg) {
+            return *known;
+        }
+        let unchanged = !self.base_sha.is_empty()
+            && gate::bench_inputs_unchanged(&self.one(pkg, None), &self.base_sha);
+        if unchanged {
+            println!(
+                "prebuild: {pkg}: bench inputs unchanged since the merge-base, no merge-base build"
+            );
+        }
+        self.memo
+            .unchanged
+            .borrow_mut()
+            .insert(pkg.to_string(), unchanged);
+        unchanged
     }
 
     fn generated_from(

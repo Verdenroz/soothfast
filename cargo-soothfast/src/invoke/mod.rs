@@ -13,6 +13,7 @@ mod root;
 mod run;
 mod rustdoc;
 mod rustdoc_batch;
+mod unify;
 mod worktree;
 
 pub use args::{CommonArgs, Shard};
@@ -20,7 +21,10 @@ pub use baseline::{
     SaveScope, baseline_path, id_pkg, load_baseline, load_baseline_in, save_baseline,
     save_baseline_in, write_baseline_in,
 };
-pub(crate) use bench::{Build, bench_artifact, bench_build_command, bench_toolchain};
+pub(crate) use bench::{
+    Build, bench_artifact, bench_artifact_in, bench_build_command, bench_toolchain,
+    joint_bench_command, messages_within,
+};
 pub use bench::{
     bench_executable, build_link_map, cargo_messages, listed_ids, prebuild_benches, run_bench,
     run_bench_dir, run_bench_in, run_bench_raw, run_discovery, run_discovery_in,
@@ -46,6 +50,7 @@ pub use rustdoc::{
     rustdoc_json_all, rustdoc_json_exactly, rustdoc_json_for, rustdoc_json_in, rustdoc_key_for,
 };
 pub use rustdoc_batch::warm_rustdoc;
+pub(crate) use unify::unified_features;
 pub use worktree::{
     forget_missing_worktree, sync_untracked_cargo_config, with_merge_base_worktree,
 };

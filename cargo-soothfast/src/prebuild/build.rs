@@ -111,22 +111,21 @@ fn side_of(step: &Step) -> Option<Side> {
 }
 
 /// Build the missing benches of each side in one cargo invocation, as the gate
-/// does; each package is built alone after, so a stored executable never
-/// depends on this pass. The missing aux crates' rustdoc is built together
-/// straight into the store, which their own steps then find.
+/// does, and keep each in the store, which the per-package steps then find.
+/// The missing aux crates' rustdoc is built together straight into the store,
+/// which their own steps then find.
 fn warm(steps: &[Step], live: &Live) {
     for side in [Side::Head, Side::Base] {
-        let missing: Vec<String> = steps
+        let missing: Vec<_> = steps
             .iter()
             .filter(|s| s.action == Action::Build && side_of(s) == Some(side))
-            .map(|s| s.item.pkg().to_string())
+            .map(|s| live.one(s.item.pkg(), None))
             .collect();
-        // `--features` names one package's features, so it skips this pass.
-        if !missing.is_empty() && live.common.features.is_none() {
+        if missing.len() > 1 {
             let (dir, target_dir) = live.tree(side);
             let label = format!("cargo bench build {side:?}");
             if let Err(e) = invoke::timed(&label, || {
-                invoke::prebuild_benches(&missing, live.common, dir, target_dir)
+                benchexe::build_together(&missing, dir, target_dir)
             }) {
                 eprintln!("prebuild: the joint build failed ({e}); building each alone");
             }

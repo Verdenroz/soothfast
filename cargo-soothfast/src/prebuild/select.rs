@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::PathBuf;
 
+use crate::config::Settings;
 use crate::invoke::RustdocFeatures;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -115,6 +116,9 @@ pub(super) struct SpecPackage {
 pub(super) struct Wanted {
     pub(super) lanes: BTreeSet<Lane>,
     pub(super) packages: Vec<String>,
+    /// The bench target and features each gated package resolves, where they
+    /// differ from `--bench` and `--features`.
+    pub(super) settings: BTreeMap<String, Settings>,
     pub(super) docs: Vec<String>,
     pub(super) spec: Vec<SpecPackage>,
     /// The `--features` `docs check` is given: `--docs-features`, never the
@@ -142,6 +146,11 @@ pub(super) trait State {
     /// Whether the run cache holds the merge-base run the gate would reuse
     /// for `pkg`.
     fn reference_stored(&self, pkg: &str) -> bool;
+    /// Whether the merge-base would build the same bench executable as HEAD
+    /// for `pkg`, which the gate then measures once.
+    fn inputs_unchanged(&self, pkg: &str) -> bool;
+    /// Hand the stored merge-base run of `pkg` to the gate job, if one is.
+    fn stage_reference(&self, pkg: &str);
     /// The workspace crates to document with `pkg`, or `None` when none of
     /// its specs is generated from the code.
     fn generated_from(
@@ -252,8 +261,9 @@ pub(super) fn select(wanted: &Wanted, state: &impl State) -> Vec<Step> {
         .collect()
 }
 
-/// The steps for the merge-base's tree. A package whose merge-base run is
-/// stored needs no executable of that side.
+/// The steps for the merge-base's tree. A package whose bench inputs are
+/// unchanged or whose merge-base run is stored needs no executable of that
+/// side.
 pub(super) fn select_base(wanted: &Wanted, state: &impl State) -> Vec<Step> {
     if !wanted.lanes.contains(&Lane::Bench) || wanted.against_ref.is_none() {
         return Vec::new();
@@ -266,7 +276,7 @@ pub(super) fn select_base(wanted: &Wanted, state: &impl State) -> Vec<Step> {
                 pkg: pkg.clone(),
                 side: Side::Base,
             };
-            if wanted.reuse_base && state.reference_stored(pkg) {
+            if state.inputs_unchanged(pkg) || (wanted.reuse_base && state.reference_stored(pkg)) {
                 return Step {
                     item,
                     action: Action::Covered,
@@ -275,6 +285,24 @@ pub(super) fn select_base(wanted: &Wanted, state: &impl State) -> Vec<Step> {
             step(item, state)
         })
         .collect()
+}
+
+/// Whether the merge-base side needs no build and no worktree: every package
+/// has unchanged inputs or a stored run. The stored runs of all packages are
+/// staged either way, since the gate job reads them.
+pub(super) fn base_skipped(wanted: &Wanted, state: &impl State) -> bool {
+    let mut needed = wanted
+        .packages
+        .iter()
+        .filter(|p| !state.inputs_unchanged(p));
+    let skipped = needed.all(|p| wanted.reuse_base && state.reference_stored(p));
+    if skipped {
+        wanted
+            .packages
+            .iter()
+            .for_each(|p| state.stage_reference(p));
+    }
+    skipped
 }
 
 #[derive(Debug, PartialEq)]
