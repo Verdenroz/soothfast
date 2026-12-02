@@ -174,7 +174,7 @@ fn inner(env: &CiEnv, opts: &Options) -> i32 {
         return crate::arg_err("ci spec --inner takes one -p");
     };
     let read = package(name).and_then(|pkg| {
-        let regen = (pkg.generates || pkg.sdk) && regen::bot_regenerates(env)?;
+        let regen = (pkg.generates || pkg.sdk) && regen::regenerated_after_landing(env)?;
         let root = invoke::workspace_root().map_err(|e| e.to_string())?;
         let enforce = Config::load(&root)?.enforces("spec")?;
         Ok((pkg, regen, enforce))
@@ -182,8 +182,9 @@ fn inner(env: &CiEnv, opts: &Options) -> i32 {
     match read {
         Ok((pkg, regen, enforce)) => {
             if regen {
+                let note = regen::landing_note(env);
                 for skipped in regenerated(&pkg) {
-                    println!("ci spec: {skipped} skipped, regenerated on the default branch");
+                    println!("ci spec: {skipped} skipped, {note}");
                 }
             }
             let steps = steps(&pkg, opts.against.as_deref(), regen);

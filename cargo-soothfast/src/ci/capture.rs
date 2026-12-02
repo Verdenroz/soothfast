@@ -93,9 +93,9 @@ pub(super) fn configured_at(root: &Path) -> Result<Vec<String>, String> {
 
 /// Entry point for `ci capture`.
 pub fn run(env: &CiEnv, args: &[String]) -> i32 {
-    match regen::bot_regenerates(env) {
+    match regen::regenerated_after_landing(env) {
         Ok(true) => {
-            println!("ci capture: skipped, regenerated on the default branch");
+            println!("ci capture: skipped, {}", regen::landing_note(env));
             return 0;
         }
         Ok(false) => {}

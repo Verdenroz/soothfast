@@ -153,6 +153,18 @@ impl CiEnv {
         };
         self.regen && on_default_branch
     }
+
+    /// Whether the bot regenerates this run's generated files before they
+    /// reach the default branch: any pull request, whatever its base, or a
+    /// push to the default branch, with regeneration on.
+    pub fn regenerated_after_landing(&self) -> bool {
+        let lands = match self.event {
+            Event::PullRequest => true,
+            Event::Push => self.default_branch,
+            Event::Other => false,
+        };
+        self.regen && lands
+    }
 }
 
 #[cfg(test)]
@@ -250,6 +262,38 @@ mod tests {
     }
 
     #[test]
+    fn a_stacked_pull_request_is_regenerated_after_landing_only() {
+        let pull = |payload: &str, regen: &str| {
+            let vars = vars(&[
+                ("GITHUB_EVENT_NAME", "pull_request"),
+                ("SOOTHFAST_REGEN", regen),
+            ]);
+            CiEnv::parse(&vars, Some(payload), &Flags::default())
+        };
+        let stacked = r#"{"pull_request": {"base": {"ref": "feature"}}, "repository": {"default_branch": "main"}}"#;
+        assert!(pull(stacked, "true").regenerated_after_landing());
+        assert!(!pull(stacked, "true").bot_regenerates());
+        assert!(pull(INTO_MAIN, "true").regenerated_after_landing());
+        assert!(!pull(stacked, "false").regenerated_after_landing());
+        assert!(!pull(INTO_MAIN, "").regenerated_after_landing());
+    }
+
+    #[test]
+    fn a_push_is_regenerated_after_landing_only_on_the_default_branch() {
+        let push = |git_ref: &str, regen: &str| {
+            let vars = vars(&[
+                ("GITHUB_EVENT_NAME", "push"),
+                ("GITHUB_REF", git_ref),
+                ("SOOTHFAST_REGEN", regen),
+            ]);
+            CiEnv::parse(&vars, Some(PUSH), &Flags::default()).regenerated_after_landing()
+        };
+        assert!(push("refs/heads/main", "true"));
+        assert!(!push("refs/heads/main", ""));
+        assert!(!push("refs/heads/release/0.6", "true"));
+    }
+
+    #[test]
     fn no_other_event_is_regenerated() {
         for event in ["workflow_dispatch", "schedule", "merge_group"] {
             let vars = vars(&[
@@ -260,6 +304,7 @@ mod tests {
             let env = CiEnv::parse(&vars, Some(INTO_MAIN), &Flags::default());
             assert!(env.regen && env.default_branch);
             assert!(!env.bot_regenerates(), "{event}");
+            assert!(!env.regenerated_after_landing(), "{event}");
         }
     }
 
