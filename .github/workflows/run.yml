@@ -289,10 +289,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: stable
+      # The registry only: rust-cache drops workspace members from a target, so
+      # the target is cached below, with source mtimes restored to match.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: bench
+          shared-key: bench-registry
+          cache-targets: "false"
           save-if: ${{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+      - id: target-cache
+        uses: ./.soothfast-action/action/target-cache
       - id: soothfast
         uses: ./.soothfast-action/action/install
       - id: prebuild
@@ -310,7 +315,8 @@ jobs:
         name: Check the target is not empty
         if: ${{ !cancelled() && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         run: ./.soothfast-action/action/clear-stores-if-no-target.sh
-      - name: Build again with the stores cleared
+      - id: again
+        name: Build again with the stores cleared
         if: steps.target.outputs.empty == 'true'
         continue-on-error: true
         uses: ./.soothfast-action
@@ -323,6 +329,26 @@ jobs:
           prebuild-shards: ${{ github.event_name == 'pull_request' && inputs.shard || 1 }}
           prebuild-stage: ${{ runner.temp }}/store
           bin-cache: "true"
+      # Save only when this build compiled something, so the stamp names the
+      # commit the units were built at.
+      - name: Check the target was rebuilt
+        id: rebuilt
+        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.prebuild.outcome == 'success' && (steps.again.outcome == 'success' || steps.again.outcome == 'skipped') }}
+        run: |
+          if [ -n "$(find target/release -name invoked.timestamp -newer "$RUNNER_TEMP/build-start" -print -quit)" ]; then
+            echo "rebuilt=true" >>"$GITHUB_OUTPUT"
+          fi
+      - name: Prune and stamp the bench target
+        if: steps.rebuilt.outputs.rebuilt == 'true'
+        run: |
+          rm -rf target/release/examples target/release/incremental
+          DIR=target/release STAMP="$RUNNER_TEMP/build-start" .soothfast-action/action/prune-target.sh
+          git rev-parse HEAD >target/release/.soothfast-base
+      - if: steps.rebuilt.outputs.rebuilt == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/release
+          key: ${{ steps.target-cache.outputs.prefix }}-${{ github.sha }}
       # After a failed build too: the gate then compiles for itself and reports the error.
       - name: Gate
         if: ${{ !cancelled() && env.GATES_HERE == 'true' }}
@@ -729,8 +755,11 @@ jobs:
       - if: steps.store.outputs.hit != 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: bench
+          shared-key: bench-registry
+          cache-targets: "false"
           save-if: "false"
+      - if: steps.store.outputs.hit != 'true'
+        uses: ./.soothfast-action/action/target-cache
       - id: soothfast
         uses: ./.soothfast-action/action/install
       # A tar keeps the executables' modes, which an artifact drops.
@@ -869,8 +898,11 @@ jobs:
       - if: steps.store.outputs.hit != 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: bench
+          shared-key: bench-registry
+          cache-targets: "false"
           save-if: "false"
+      - if: steps.store.outputs.hit != 'true'
+        uses: ./.soothfast-action/action/target-cache
       - id: soothfast
         uses: ./.soothfast-action/action/install
       # A tar keeps the executables' modes, which an artifact drops.
