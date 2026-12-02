@@ -718,7 +718,7 @@ paths = ["README.md", "docs/server"]
 
 | Group | Commands | Keys |
 | --- | --- | --- |
-| `gate` | `gate`, `measure`, `baseline`, `prebuild`, `trend append`, `buildcost` | `features`, `target`, `baseline`, `cpu` |
+| `gate` | `gate`, `measure`, `baseline`, `prebuild`, `trend append`, `buildcost` | `features`, `target`, `baseline`, `cpu`, `pull_requests` |
 | `docs` | `docs *`, `coverage`, `report`, `mcp` | `features`, `target`, `baseline`, `paths`, `coverage`, `coverage_min.DIMENSION` |
 | `spec` | `spec *`, `sdk *` | `features`, `target` |
 | `test` | `test` | `features` |
@@ -727,7 +727,9 @@ paths = ["README.md", "docs/server"]
 command builds, what `--bench` takes, and only a group table sets it.
 `baseline` is the baseline `--baseline` names. `cpu` is the CPU features
 callgrind hides, what `--cpu` takes; the `gate` group and the package table
-set it, and so does `[gate] cpu` repo-wide. `paths` replaces `[docs] paths`
+set it, and so does `[gate] cpu` repo-wide. `pull_requests` is `"closure"`, the
+default, or `"own"`, and only the `gate` group sets it; `plan` reads it (see
+[Carried lanes](ci.md#carried-lanes)). `paths` replaces `[docs] paths`
 as the PATHS `docs` commands scan when none are given. `coverage` is a whole
 percent from 0 to 100, the `--min` of `coverage docs` when the flag is absent;
 it is also a key of the repo-wide `[docs]` table. An older `cargo soothfast`

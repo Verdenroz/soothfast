@@ -1206,6 +1206,31 @@ base or default branch into a pull request, never from one pull request to
 another: a pull request restores only its own ref's passes, its base's and the
 default branch's, and where a key exists in both the base's copy wins.
 
+A package whose build is costly to redo can leave the pull request gate until
+its own files change. `pull_requests = "own"` under `[package.NAME.gate]`
+makes `plan` count a changed file against the package's lane only when it is
+one of the package's own files (its benches and any files its
+`[test.packages.NAME] files` claims included) or a build-wide one: `Cargo.lock`,
+the root `Cargo.toml`, `soothfast.toml`, the toolchain and `.cargo/` files, a
+`[ci] inputs` or `[test] inputs` match, and the calling workflow and the
+workflows and actions it uses. A change to a dependency alone leaves the
+package out of the gate: no bench build, no measurement, and the verdict shows
+it as `nothing-to-compare` with the reason. The default, `"closure"`, gates a
+change anywhere in the dependency closure.
+
+```toml ignore
+[package.server.gate]
+pull_requests = "own"
+```
+
+The setting applies to pull requests only. A default-branch push gates every
+package, so a regression a dependency change caused surfaces there, after the
+merge. The package is gated anyway when the pull request carries
+`soothfast:test-all`, when a markdown claim reads an item under the package's
+crate name, or when the claims cannot be read, since the docs check needs a
+measurement to evaluate a claim. Items the package alone owns have no
+measurement on a skipped run, and their in-source claims are not evaluated.
+
 Tests are not lanes: they keep their own stored passes.
 
 Every lane runs, and nothing is carried, when the run is a push or a
