@@ -7,7 +7,8 @@
 # Inputs: none. Output: empty=true|false.
 set -euo pipefail
 
-if compgen -G "${CARGO_TARGET_DIR:-target}/*/deps/*" >/dev/null; then
+target=${CARGO_TARGET_DIR:-target}
+if compgen -G "$target/*/deps/*" >/dev/null || compgen -G "$target/*/build/*/*/fingerprint" >/dev/null; then
   echo "empty=false" >>"$GITHUB_OUTPUT"
   exit 0
 fi
