@@ -1,13 +1,18 @@
 # Changelog
 
-## Unreleased (draft vs v0.14.0)
+## 0.14.1 - 2026-12-02
 
 <!-- soothfast:notes -->
-<!-- ### Overview -->
-<!-- What this release means for someone using it. One paragraph. -->
+### Overview
+A patch release for stacked pull requests. With bot regeneration on, the spec,
+SDK and captured-output checks already skipped pull requests into the default
+branch, since the bot regenerates those files after the merge. A pull request
+based on another branch, such as an upper layer of a stack, still ran them and
+failed on files the bot would regenerate once the stack landed. Those checks now
+skip any pull request when regeneration is on, and say why in the log.
 
-<!-- ### Upgrade notes -->
-<!-- What a consumer has to do. "Nothing" is a useful answer. -->
+### Upgrade notes
+Nothing. Bump the `uses:` pins and `soothfast_ref` together as usual.
 <!-- /soothfast:notes -->
 
 ### 🐛 Fixes
