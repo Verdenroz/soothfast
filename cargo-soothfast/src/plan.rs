@@ -21,6 +21,7 @@ use crate::test::project::{
 use crate::{docs, invoke};
 
 mod carry;
+mod own;
 use carry::{Carried, Recorded, Stamps};
 
 /// What the command line asked for beyond `--github`.
@@ -190,6 +191,8 @@ struct Plan {
     carried: Vec<Carried>,
     /// Every lane with a fingerprint, for a default-branch run to store.
     recorded: Vec<Recorded>,
+    /// The gate packages left out because only a dependency changed.
+    skipped: Vec<String>,
 }
 
 /// One project's tests, or one suite's, and whether the change reaches them.
@@ -211,7 +214,7 @@ fn build(
     pr: &PullRequest,
     capture_regenerated: bool,
 ) -> Result<Plan, String> {
-    let rust = root
+    let mut rust = root
         .join("Cargo.toml")
         .is_file()
         .then(|| init::rust_plan(root))
@@ -257,6 +260,12 @@ fn build(
         pins.runner = Some(ci.runs_on_json());
     }
     let landing = landing::detect(root, base, pr);
+    let skipped = match (&mut rust, &changed) {
+        (Some(rust), Some(touched)) if !landing && !labels.iter().any(|l| l == TEST_ALL_LABEL) => {
+            own::leave_out(root, &config, rust, docs, touched)?
+        }
+        _ => Vec::new(),
+    };
     let plan = Plan {
         rust,
         projects,
@@ -279,6 +288,7 @@ fn build(
         landing: false,
         carried: Vec::new(),
         recorded: Vec::new(),
+        skipped,
     };
     let mut plan = if landing { plan.without_lanes() } else { plan };
     plan.check_names()?;
@@ -528,7 +538,7 @@ impl Plan {
     /// A result file in `dir` for each test that needs no job.
     fn write_settled(&self, dir: &Path) -> Result<(), String> {
         let settled = self.settled();
-        if settled.is_empty() && self.carried.is_empty() {
+        if settled.is_empty() && self.carried.is_empty() && self.skipped.is_empty() {
             return Ok(());
         }
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -689,6 +699,7 @@ pub(in crate::plan) mod tests {
             landing: false,
             carried: Vec::new(),
             recorded: Vec::new(),
+            skipped: Vec::new(),
         }
     }
 

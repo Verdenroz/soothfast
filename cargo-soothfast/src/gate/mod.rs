@@ -17,7 +17,7 @@ mod rounds;
 #[cfg(test)]
 mod test_support;
 mod thresholds;
-mod unchanged;
+pub(crate) mod unchanged;
 pub(crate) use self::unchanged::{bench_inputs_unchanged, bench_inputs_untouched};
 mod walltime;
 

@@ -29,7 +29,7 @@ use crate::lanes::store::{Pass, Store, key};
 use crate::lanes::tool;
 use crate::runcache::hashed;
 use crate::test::project::Files;
-use crate::verdict::write_carried;
+use crate::verdict::{write_carried, write_skipped};
 
 /// The two facts about the toolchain and the tool that `plan` cannot see.
 pub(super) struct Stamps {
@@ -378,8 +378,16 @@ impl Plan {
             .collect()
     }
 
-    /// A result file in `dir` for each carried lane.
+    /// A result file in `dir` for each carried lane and each package left out
+    /// of the gate.
     pub(super) fn write_carried(&self, dir: &Path) -> Result<(), String> {
+        for package in &self.skipped {
+            let out = dir.join(format!("skipped-{package}.json"));
+            let reason = format!(
+                "only a dependency of {package} changed and its gate is set to `pull_requests = \"own\"`; the default branch gates it after merge, and its claims are not evaluated here"
+            );
+            write_skipped(package.clone(), "rust".into(), &reason, &out)?;
+        }
         for carried in &self.carried {
             for (name, kind) in &carried.shown {
                 let out = dir.join(format!("carried-{name}.json"));
@@ -507,7 +515,7 @@ fn base_lock_at(root: &Path, merge_base: Option<&str>) -> Option<Lock> {
     Lock::at(root, merge_base?).ok()
 }
 
-mod coverage;
+pub(super) mod coverage;
 
 #[cfg(test)]
 mod tests;

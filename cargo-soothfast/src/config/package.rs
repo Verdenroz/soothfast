@@ -52,10 +52,20 @@ impl Group {
             "cpu" => self == Group::Gate,
             "target" => self != Group::Test,
             "baseline" => matches!(self, Group::Gate | Group::Docs),
+            "pull_requests" => self == Group::Gate,
             "paths" | "coverage" => self == Group::Docs,
             _ => key.starts_with("coverage_min.") && self == Group::Docs,
         }
     }
+}
+
+/// Which pull-request changes make the gate build and measure a package.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PullRequests {
+    /// A change to the package or anything in its dependency closure.
+    Closure,
+    /// A change to the package's own files or to a build-wide file.
+    Own,
 }
 
 /// Defaults for what a command's flags would set. `None` leaves the flag's
@@ -71,6 +81,9 @@ pub struct Settings {
     pub cpu: Option<CpuMask>,
     /// The baseline a command compares against or saves to.
     pub baseline: Option<String>,
+    /// Which pull-request changes gate the package. Only the `gate` group
+    /// sets it, and only `plan` reads it, through [`PackageTable::pull_requests`].
+    pub pull_requests: Option<PullRequests>,
     /// The PATHS `docs` commands scan when none are given, in place of
     /// `[docs] paths`.
     pub paths: Option<Vec<String>>,
@@ -110,6 +123,7 @@ impl Settings {
             target,
             cpu,
             baseline,
+            pull_requests,
             paths,
             coverage,
             minimums,
@@ -119,6 +133,7 @@ impl Settings {
             ("target", *target != other.target),
             ("cpu", *cpu != other.cpu),
             ("baseline", *baseline != other.baseline),
+            ("pull_requests", *pull_requests != other.pull_requests),
             ("paths", *paths != other.paths),
             ("coverage", *coverage != other.coverage),
             ("coverage_min", *minimums != other.minimums),
@@ -135,6 +150,7 @@ impl Settings {
             target: self.target.or(lower.target),
             cpu: self.cpu.or(lower.cpu),
             baseline: self.baseline.or(lower.baseline),
+            pull_requests: self.pull_requests.or(lower.pull_requests),
             paths: self.paths.or(lower.paths),
             coverage: self.coverage.or(lower.coverage),
             minimums: lower.minimums.into_iter().chain(self.minimums).collect(),
@@ -150,13 +166,26 @@ pub struct PackageTable {
 }
 
 impl PackageTable {
-    /// The group's overrides over the package's own defaults.
+    /// The group's overrides over the package's own defaults. The pull-request
+    /// scope is not a flag default, so commands never see it.
     pub fn settings(&self, group: Group) -> Settings {
+        Settings {
+            pull_requests: None,
+            ..self
+                .groups
+                .get(&group)
+                .cloned()
+                .unwrap_or_default()
+                .or(self.base.clone())
+        }
+    }
+
+    /// Which pull-request changes gate the package.
+    pub fn pull_requests(&self) -> PullRequests {
         self.groups
-            .get(&group)
-            .cloned()
-            .unwrap_or_default()
-            .or(self.base.clone())
+            .get(&Group::Gate)
+            .and_then(|gate| gate.pull_requests)
+            .unwrap_or(PullRequests::Closure)
     }
 }
 
@@ -272,6 +301,13 @@ fn set(
         ("target", TomlValue::Str(s)) if group.is_some() => settings.target = Some(s),
         ("cpu", value) => settings.cpu = Some(super::gate::cpu_mask(value).map_err(|_| ())?),
         ("baseline", TomlValue::Str(s)) => settings.baseline = Some(s),
+        ("pull_requests", TomlValue::Str(s)) if group.is_some() => {
+            settings.pull_requests = Some(match s.as_str() {
+                "closure" => PullRequests::Closure,
+                "own" => PullRequests::Own,
+                _ => return Err(()),
+            })
+        }
         ("paths", TomlValue::StrArray(v)) => settings.paths = Some(v),
         _ => return Err(()),
     }
@@ -397,6 +433,20 @@ mod tests {
         );
         assert!(parse("[package.a.docs]\ncpu = \"portable\"\n").is_err());
         assert!(parse("[package.a]\ncpu = \"nonsense words\"\n").is_err());
+    }
+
+    #[test]
+    fn pull_requests_is_a_gate_group_key_commands_do_not_see() {
+        let tables = parse("[package.a.gate]\npull_requests = \"own\"\n").unwrap();
+        assert_eq!(tables["a"].pull_requests(), PullRequests::Own);
+        assert_eq!(tables["a"].settings(Group::Gate), Settings::default());
+        assert_eq!(
+            parse("[package.b.gate]\nfeatures = \"x\"\n").unwrap()["b"].pull_requests(),
+            PullRequests::Closure
+        );
+        assert!(parse("[package.a]\npull_requests = \"own\"\n").is_err());
+        assert!(parse("[package.a.docs]\npull_requests = \"own\"\n").is_err());
+        assert!(parse("[package.a.gate]\npull_requests = \"some\"\n").is_err());
     }
 
     #[test]

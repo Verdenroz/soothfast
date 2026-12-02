@@ -341,6 +341,29 @@ pub(crate) fn write_carried(
     store(&rec, out)
 }
 
+/// Writes to `out` the record of a gate lane the plan left out for lack of a
+/// change to read, with the reason it shows.
+pub(crate) fn write_skipped(
+    name: String,
+    kind: String,
+    reason: &str,
+    out: &Path,
+) -> Result<(), String> {
+    let rec = Record {
+        name,
+        kind,
+        verdict: Verdict::NothingToCompare,
+        tail: format!("skipped: {reason}"),
+        reuse: None,
+        seconds: 0,
+        flaky: false,
+        unevaluated: false,
+        carried: None,
+        coverage: Vec::new(),
+    };
+    store(&rec, out)
+}
+
 fn store(rec: &Record, out: &Path) -> Result<(), String> {
     if let Some(dir) = out.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;

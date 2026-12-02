@@ -77,17 +77,23 @@ fn leaves_binary_alone(
     touched.iter().all(|file| {
         !build_wide(file)
             && !inputs.reads(lane, file)
-            && ((file.starts_with(".github/")
-                && !file.starts_with(".github/actions/")
-                && workflows.is_some_and(|w| !w.contains(file)))
+            && (unused_workflow(file, workflows)
                 || is_scratch(Path::new(file))
                 || matches!(reach(pkgs, test, file), Scope::Package(_)))
     })
 }
 
+/// Whether `file` is a workflow the calling run does not use. `workflows`
+/// holds what the calling workflow runs, none when that is unknown.
+pub(crate) fn unused_workflow(file: &str, workflows: Option<&BTreeSet<String>>) -> bool {
+    file.starts_with(".github/")
+        && !file.starts_with(".github/actions/")
+        && workflows.is_some_and(|w| !w.contains(file))
+}
+
 /// Files that shape every build: the lock, the workspace manifest and
 /// profiles, the toolchain and cargo config, and the gate's own settings.
-fn build_wide(file: &str) -> bool {
+pub(crate) fn build_wide(file: &str) -> bool {
     file == LOCK_FILE
         || [
             "Cargo.toml",
@@ -101,12 +107,12 @@ fn build_wide(file: &str) -> bool {
 
 /// The workflow file that called this run, as `GITHUB_WORKFLOW_REF` names it.
 /// It sets the gate's inputs, features and soothfast version.
-fn calling_workflow() -> Option<String> {
+pub(crate) fn calling_workflow() -> Option<String> {
     workflow_path(&std::env::var("GITHUB_WORKFLOW_REF").ok()?)
 }
 
 /// The calling workflow and every local workflow it uses, transitively.
-fn workflow_closure(root: &Path, caller: &str) -> Option<BTreeSet<String>> {
+pub(crate) fn workflow_closure(root: &Path, caller: &str) -> Option<BTreeSet<String>> {
     let mut seen = BTreeSet::new();
     let mut queue = vec![caller.to_string()];
     while let Some(path) = queue.pop() {
