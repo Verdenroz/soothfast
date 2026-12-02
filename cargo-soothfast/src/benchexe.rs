@@ -348,6 +348,46 @@ pub fn executable(
     exe
 }
 
+/// Build the executables of `commons` that the store lacks in one cargo
+/// invocation and keep each, so the per-package lookups after it hit the
+/// store. A package whose build cannot be keyed is left to its own build.
+pub fn build_together(
+    commons: &[CommonArgs],
+    dir: Option<&Path>,
+    target_dir: Option<&Path>,
+) -> std::io::Result<()> {
+    let missing: Vec<(CommonArgs, Arc<Plan>)> = commons
+        .iter()
+        .filter_map(|common| {
+            let plan = plan(common, dir, target_dir, Build::Measure)?;
+            plan.load().is_none().then(|| (common.clone(), plan))
+        })
+        .collect();
+    if missing.len() < 2 {
+        return Ok(());
+    }
+    let joined: Vec<CommonArgs> = missing.iter().map(|(common, _)| common.clone()).collect();
+    let started = SystemTime::now();
+    let out = invoke::joint_bench_command(&joined, dir, target_dir)?.output()?;
+    if !out.status.success() {
+        return Err(std::io::Error::other(format!(
+            "cargo bench --no-run exited {}",
+            out.status
+        )));
+    }
+    for (common, plan) in &missing {
+        let target = common.target.as_deref().unwrap_or("soothfast");
+        if let Some(exe) = invoke::bench_artifact_in(
+            &out.stdout,
+            target,
+            plan.crate_dirs.first().map(PathBuf::as_path),
+        ) {
+            plan.keep(&out.stdout, &exe, started);
+        }
+    }
+    Ok(())
+}
+
 /// Say once per process why `pkg`'s executable is not kept.
 fn note_once(pkg: &str, why: &str) {
     static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -500,6 +540,104 @@ mod tests {
         let built = build_bench(&repo, exits, "b").unwrap();
         let status = Command::new(&built.exe).status().unwrap();
         assert_eq!(status.code(), Some(3));
+    }
+
+    fn two_packages(repo: &Repo) {
+        repo.write(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"fq\", \"srv\"]\nresolver = \"2\"\n",
+        );
+        repo.write(
+            "fq/Cargo.toml",
+            "[package]\nname = \"fq\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+             [features]\ngate = []\n\n[[bench]]\nname = \"soothfast\"\nharness = false\n",
+        );
+        repo.write("fq/src/lib.rs", "");
+        repo.write("fq/benches/soothfast.rs", "fn main() {}\n");
+        repo.write(
+            "srv/Cargo.toml",
+            "[package]\nname = \"srv\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+             [dependencies]\nfq = { path = \"../fq\" }\n\n\
+             [[bench]]\nname = \"services\"\nharness = false\n",
+        );
+        repo.write("srv/src/lib.rs", "");
+        repo.write("srv/benches/services.rs", "fn main() {}\n");
+    }
+
+    fn member(pkg: &str, target: &str, features: Option<&str>) -> CommonArgs {
+        CommonArgs {
+            pkg: Some(pkg.into()),
+            target: Some(target.into()),
+            features: features.map(Into::into),
+            ..CommonArgs::default()
+        }
+    }
+
+    #[test]
+    fn one_joint_invocation_yields_each_packages_own_executable() {
+        let repo = Repo::new("joint");
+        two_packages(&repo);
+        let commons = [
+            member("fq", "soothfast", Some("gate")),
+            member("srv", "services", None),
+        ];
+        let target = repo.0.join("target");
+        let mut cmd = invoke::joint_bench_command(&commons, Some(&repo.0), Some(&target)).unwrap();
+        for var in ["CARGO_BUILD_TARGET", "RUSTFLAGS", "RUSTC_WRAPPER"] {
+            cmd.env_remove(var);
+        }
+        let args: Vec<_> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            args.windows(2).any(|w| w == ["--features", "fq/gate"]),
+            "{args:?}"
+        );
+        let out = cmd.stderr(Stdio::null()).output().unwrap();
+        assert!(out.status.success());
+        let exes: Vec<_> = commons
+            .iter()
+            .map(|c| {
+                let dir = repo.0.join(c.pkg.as_deref().unwrap());
+                invoke::bench_artifact_in(&out.stdout, c.target.as_deref().unwrap(), Some(&dir))
+                    .unwrap()
+            })
+            .collect();
+        assert_ne!(exes[0], exes[1]);
+        assert!(exes.iter().all(|exe| exe.is_file()));
+    }
+
+    #[test]
+    fn a_feature_naming_a_dependency_cannot_be_qualified_for_a_joint_build() {
+        let repo = Repo::new("joint-dep-feature");
+        two_packages(&repo);
+        let commons = [
+            member("fq", "soothfast", Some("serde/std")),
+            member("srv", "services", None),
+        ];
+        let err = invoke::joint_bench_command(&commons, Some(&repo.0), None).err();
+        assert!(err.is_some_and(|e| e.to_string().contains("serde/std")));
+    }
+
+    #[test]
+    fn an_artifact_is_taken_from_the_package_whose_source_it_names() {
+        let message = |dir: &str, exe: &str| {
+            json!({
+                "reason": "compiler-artifact",
+                "target": {"name": "soothfast", "kind": ["bench"], "src_path": format!("{dir}/benches/soothfast.rs")},
+                "executable": exe,
+            })
+            .to_string()
+        };
+        let stdout = format!(
+            "{}\n{}\n",
+            message("/w/a", "/t/a-1"),
+            message("/w/b", "/t/b-2")
+        );
+        let found =
+            invoke::bench_artifact_in(stdout.as_bytes(), "soothfast", Some(Path::new("/w/b")));
+        assert_eq!(found, Some(PathBuf::from("/t/b-2")));
     }
 
     fn plan(repo: &Repo, store: PathBuf) -> Plan {

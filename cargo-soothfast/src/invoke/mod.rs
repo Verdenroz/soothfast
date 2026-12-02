@@ -20,7 +20,10 @@ pub use baseline::{
     SaveScope, baseline_path, id_pkg, load_baseline, load_baseline_in, save_baseline,
     save_baseline_in, write_baseline_in,
 };
-pub(crate) use bench::{Build, bench_artifact, bench_build_command, bench_toolchain};
+pub(crate) use bench::{
+    Build, bench_artifact, bench_artifact_in, bench_build_command, bench_toolchain,
+    joint_bench_command,
+};
 pub use bench::{
     bench_executable, build_link_map, cargo_messages, listed_ids, prebuild_benches, run_bench,
     run_bench_dir, run_bench_in, run_bench_raw, run_discovery, run_discovery_in,

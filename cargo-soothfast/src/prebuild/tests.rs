@@ -7,6 +7,7 @@ use super::select::{
 };
 use super::stage::stage_entry;
 use super::*;
+use crate::config::Settings;
 use crate::invoke::{CommonArgs, RustdocFeatures};
 
 #[derive(Default)]
@@ -82,6 +83,7 @@ fn wanted() -> Wanted {
     Wanted {
         lanes: BTreeSet::from([Lane::Bench, Lane::Routes, Lane::Rustdoc]),
         packages: vec!["core".into(), "server".into()],
+        settings: BTreeMap::new(),
         docs: vec!["core".into()],
         spec: vec![SpecPackage {
             pkg: "server".into(),
@@ -556,6 +558,7 @@ fn a_docs_package_is_keyed_as_docs_check_looks_it_up() {
     let memo = Memo::default();
     let live = Live {
         common: &common,
+        settings: &BTreeMap::new(),
         base: None,
         base_sha: String::new(),
         stage: None,
@@ -680,5 +683,46 @@ fn a_spec_package_names_its_target_and_takes_the_features_flag() {
             ("a", "routes", Some("full")),
             ("b", "soothfast", Some("full"))
         ]
+    );
+}
+
+#[test]
+fn each_package_is_built_with_its_own_target_and_features_when_the_packages_differ() {
+    let settings = BTreeMap::from([
+        (
+            "core".to_string(),
+            Settings {
+                features: Some("bench-gate".into()),
+                ..Settings::default()
+            },
+        ),
+        (
+            "server".to_string(),
+            Settings {
+                target: Some("services".into()),
+                ..Settings::default()
+            },
+        ),
+    ]);
+    let common = CommonArgs::default();
+    let memo = Memo::default();
+    let live = Live {
+        common: &common,
+        settings: &settings,
+        base: None,
+        base_sha: String::new(),
+        stage: None,
+        shards: 1,
+        reuse_base: true,
+        memo: &memo,
+    };
+    let (core, server) = (live.one("core", None), live.one("server", None));
+    assert_eq!(
+        (core.target, core.features),
+        (None, Some("bench-gate".into()))
+    );
+    assert_eq!(
+        (server.target, server.features),
+        (Some("services".into()), None)
     );
 }

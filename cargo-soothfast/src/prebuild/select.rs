@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::PathBuf;
 
+use crate::config::Settings;
 use crate::invoke::RustdocFeatures;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -115,6 +116,9 @@ pub(super) struct SpecPackage {
 pub(super) struct Wanted {
     pub(super) lanes: BTreeSet<Lane>,
     pub(super) packages: Vec<String>,
+    /// The bench target and features each gated package resolves, where they
+    /// differ from `--bench` and `--features`.
+    pub(super) settings: BTreeMap<String, Settings>,
     pub(super) docs: Vec<String>,
     pub(super) spec: Vec<SpecPackage>,
     /// The `--features` `docs check` is given: `--docs-features`, never the

@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::select::{Item, Side, State};
+use crate::config::Settings;
 use crate::invoke::{self, Build, CommonArgs, HostEnv, RustdocFeatures, Shard, Visibility};
 use crate::runcache::Runs;
 use crate::{benchexe, buildstamp, docs, spec_config, spec_gen};
@@ -19,6 +20,9 @@ pub(super) struct Tree {
 /// with `base`, from the merge-base's worktree.
 pub(super) struct Live<'a> {
     pub(super) common: &'a CommonArgs,
+    /// What each gated package resolves where the packages differ and
+    /// `common` has no value.
+    pub(super) settings: &'a BTreeMap<String, Settings>,
     pub(super) base: Option<Tree>,
     pub(super) base_sha: String,
     /// Where the entries this run needs are copied to, when asked.
@@ -46,11 +50,15 @@ pub(super) struct Head {
 
 impl Live<'_> {
     pub(super) fn one(&self, pkg: &str, target: Option<&str>) -> CommonArgs {
+        let own = self.settings.get(pkg);
         CommonArgs {
             pkg: Some(pkg.to_string()),
             target: target
                 .map(str::to_string)
-                .or_else(|| self.common.target.clone()),
+                .or_else(|| self.common.target.clone())
+                .or_else(|| own.and_then(|s| s.target.clone())),
+            features: (self.common.features.clone())
+                .or_else(|| own.and_then(|s| s.features.clone())),
             ..self.common.clone()
         }
     }

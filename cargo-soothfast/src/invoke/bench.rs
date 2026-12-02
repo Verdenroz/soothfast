@@ -49,6 +49,28 @@ fn cargo_command(
     build: Build,
     pkgs: &[&str],
 ) -> io::Result<Command> {
+    let mut cmd = cargo_prefix(verb, common, dir, target_dir, build)?;
+    for p in pkgs {
+        cmd.args(["-p", p]);
+    }
+    // Cargo-level flag: must precede the `--` separating runner args.
+    if let Some(f) = common.bench_features(dir).map_err(io::Error::other)? {
+        cmd.args(["--features", &f]);
+    }
+    let target = common.target.as_deref().unwrap_or("soothfast");
+    cmd.args(["--bench", target]);
+    Ok(cmd)
+}
+
+/// Everything of a `cargo <verb>` call that does not name packages, features
+/// or bench targets.
+fn cargo_prefix(
+    verb: &str,
+    common: &CommonArgs,
+    dir: Option<&Path>,
+    target_dir: Option<&Path>,
+    build: Build,
+) -> io::Result<Command> {
     let mut cmd = Command::new("cargo");
     if let Some(toolchain) = bench_toolchain() {
         cmd.arg(format!("+{toolchain}"));
@@ -74,18 +96,57 @@ fn cargo_command(
     if let Build::Discover = build {
         cmd.args(["--profile", "dev"]);
     }
-    for p in pkgs {
-        cmd.args(["-p", p]);
-    }
-    // Cargo-level flag: must precede the `--` separating runner args.
-    if let Some(f) = common.bench_features(dir).map_err(io::Error::other)? {
-        cmd.args(["--features", &f]);
-    }
-    let target = common.target.as_deref().unwrap_or("soothfast");
-    cmd.args(["--bench", target]);
     if let Some(d) = dir {
         cmd.current_dir(d);
     }
+    Ok(cmd)
+}
+
+/// `cargo bench --no-run` over several packages, each built with its own
+/// bench target and features, so one invocation shares their dependency
+/// graph. Settings other than those come from the first.
+pub(crate) fn joint_bench_command(
+    commons: &[CommonArgs],
+    dir: Option<&Path>,
+    target_dir: Option<&Path>,
+) -> io::Result<Command> {
+    let first = commons
+        .first()
+        .ok_or_else(|| io::Error::other("no packages"))?;
+    let mut cmd = cargo_prefix("bench", first, dir, target_dir, Build::Measure)?;
+    let mut features = Vec::new();
+    let mut targets: Vec<&str> = Vec::new();
+    for common in commons {
+        let pkg = common.pkg.as_deref().unwrap_or_default();
+        cmd.args(["-p", pkg]);
+        for feature in common
+            .bench_features(dir)
+            .map_err(io::Error::other)?
+            .iter()
+            .flat_map(|f| f.split([',', ' ']))
+            .filter(|f| !f.is_empty())
+        {
+            if feature.contains('/') {
+                return Err(io::Error::other(format!(
+                    "feature {feature} of {pkg} cannot be qualified for a joint build"
+                )));
+            }
+            features.push(format!("{pkg}/{feature}"));
+        }
+        let target = common.target.as_deref().unwrap_or("soothfast");
+        if !targets.contains(&target) {
+            targets.push(target);
+        }
+    }
+    if !features.is_empty() {
+        cmd.args(["--features", &features.join(",")]);
+    }
+    for target in targets {
+        cmd.args(["--bench", target]);
+    }
+    cmd.args(["--no-run", "--message-format=json-render-diagnostics"]);
+    cmd.stdout(Stdio::piped());
+    cmd.stderr(Stdio::inherit());
     Ok(cmd)
 }
 
@@ -114,6 +175,17 @@ pub fn build_link_map(
 /// The executable cargo's `--message-format=json` output names for the bench
 /// target `target`.
 pub(crate) fn bench_artifact(stdout: &[u8], target: &str) -> Option<PathBuf> {
+    bench_artifact_in(stdout, target, None)
+}
+
+/// [`bench_artifact`] for the bench target whose source lies under
+/// `package_dir`, since a build of several packages can name one target of
+/// the same name for each.
+pub(crate) fn bench_artifact_in(
+    stdout: &[u8],
+    target: &str,
+    package_dir: Option<&Path>,
+) -> Option<PathBuf> {
     cargo_messages(stdout)
         .filter(|m| m["reason"] == "compiler-artifact")
         .filter(|m| m["target"]["name"] == target)
@@ -123,6 +195,13 @@ pub(crate) fn bench_artifact(stdout: &[u8], target: &str) -> Option<PathBuf> {
                 .into_iter()
                 .flatten()
                 .any(|k| k == "bench")
+        })
+        .filter(|m| {
+            package_dir.is_none_or(|dir| {
+                m["target"]["src_path"]
+                    .as_str()
+                    .is_some_and(|src| Path::new(src).starts_with(dir))
+            })
         })
         .find_map(|m| m["executable"].as_str().map(PathBuf::from))
 }

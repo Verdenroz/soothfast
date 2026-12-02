@@ -49,6 +49,7 @@ pub fn run(args: &[String]) -> i32 {
         .unwrap_or_default();
     let live = Live {
         common: &common,
+        settings: &wanted.settings,
         base: None,
         base_sha: base_sha.clone(),
         stage: wanted.stage.as_deref(),
@@ -115,12 +116,15 @@ fn base_side(head: &Live, wanted: &Wanted, refname: &str) -> Result<Vec<(Step, O
             .collect());
     }
     let target = invoke::worktree_target_dir().map_err(|e| e.to_string())?;
-    let bench = head.common.target.as_deref().unwrap_or("soothfast");
     invoke::with_merge_base_worktree(refname, |wt| {
         let packages = wanted
             .packages
             .iter()
-            .filter(|p| workspace::has_bench_target(p, bench, Some(wt)).unwrap_or(false))
+            .filter(|p| {
+                let one = head.one(p, None);
+                let bench = one.target.as_deref().unwrap_or("soothfast");
+                workspace::has_bench_target(p, bench, Some(wt)).unwrap_or(false)
+            })
             .cloned()
             .collect();
         invoke::sync_untracked_cargo_config(wt)?;
@@ -128,6 +132,7 @@ fn base_side(head: &Live, wanted: &Wanted, refname: &str) -> Result<Vec<(Step, O
         seed::seed_worktree(wt, &target);
         let live = Live {
             common: head.common,
+            settings: head.settings,
             base: Some(Tree {
                 wt: wt.to_path_buf(),
                 target,
