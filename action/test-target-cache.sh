@@ -92,6 +92,10 @@ ghost=$CARGO_TARGET_DIR/release/build/ghost/0000000000000000
 mkdir -p "$ghost/fingerprint"
 echo x >"$ghost/fingerprint/lib-ghost"
 touch -d 2000-01-01 "$ghost/fingerprint/lib-ghost"
+tar -C "$work" -cf "$work/target.tar" target
+rm -rf "$CARGO_TARGET_DIR"
+tar -C "$work" -xf "$work/target.tar"
+DIR=$CARGO_TARGET_DIR/release "$here/reset-atimes.sh"
 touch "$work/stamp"
 sleep 1
 checkout "$later"

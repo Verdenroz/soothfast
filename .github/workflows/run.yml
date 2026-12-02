@@ -310,6 +310,7 @@ jobs:
       - name: Restore source mtimes
         run: |
           BASE=$(cat target/release/.soothfast-base 2>/dev/null || true) .soothfast-action/action/restore-mtimes.sh
+          if [ -d target/release ]; then DIR=target/release .soothfast-action/action/reset-atimes.sh; fi
           touch "$RUNNER_TEMP/build-start"
       - id: soothfast
         uses: ./.soothfast-action/action/install
