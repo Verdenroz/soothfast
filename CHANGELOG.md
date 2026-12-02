@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased (draft vs v0.14.0)
+
+<!-- soothfast:notes -->
+<!-- ### Overview -->
+<!-- What this release means for someone using it. One paragraph. -->
+
+<!-- ### Upgrade notes -->
+<!-- What a consumer has to do. "Nothing" is a useful answer. -->
+<!-- /soothfast:notes -->
+
+### 🐛 Fixes
+
+- Skip generated-file checks on stacked PRs (#598)
+
+
 ## 0.14.0 - 2026-12-02
 
 <!-- soothfast:notes -->
