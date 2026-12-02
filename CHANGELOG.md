@@ -10,8 +10,13 @@
 <!-- What a consumer has to do. "Nothing" is a useful answer. -->
 <!-- /soothfast:notes -->
 
+### ✨ Features
+
+- Gate a package on pull requests by own files (#594)
+
 ### ⚡ Performance
 
+- Reuse compiled workspace members across CI runs (#593)
 - One prebuild build per side, skip unchanged bases (#592)
 
 
