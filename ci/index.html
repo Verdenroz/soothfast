@@ -1329,6 +1329,9 @@ package records a <code>check</code> verdict named <code>capture-PKG</code>. Wit
 and records nothing. With the <code>bot</code> input on, a pull request into the default
 branch and a push to it plan no capture check, and <code>ci capture</code> run there
 passes with a line saying the output is regenerated on the default branch.
+A pull request into another branch, such as a stacked one, still plans the
+check, but <code>ci capture</code> passes it the same way, with a line saying the output
+is regenerated once the stack lands on the default branch.
 Every other run, a repository without the bot, and a workspace with no
 <code>soothfast</code> bench target keep the check, as with <code>ci spec</code>.
 <code>ci site</code> builds the docs site with <code>docs build --out DIR</code>, where DIR is

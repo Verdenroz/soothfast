@@ -450,8 +450,9 @@ is invisible and a real edit is named at the field it happened to.</p>
 <p><code>spec gen --check</code> is the companion staleness gate: it fails when
 regenerating would change a committed file, so the bot's output can never
 silently diverge from the code. With the bot on, <code>ci spec</code> leaves it (and
-<code>sdk gen --check</code>) out of a pull request into the default branch and a push
-to it, where the push's regeneration rewrites those files, and keeps
+<code>sdk gen --check</code>) out of every pull request, stacked ones included, and a
+push to the default branch, where the regeneration rewrites those files
+before they land, and keeps
 <code>spec gate</code> and <code>spec check</code>. Every other run still checks, and so does a
 repository without the bot.</p>
 <h3 id="findings-in-ci">Findings in CI<a class="anchor" href="#findings-in-ci" aria-label="Link to this section">#</a></h3>
