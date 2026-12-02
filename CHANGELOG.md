@@ -25,12 +25,12 @@ Actions cache budget. `pull_requests = "own"` is opt-in.
 
 ### ✨ Features
 
-- gate: Gate a package on pull requests by own files (#594)
+- Gate a package on pull requests by own files (#594)
 
 ### ⚡ Performance
 
-- One prebuild build per side, skip unchanged bases (#592)
 - Reuse compiled workspace members across CI runs (#593)
+- One prebuild build per side, skip unchanged bases (#592)
 
 
 ## 0.13.2 - 2026-12-01
