@@ -25,6 +25,26 @@ pub(super) fn bot_regenerates(env: &CiEnv) -> Result<bool, String> {
     Ok(!workspace::bench_crates("soothfast", Some(&root))?.is_empty())
 }
 
+/// Whether the bot regenerates the generated files of the run `env`
+/// describes before they reach the default branch, as `bot_regenerates` does
+/// for the default branch itself.
+pub(super) fn regenerated_after_landing(env: &CiEnv) -> Result<bool, String> {
+    if !env.regenerated_after_landing() {
+        return Ok(false);
+    }
+    let root = invoke::workspace_root().map_err(|e| e.to_string())?;
+    Ok(!workspace::bench_crates("soothfast", Some(&root))?.is_empty())
+}
+
+/// Where the bot regenerates what a skipped check compares.
+pub(super) fn landing_note(env: &CiEnv) -> &'static str {
+    if env.into_default_branch || env.event != Event::PullRequest {
+        "regenerated on the default branch"
+    } else {
+        "regenerated once the stack lands on the default branch"
+    }
+}
+
 /// What the repo configures for regeneration.
 #[derive(Debug, Default, PartialEq)]
 struct Inputs {

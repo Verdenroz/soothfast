@@ -399,8 +399,9 @@ is invisible and a real edit is named at the field it happened to.
 `spec gen --check` is the companion staleness gate: it fails when
 regenerating would change a committed file, so the bot's output can never
 silently diverge from the code. With the bot on, `ci spec` leaves it (and
-`sdk gen --check`) out of a pull request into the default branch and a push
-to it, where the push's regeneration rewrites those files, and keeps
+`sdk gen --check`) out of every pull request, stacked ones included, and a
+push to the default branch, where the regeneration rewrites those files
+before they land, and keeps
 `spec gate` and `spec check`. Every other run still checks, and so does a
 repository without the bot.
 
