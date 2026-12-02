@@ -17,6 +17,13 @@ runs:
       shell: bash
       run: |
         echo "prefix=soothfast-target-bench-${RUNNER_OS}-${RUNNER_ARCH}-$(rustc -vV | sed -n 's/^commit-hash: //p')" >>"$GITHUB_OUTPUT"
+    - name: Check the target dir
+      shell: bash
+      run: |
+        dir=$(cargo metadata --format-version 1 --no-deps | jq -r .target_directory)
+        if [ "$dir" != "$PWD/target" ]; then
+          echo "::warning::target dir is $dir, not $PWD/target: the bench target is not cached"
+        fi
     - name: Restore the bench target
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
