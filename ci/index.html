@@ -1088,6 +1088,26 @@ an input of every Rust lane unless <code>[test] ignore</code> lists it, so list 
 base or default branch into a pull request, never from one pull request to
 another: a pull request restores only its own ref's passes, its base's and the
 default branch's, and where a key exists in both the base's copy wins.</p>
+<p>A package whose build is costly to redo can leave the pull request gate until
+its own files change. <code>pull_requests = &quot;own&quot;</code> under <code>[package.NAME.gate]</code>
+makes <code>plan</code> count a changed file against the package's lane only when it is
+one of the package's own files (its benches and any files its
+<code>[test.packages.NAME] files</code> claims included) or a build-wide one: <code>Cargo.lock</code>,
+the root <code>Cargo.toml</code>, <code>soothfast.toml</code>, the toolchain and <code>.cargo/</code> files, a
+<code>[ci] inputs</code> or <code>[test] inputs</code> match, and the calling workflow and the
+workflows and actions it uses. A change to a dependency alone leaves the
+package out of the gate: no bench build, no measurement, and the verdict shows
+it as <code>nothing-to-compare</code> with the reason. The default, <code>&quot;closure&quot;</code>, gates a
+change anywhere in the dependency closure.</p>
+<figure class="code"><figcaption class="code-bar"><span class="code-lang">toml · ignore</span><button class="code-copy" type="button" data-copy>Copy</button></figcaption><pre><code><span class="tok-kw">[package.server.gate]</span>
+<span class="tok-ty">pull_requests </span>=<span class="tok-str"> &quot;own&quot;</span></code></pre></figure>
+<p>The setting applies to pull requests only. A default-branch push gates every
+package, so a regression a dependency change caused surfaces there, after the
+merge. The package is gated anyway when the pull request carries
+<code>soothfast:test-all</code>, when a markdown claim reads an item under the package's
+crate name, or when the claims cannot be read, since the docs check needs a
+measurement to evaluate a claim. Items the package alone owns have no
+measurement on a skipped run, and their in-source claims are not evaluated.</p>
 <p>Tests are not lanes: they keep their own stored passes.</p>
 <p>Every lane runs, and nothing is carried, when the run is a push or a
 bot landing, when the pull request carries <code>soothfast:test-all</code>, when the

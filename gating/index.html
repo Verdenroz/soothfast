@@ -684,7 +684,7 @@ those once. <code>[package.NAME.GROUP]</code> overrides it for one group of comm
 <div class="tablewrap"><table>
 <thead><tr><th>Group</th><th>Commands</th><th>Keys</th></tr></thead>
 <tbody>
-<tr><td><code>gate</code></td><td><code>gate</code>, <code>measure</code>, <code>baseline</code>, <code>prebuild</code>, <code>trend append</code>, <code>buildcost</code></td><td><code>features</code>, <code>target</code>, <code>baseline</code>, <code>cpu</code></td></tr>
+<tr><td><code>gate</code></td><td><code>gate</code>, <code>measure</code>, <code>baseline</code>, <code>prebuild</code>, <code>trend append</code>, <code>buildcost</code></td><td><code>features</code>, <code>target</code>, <code>baseline</code>, <code>cpu</code>, <code>pull_requests</code></td></tr>
 <tr><td><code>docs</code></td><td><code>docs *</code>, <code>coverage</code>, <code>report</code>, <code>mcp</code></td><td><code>features</code>, <code>target</code>, <code>baseline</code>, <code>paths</code>, <code>coverage</code>, <code>coverage_min.DIMENSION</code></td></tr>
 <tr><td><code>spec</code></td><td><code>spec *</code>, <code>sdk *</code></td><td><code>features</code>, <code>target</code></td></tr>
 <tr><td><code>test</code></td><td><code>test</code></td><td><code>features</code></td></tr>
@@ -694,7 +694,9 @@ those once. <code>[package.NAME.GROUP]</code> overrides it for one group of comm
 command builds, what <code>--bench</code> takes, and only a group table sets it.
 <code>baseline</code> is the baseline <code>--baseline</code> names. <code>cpu</code> is the CPU features
 callgrind hides, what <code>--cpu</code> takes; the <code>gate</code> group and the package table
-set it, and so does <code>[gate] cpu</code> repo-wide. <code>paths</code> replaces <code>[docs] paths</code>
+set it, and so does <code>[gate] cpu</code> repo-wide. <code>pull_requests</code> is <code>&quot;closure&quot;</code>, the
+default, or <code>&quot;own&quot;</code>, and only the <code>gate</code> group sets it; <code>plan</code> reads it (see
+<a href="../ci/#carried-lanes">Carried lanes</a>). <code>paths</code> replaces <code>[docs] paths</code>
 as the PATHS <code>docs</code> commands scan when none are given. <code>coverage</code> is a whole
 percent from 0 to 100, the <code>--min</code> of <code>coverage docs</code> when the flag is absent;
 it is also a key of the repo-wide <code>[docs]</code> table. An older <code>cargo soothfast</code>
