@@ -22,7 +22,7 @@ permissions: {}
 
 env:
   # The workspace version this file ships in; a test holds the two equal.
-  SOOTHFAST_WORKFLOW_VERSION: "0.13.2"
+  SOOTHFAST_WORKFLOW_VERSION: "0.14.0"
 
 jobs:
   comment:
