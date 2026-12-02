@@ -7,6 +7,8 @@
 //! Reuse is safe because the key pins every condition that moves the
 //! numbers, so a run measured any other way cannot be served from here.
 
+mod ancestor;
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -29,6 +31,14 @@ pub fn state_dir(name: &str) -> Option<PathBuf> {
 
 fn dir() -> Option<PathBuf> {
     state_dir("runs")
+}
+
+/// A stored run standing as a merge-base's measurement.
+pub struct Reference {
+    pub path: PathBuf,
+    pub doc: Value,
+    /// The commit the run was measured at.
+    pub from: String,
 }
 
 /// The conditions every run in one gate invocation is keyed under. Without a
@@ -95,13 +105,32 @@ impl<'a> Runs<'a> {
     }
 
     /// The run and its file that a gate with `reuse` takes in place of
-    /// measuring the merge-base at `base_sha`. The gate and `prebuild` both
-    /// ask here, so they agree on whether the merge-base needs building.
-    pub fn reusable_reference(&self, reuse: bool, base_sha: &str) -> Option<(PathBuf, Value)> {
+    /// measuring the merge-base at `base_sha`, with the commit it was
+    /// measured at. The gate and `prebuild` both ask here, so they agree on
+    /// whether the merge-base needs building. When `base_sha` has none, the
+    /// run of its nearest first-parent ancestor that has one stands in,
+    /// unless a file the package's gate lane reads changed between them.
+    pub fn reference_from(&self, reuse: bool, base_sha: &str) -> Option<Reference> {
         if !reuse || base_sha.is_empty() {
             return None;
         }
-        self.reference_source(base_sha, base_sha)
+        let exact = |from: &str| {
+            let (path, doc) = self.reference_source(from, from)?;
+            Some(Reference {
+                path,
+                doc,
+                from: from.to_string(),
+            })
+        };
+        exact(base_sha).or_else(|| {
+            let root = invoke::project_root();
+            let clean = |ancestor: &str| {
+                ancestor::touched(&root, ancestor, base_sha)
+                    .is_some_and(|files| crate::gate::bench_inputs_untouched(self.common, &files))
+            };
+            ancestor::nearest(ancestor::ancestors(&root, base_sha), exact, clean)
+                .map(|(_, found)| found)
+        })
     }
 
     fn reference_source(&self, id: &str, measured_from: &str) -> Option<(PathBuf, Value)> {

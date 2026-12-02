@@ -102,9 +102,15 @@ impl Live<'_> {
                 shard,
                 ..one.clone()
             };
-            Runs::new(&stamp, &common, env.clone())
-                .reusable_reference(self.reuse_base, &self.base_sha)
-                .map(|(path, _)| path)
+            let found = Runs::new(&stamp, &common, env.clone())
+                .reference_from(self.reuse_base, &self.base_sha)?;
+            if found.from != self.base_sha {
+                println!(
+                    "prebuild: {pkg}: reference from {}, inputs unchanged since",
+                    found.from
+                );
+            }
+            Some(found.path)
         };
         let legs: Vec<Option<Shard>> = match self.shards {
             0 | 1 => vec![None],

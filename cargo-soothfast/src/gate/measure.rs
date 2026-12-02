@@ -21,6 +21,7 @@ use crate::headrun::{
 };
 use crate::invoke::{self, CommonArgs, Run};
 use crate::itemreuse::{Bin, Reuse};
+use crate::runcache::Reference;
 use crate::workspace;
 
 /// Measure the merge-base with HEAD in a temp worktree, interleaving rounds
@@ -105,8 +106,12 @@ pub(super) fn measure_ref_interleaved(
     // even for an invocation that declined to trust an existing one.
     let base_known = !base_sha.is_empty();
 
-    if let Some((_, doc)) = runs.reusable_reference(reuse, &base_sha) {
-        println!("gate: reusing the measured merge-base {base_sha}");
+    if let Some(Reference { doc, from, .. }) = runs.reference_from(reuse, &base_sha) {
+        if from == base_sha {
+            println!("gate: reusing the measured merge-base {base_sha}");
+        } else {
+            println!("gate: reusing the reference from {from}, inputs unchanged since");
+        }
         let (head, settled, source) = head_from_cache_or(&runs, head_dig.as_deref(), || {
             let head = measure_head(head_exe.as_deref())?;
             let settled = settle("gate", "HEAD's run", &head, || measure(None, RECOUNT).ok());
