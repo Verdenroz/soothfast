@@ -85,3 +85,22 @@ mv "$work/target-at-base" "$CARGO_TARGET_DIR"
 checkout "$later"
 BASE=$base DIR=$src "$here/restore-mtimes.sh"
 expect "every change since the cache commit rebuilds" "$(built)" "app mid side "
+
+# Units the build never read go; the ones it used stay, so the next build
+# still skips them. Needs a filesystem that records access times.
+ghost=$CARGO_TARGET_DIR/release/build/ghost/0000000000000000
+mkdir -p "$ghost/fingerprint"
+echo x >"$ghost/fingerprint/lib-ghost"
+touch -d 2000-01-01 "$ghost/fingerprint/lib-ghost"
+touch "$work/stamp"
+sleep 1
+checkout "$later"
+BASE=$later DIR=$src "$here/restore-mtimes.sh"
+built >/dev/null
+pruned=$(DIR=$CARGO_TARGET_DIR/release STAMP=$work/stamp "$here/prune-target.sh")
+if [ -n "$pruned" ]; then
+  echo "skip pruning: $pruned"
+else
+  expect "a unit the build did not read is pruned" "$([ -d "$ghost" ] && echo kept || echo gone)" gone
+  expect "the units it read are kept" "$(built)" ""
+fi

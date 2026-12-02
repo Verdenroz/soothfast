@@ -33,7 +33,7 @@ jobs:
       - run: npm test
         working-directory: bot
       - run: shellcheck action/*.sh
-      - run: action/test-restore-mtimes.sh
+      - run: action/test-target-cache.sh
 
   # The Worker holds the App private key; the deploy token is the only
   # credential this repo keeps for it.

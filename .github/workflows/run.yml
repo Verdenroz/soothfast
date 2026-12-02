@@ -296,12 +296,15 @@ jobs:
           shared-key: bench-registry
           cache-targets: "false"
           save-if: ${{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+      - name: Name the bench target cache
+        id: target-key
+        run: echo "prefix=soothfast-target-bench-${RUNNER_OS}-${RUNNER_ARCH}-$(rustc -vV | sed -n 's/^commit-hash: //p')" >>"$GITHUB_OUTPUT"
       - name: Restore the bench target
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/release
-          key: soothfast-target-bench-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
-          restore-keys: soothfast-target-bench-${{ runner.os }}-${{ runner.arch }}-
+          key: ${{ steps.target-key.outputs.prefix }}-${{ github.sha }}
+          restore-keys: ${{ steps.target-key.outputs.prefix }}-
       # BASE is the commit the restored target was built at, which is not the
       # pull request's merge-base: the entry is the newest one by prefix.
       - name: Restore source mtimes
@@ -338,25 +341,26 @@ jobs:
           prebuild-shards: ${{ github.event_name == 'pull_request' && inputs.shard || 1 }}
           prebuild-stage: ${{ runner.temp }}/store
           bin-cache: "true"
-      # A target no unit was compiled into is the restored one, saved again
-      # under a newer commit it was not built at.
+      # Save only when this build compiled something, so the stamp names the
+      # commit the units were built at.
       - name: Check the target was rebuilt
         id: rebuilt
         if: ${{ !cancelled() && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         run: |
-          if [ -n "$(find target/release/.fingerprint -name invoked.timestamp -newer "$RUNNER_TEMP/build-start" -print -quit)" ]; then
+          if [ -n "$(find target/release -name invoked.timestamp -newer "$RUNNER_TEMP/build-start" -print -quit)" ]; then
             echo "rebuilt=true" >>"$GITHUB_OUTPUT"
           fi
       - name: Prune and stamp the bench target
         if: steps.rebuilt.outputs.rebuilt == 'true'
         run: |
           rm -rf target/release/examples target/release/incremental
+          DIR=target/release STAMP="$RUNNER_TEMP/build-start" .soothfast-action/action/prune-target.sh
           git rev-parse HEAD >target/release/.soothfast-base
       - if: steps.rebuilt.outputs.rebuilt == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/release
-          key: soothfast-target-bench-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          key: ${{ steps.target-key.outputs.prefix }}-${{ github.sha }}
       # After a failed build too: the gate then compiles for itself and reports the error.
       - name: Gate
         if: ${{ !cancelled() && env.GATES_HERE == 'true' }}
