@@ -33,9 +33,11 @@ for crate in leaf mid side app; do
   printf '[package]\nname = "%s"\nversion = "0.0.0"\nedition = "2021"\n\n[dependencies]\n%s\n' "$crate" "$deps" >"$crate/Cargo.toml"
   echo "pub fn $crate() -> u32 { 1 }" >"$crate/src/lib.rs"
 done
+echo 'pub fn mid() -> u32 { include_str!("données.txt").trim().parse().unwrap() }' >mid/src/lib.rs
+echo 1 >mid/src/données.txt
 commit base 2020-01-01T00:00:00
 base=$(git rev-parse HEAD)
-echo "pub fn mid() -> u32 { 2 }" >mid/src/lib.rs
+echo 2 >mid/src/données.txt
 commit change 2020-01-02T00:00:00
 change=$(git rev-parse HEAD)
 echo "pub fn side() -> u32 { 2 }" >side/src/lib.rs
@@ -51,7 +53,7 @@ checkout() {
 
 # Prints the crates cargo compiled, sorted.
 built() {
-  (cd "$src" && cargo build --workspace 2>&1) |
+  (cd "$src" && cargo build --release --workspace 2>&1) |
     sed -n 's/^ *Compiling \([a-z]*\) .*/\1/p' | sort | tr '\n' ' '
 }
 

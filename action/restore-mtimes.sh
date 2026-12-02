@@ -17,34 +17,42 @@ fi
 changed=$(mktemp)
 trap 'rm -f "$changed"' EXIT
 if git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-  git diff --name-only --no-renames "$BASE" HEAD >"$changed"
+  git diff -z --name-only --no-renames "$BASE" HEAD >"$changed"
 else
-  git ls-files >"$changed"
+  git ls-files -z >"$changed"
 fi
 
 now=$(date +%s)
 paths=()
 flush() {
-  [ "${#paths[@]}" -eq 0 ] || printf '%s\n' "${paths[@]}" | xargs -d '\n' touch -c -d "@$1" --
+  [ "${#paths[@]}" -eq 0 ] || printf '%s\0' "${paths[@]}" | xargs -0 touch -c -d "@$1" --
   paths=()
 }
 
-mapfile -t paths <"$changed"
+declare -A skip=()
+while IFS= read -r -d '' path; do
+  skip[$path]=1
+done <"$changed"
+mapfile -d '' -t paths <"$changed"
 flush "$now"
 
+# With -z, git ends each commit header with a NUL and a newline, so the first
+# path after a header carries a leading newline.
 stamp=$now
-while IFS= read -r line; do
-  if [[ $line == $'\001'* ]]; then
+header=
+while IFS= read -r -d '' path; do
+  if [[ $path == $'\001'* ]]; then
     flush "$stamp"
-    stamp=${line#$'\001'}
-  else
-    paths+=("$line")
+    stamp=${path#$'\001'}
+    header=1
+    continue
   fi
-done < <(
-  git -c core.quotepath=off log --format=%x01%ct --name-only --no-renames HEAD |
-    awk -v changed="$changed" '
-      BEGIN { while ((getline p < changed) > 0) skip[p] = 1 }
-      /^\001/ || (NF && !($0 in skip) && !($0 in seen)) { seen[$0] = 1; print }
-    '
-)
+  if [ -n "$header" ]; then
+    path=${path#$'\n'}
+    header=
+  fi
+  [ -z "$path" ] || [ -n "${skip[$path]:-}" ] && continue
+  skip[$path]=1
+  paths+=("$path")
+done < <(git log -z --format=%x01%ct --name-only --no-renames HEAD)
 flush "$stamp"
