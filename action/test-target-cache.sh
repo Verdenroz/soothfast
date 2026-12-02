@@ -94,6 +94,9 @@ ghost=$CARGO_TARGET_DIR/release/build/ghost/0000000000000000
 mkdir -p "$ghost/fingerprint"
 echo x >"$ghost/fingerprint/lib-ghost"
 touch -d 2000-01-01 "$ghost/fingerprint/lib-ghost"
+young=$CARGO_TARGET_DIR/release/build/young/0000000000000000
+mkdir -p "$young/fingerprint"
+echo x >"$young/fingerprint/lib-young"
 tar -C "$work" -cf "$work/target.tar" target
 rm -rf "$CARGO_TARGET_DIR"
 tar -C "$work" -xf "$work/target.tar"
@@ -108,5 +111,13 @@ if [ -n "$pruned" ]; then
   echo "skip pruning: $pruned"
 else
   expect "a unit the build did not read is pruned" "$([ -d "$ghost" ] && echo kept || echo gone)" gone
+  expect "a recently written unit the build did not read is pruned" "$([ -d "$young" ] && echo kept || echo gone)" gone
   expect "the units it read are kept" "$(built)" ""
+
+  old=$CARGO_TARGET_DIR/release/build/old/0000000000000000
+  mkdir -p "$old/fingerprint" "$CARGO_TARGET_DIR/release/.fingerprint"
+  echo x >"$old/fingerprint/lib-old"
+  touch -a -d @0 "$old/fingerprint/lib-old"
+  DIR=$CARGO_TARGET_DIR/release STAMP=$work/stamp "$here/prune-target.sh" >/dev/null
+  expect "the layout with a .fingerprint dir is not pruned" "$([ -d "$old" ] && echo kept || echo gone)" kept
 fi
