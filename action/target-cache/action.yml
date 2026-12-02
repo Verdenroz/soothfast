@@ -1,0 +1,33 @@
+name: restore-bench-target
+description: >-
+  Restore the cached bench target (`target/release`) and the source mtimes
+  that let cargo find its unchanged workspace members fresh. Expects the
+  repository checked out with full history and a Rust toolchain installed.
+  A step that builds saves the target afterwards under `prefix`.
+outputs:
+  prefix:
+    description: Key prefix of the bench target cache; a save appends the commit.
+    value: ${{ steps.key.outputs.prefix }}
+
+runs:
+  using: composite
+  steps:
+    - name: Name the bench target cache
+      id: key
+      shell: bash
+      run: |
+        echo "prefix=soothfast-target-bench-${RUNNER_OS}-${RUNNER_ARCH}-$(rustc -vV | sed -n 's/^commit-hash: //p')" >>"$GITHUB_OUTPUT"
+    - name: Restore the bench target
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: target/release
+        key: ${{ steps.key.outputs.prefix }}-${{ github.sha }}
+        restore-keys: ${{ steps.key.outputs.prefix }}-
+    # BASE is the commit the restored target was built at, which is not the
+    # pull request's merge-base: the entry is the newest one by prefix.
+    - name: Restore source mtimes
+      shell: bash
+      run: |
+        BASE=$(cat target/release/.soothfast-base 2>/dev/null || true) "$GITHUB_ACTION_PATH/../restore-mtimes.sh"
+        if [ -d target/release ]; then DIR=target/release "$GITHUB_ACTION_PATH/../reset-atimes.sh"; fi
+        touch "$RUNNER_TEMP/build-start"

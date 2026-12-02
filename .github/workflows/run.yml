@@ -296,23 +296,8 @@ jobs:
           shared-key: bench-registry
           cache-targets: "false"
           save-if: ${{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-      - name: Name the bench target cache
-        id: target-key
-        run: |
-          echo "prefix=soothfast-target-bench-${RUNNER_OS}-${RUNNER_ARCH}-$(rustc -vV | sed -n 's/^commit-hash: //p')" >>"$GITHUB_OUTPUT"
-      - name: Restore the bench target
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: target/release
-          key: ${{ steps.target-key.outputs.prefix }}-${{ github.sha }}
-          restore-keys: ${{ steps.target-key.outputs.prefix }}-
-      # BASE is the commit the restored target was built at, which is not the
-      # pull request's merge-base: the entry is the newest one by prefix.
-      - name: Restore source mtimes
-        run: |
-          BASE=$(cat target/release/.soothfast-base 2>/dev/null || true) .soothfast-action/action/restore-mtimes.sh
-          if [ -d target/release ]; then DIR=target/release .soothfast-action/action/reset-atimes.sh; fi
-          touch "$RUNNER_TEMP/build-start"
+      - id: target-cache
+        uses: ./.soothfast-action/action/target-cache
       - id: soothfast
         uses: ./.soothfast-action/action/install
       - id: prebuild
@@ -362,7 +347,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/release
-          key: ${{ steps.target-key.outputs.prefix }}-${{ github.sha }}
+          key: ${{ steps.target-cache.outputs.prefix }}-${{ github.sha }}
       # After a failed build too: the gate then compiles for itself and reports the error.
       - name: Gate
         if: ${{ !cancelled() && env.GATES_HERE == 'true' }}
@@ -769,8 +754,11 @@ jobs:
       - if: steps.store.outputs.hit != 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: bench
+          shared-key: bench-registry
+          cache-targets: "false"
           save-if: "false"
+      - if: steps.store.outputs.hit != 'true'
+        uses: ./.soothfast-action/action/target-cache
       - id: soothfast
         uses: ./.soothfast-action/action/install
       # A tar keeps the executables' modes, which an artifact drops.
@@ -909,8 +897,11 @@ jobs:
       - if: steps.store.outputs.hit != 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: bench
+          shared-key: bench-registry
+          cache-targets: "false"
           save-if: "false"
+      - if: steps.store.outputs.hit != 'true'
+        uses: ./.soothfast-action/action/target-cache
       - id: soothfast
         uses: ./.soothfast-action/action/install
       # A tar keeps the executables' modes, which an artifact drops.
