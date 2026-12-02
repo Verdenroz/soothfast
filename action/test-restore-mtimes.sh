@@ -38,6 +38,9 @@ base=$(git rev-parse HEAD)
 echo "pub fn mid() -> u32 { 2 }" >mid/src/lib.rs
 commit change 2020-01-02T00:00:00
 change=$(git rev-parse HEAD)
+echo "pub fn side() -> u32 { 2 }" >side/src/lib.rs
+commit later 2020-01-03T00:00:00
+later=$(git rev-parse HEAD)
 
 # A fresh checkout at the same path, as CI has after restoring a cache.
 checkout() {
@@ -72,6 +75,13 @@ checkout "$base"
 BASE=$base DIR=$src "$here/restore-mtimes.sh"
 expect "unchanged members are skipped" "$(built)" ""
 
+cp -a "$CARGO_TARGET_DIR" "$work/target-at-base"
 checkout "$change"
 BASE=$base DIR=$src "$here/restore-mtimes.sh"
 expect "a changed member and its dependents rebuild" "$(built)" "app mid "
+
+rm -rf "$CARGO_TARGET_DIR"
+mv "$work/target-at-base" "$CARGO_TARGET_DIR"
+checkout "$later"
+BASE=$base DIR=$src "$here/restore-mtimes.sh"
+expect "every change since the cache commit rebuilds" "$(built)" "app mid side "
