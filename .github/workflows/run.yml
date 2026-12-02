@@ -333,7 +333,7 @@ jobs:
       # commit the units were built at.
       - name: Check the target was rebuilt
         id: rebuilt
-        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.prebuild.outcome == 'success' && contains('success skipped', steps.again.outcome) }}
+        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.prebuild.outcome == 'success' && (steps.again.outcome == 'success' || steps.again.outcome == 'skipped') }}
         run: |
           if [ -n "$(find target/release -name invoked.timestamp -newer "$RUNNER_TEMP/build-start" -print -quit)" ]; then
             echo "rebuilt=true" >>"$GITHUB_OUTPUT"
