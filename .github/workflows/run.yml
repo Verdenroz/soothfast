@@ -289,10 +289,25 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: stable
+      # The registry only: rust-cache drops workspace members from a target, so
+      # the target is cached below, with source mtimes restored to match.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: bench
+          shared-key: bench-registry
+          cache-targets: "false"
           save-if: ${{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+      - name: Restore the bench target
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/release
+          key: soothfast-target-bench-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: soothfast-target-bench-${{ runner.os }}-${{ runner.arch }}-
+      # BASE is the commit the restored target was built at, which is not the
+      # pull request's merge-base: the entry is the newest one by prefix.
+      - name: Restore source mtimes
+        run: |
+          BASE=$(cat target/release/.soothfast-base 2>/dev/null || true) .soothfast-action/action/restore-mtimes.sh
+          touch "$RUNNER_TEMP/build-start"
       - id: soothfast
         uses: ./.soothfast-action/action/install
       - id: prebuild
@@ -323,6 +338,25 @@ jobs:
           prebuild-shards: ${{ github.event_name == 'pull_request' && inputs.shard || 1 }}
           prebuild-stage: ${{ runner.temp }}/store
           bin-cache: "true"
+      # A target no unit was compiled into is the restored one, saved again
+      # under a newer commit it was not built at.
+      - name: Check the target was rebuilt
+        id: rebuilt
+        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+        run: |
+          if [ -n "$(find target/release/.fingerprint -name invoked.timestamp -newer "$RUNNER_TEMP/build-start" -print -quit)" ]; then
+            echo "rebuilt=true" >>"$GITHUB_OUTPUT"
+          fi
+      - name: Prune and stamp the bench target
+        if: steps.rebuilt.outputs.rebuilt == 'true'
+        run: |
+          rm -rf target/release/examples target/release/incremental
+          git rev-parse HEAD >target/release/.soothfast-base
+      - if: steps.rebuilt.outputs.rebuilt == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/release
+          key: soothfast-target-bench-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
       # After a failed build too: the gate then compiles for itself and reports the error.
       - name: Gate
         if: ${{ !cancelled() && env.GATES_HERE == 'true' }}
