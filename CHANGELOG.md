@@ -1,13 +1,22 @@
 # Changelog
 
-## Unreleased (draft vs v0.14.1)
+## 0.14.2 - 2026-12-03
 
 <!-- soothfast:notes -->
-<!-- ### Overview -->
-<!-- What this release means for someone using it. One paragraph. -->
+### Overview
+A patch release that takes the site build off a pull request's critical path.
+On a pull request the `site` job no longer waits for the gate and the claims
+check: a PR-only `site` job starts once the plan and the rustdoc build finish,
+builds the whole site from the default branch's last stored baseline and bench
+build, and still fails the run if the site does not build. Default-branch
+pushes keep the old order and deploy with the run's own measurements. The
+release also updates a yanked `pin-project-lite` and the pinned GitHub Actions.
 
-<!-- ### Upgrade notes -->
-<!-- What a consumer has to do. "Nothing" is a useful answer. -->
+### Upgrade notes
+Nothing. Bump the `uses:` pins and `soothfast_ref` together as usual. A pull
+request's site pages show the default branch's measurements; until the first
+default-branch push after the upgrade saves a baseline, they render without
+measurements (`SOOTHFAST_ALLOW_MISSING_BASELINE`, set only by that job).
 <!-- /soothfast:notes -->
 
 ### ⚡ Performance
