@@ -574,7 +574,7 @@ jobs:
         with:
           node-version: ${{ inputs.node }}
       - if: matrix.ecosystem == 'python'
-        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - uses: ./.soothfast-action/action/install
       - if: matrix.ecosystem == 'node'
         working-directory: ${{ matrix.dir }}
@@ -984,7 +984,7 @@ jobs:
         with:
           node-version: ${{ inputs.node }}
       - if: matrix.ecosystem == 'python'
-        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - uses: ./.soothfast-action/action/install
       # Both sides run on this runner. Walltime gates; set `walltime = "advisory"`
       # under [gate] in soothfast.toml if the runner is too noisy to trust.
