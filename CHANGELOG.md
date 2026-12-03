@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased (draft vs v0.14.3)
+
+<!-- soothfast:notes -->
+<!-- ### Overview -->
+<!-- What this release means for someone using it. One paragraph. -->
+
+<!-- ### Upgrade notes -->
+<!-- What a consumer has to do. "Nothing" is a useful answer. -->
+<!-- /soothfast:notes -->
+
+
+
 ## 0.14.3 - 2026-12-03
 
 <!-- soothfast:notes -->
