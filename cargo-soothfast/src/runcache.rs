@@ -125,8 +125,13 @@ impl<'a> Runs<'a> {
         exact(base_sha).or_else(|| {
             let root = invoke::project_root();
             let clean = |ancestor: &str| {
-                ancestor::touched(&root, ancestor, base_sha)
-                    .is_some_and(|files| crate::gate::bench_inputs_untouched(self.common, &files))
+                ancestor::touched(&root, ancestor, base_sha).is_some_and(|files| {
+                    let verdict = crate::gate::bench_inputs_untouched(self.common, &files);
+                    if let Err(why) = &verdict {
+                        println!("reference: {ancestor} is no stand-in for {base_sha}, {why}");
+                    }
+                    verdict.is_ok()
+                })
             };
             ancestor::nearest(ancestor::ancestors(&root, base_sha), exact, clean)
                 .map(|(_, found)| found)

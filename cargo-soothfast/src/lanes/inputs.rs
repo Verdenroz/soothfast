@@ -45,6 +45,9 @@ pub struct Lane {
     /// The digest of the `Cargo.lock` entries a Rust lane's packages reach,
     /// read in place of the whole file.
     lock: Option<String>,
+    /// Whether the lane builds a bench binary, which `[test] inputs` do not
+    /// feed.
+    bench: bool,
 }
 
 impl Lane {
@@ -61,6 +64,7 @@ impl Lane {
             reads: reads.into_iter().collect(),
             salt: salt.into_iter().collect(),
             lock: None,
+            bench: parts.iter().all(|l| l.bench),
         }
     }
 }
@@ -82,6 +86,7 @@ pub struct Inputs<'a> {
     files: &'a BTreeMap<String, String>,
     graph: Option<Graph>,
     test: TestConfig,
+    bench_test: TestConfig,
     ci_inputs: Vec<String>,
     salt: Vec<String>,
     rust_stable: String,
@@ -130,6 +135,10 @@ impl<'a> Inputs<'a> {
         Some(Inputs {
             files,
             graph,
+            bench_test: TestConfig {
+                inputs: Vec::new(),
+                ..test.clone()
+            },
             test,
             ci_inputs,
             salt,
@@ -164,6 +173,7 @@ impl<'a> Inputs<'a> {
             reads: vec![Reads::Closure(closure)],
             salt,
             lock,
+            bench: id.starts_with("rust:"),
         })
     }
 
@@ -187,6 +197,7 @@ impl<'a> Inputs<'a> {
             }],
             salt: settings.map(|(k, v)| format!("{k}={v}")).to_vec(),
             lock: None,
+            bench: false,
         })
     }
 
@@ -194,8 +205,13 @@ impl<'a> Inputs<'a> {
     pub fn reads(&self, lane: &Lane, file: &str) -> bool {
         let digested = lane.lock.is_some() && file == LOCK_FILE;
         !is_scratch(Path::new(file))
-            && (self.ci_inputs.iter().any(|g| glob::matches(g, file))
-                || (!digested && lane.reads.iter().any(|r| self.read_by(r, file))))
+            && (self.declared(file)
+                || (!digested && lane.reads.iter().any(|r| self.read_by(lane, r, file))))
+    }
+
+    /// Whether `file` is one a `[ci] inputs` glob names.
+    pub fn declared(&self, file: &str) -> bool {
+        self.ci_inputs.iter().any(|g| glob::matches(g, file))
     }
 
     /// Whether a Rust lane may read `Cargo.lock` by its entries: only when
@@ -226,11 +242,16 @@ impl<'a> Inputs<'a> {
         Some(if base == *head { String::new() } else { base })
     }
 
-    fn read_by(&self, reads: &Reads, file: &str) -> bool {
+    fn read_by(&self, lane: &Lane, reads: &Reads, file: &str) -> bool {
         match reads {
             Reads::Closure(names) => {
                 let pkgs = self.graph.as_ref().map_or(&[][..], Graph::packages);
-                match reach(pkgs, &self.test, file) {
+                let test = if lane.bench {
+                    &self.bench_test
+                } else {
+                    &self.test
+                };
+                match reach(pkgs, test, file) {
                     Scope::Workspace => true,
                     Scope::Package(name) => names.contains(name),
                     Scope::Ignored => false,

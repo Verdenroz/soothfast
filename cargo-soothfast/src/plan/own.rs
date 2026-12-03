@@ -5,12 +5,14 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use crate::benchexe;
 use crate::config::Config;
 use crate::gate::unchanged::{build_wide, calling_workflow, unused_workflow, workflow_closure};
 use crate::glob;
 use crate::init::RustPlan;
+use crate::invoke::CommonArgs;
 use crate::lanes::graph::Graph;
-use crate::store::is_scratch;
+use crate::store::{self, configures_build, is_scratch};
 use crate::test::config::TestConfig;
 use crate::test::project::Files;
 use crate::test::select::{Package, Scope, reach};
@@ -57,6 +59,11 @@ pub(super) fn leave_out(
                     &test,
                     &ci_inputs,
                     workflows.as_ref(),
+                    benchexe::stored_inputs(&CommonArgs {
+                        pkg: Some(p.clone()),
+                        ..CommonArgs::default()
+                    })
+                    .as_ref(),
                     touched,
                 )
         });
@@ -65,22 +72,22 @@ pub(super) fn leave_out(
 }
 
 /// Whether a touched file is one of `package`'s own, or one that shapes every
-/// build: the package's files, its `[test.packages]` claims, declared inputs,
-/// and the build-wide files and workflows a gate run reads.
+/// build: the package's files, its `[test.packages]` claims, `[ci]` inputs,
+/// and the build-wide files and workflows a gate run reads. When `built`
+/// says what the package's bench build read, a package file counts only if
+/// that lists it or it configures the build.
 fn own_files_changed(
     package: &str,
     pkgs: &[Package],
     test: &TestConfig,
     ci_inputs: &[String],
     workflows: Option<&BTreeSet<String>>,
+    built: Option<&store::Inputs>,
     touched: &BTreeSet<String>,
 ) -> bool {
-    let declared = |file: &str| {
-        ci_inputs
-            .iter()
-            .chain(&test.inputs)
-            .any(|g| glob::matches(g, file))
-    };
+    let declared = |file: &str| ci_inputs.iter().any(|g| glob::matches(g, file));
+    let read =
+        |file: &str| built.is_none_or(|b| configures_build(Path::new(file)) || b.reads(file));
     touched
         .iter()
         .filter(|file| !is_scratch(Path::new(file)))
@@ -88,7 +95,8 @@ fn own_files_changed(
             build_wide(file)
                 || declared(file)
                 || (file.starts_with(".github/") && !unused_workflow(file, workflows))
-                || matches!(reach(pkgs, test, file), Scope::Package(p) if p == package)
+                || (matches!(reach(pkgs, test, file), Scope::Package(p) if p == package)
+                    && read(file))
         })
 }
 
@@ -107,11 +115,28 @@ mod tests {
         }
     }
 
-    fn changed(touched: &[&str], test: &TestConfig, workflows: &[&str]) -> bool {
+    fn changed_by(
+        touched: &[&str],
+        test: &TestConfig,
+        workflows: &[&str],
+        built: Option<&store::Inputs>,
+    ) -> bool {
         let pkgs = [pkg("server", "server", &["lib"]), pkg("lib", "lib", &[])];
         let touched = touched.iter().map(|f| f.to_string()).collect();
         let workflows = workflows.iter().map(|f| f.to_string()).collect();
-        own_files_changed("server", &pkgs, test, &[], Some(&workflows), &touched)
+        own_files_changed(
+            "server",
+            &pkgs,
+            test,
+            &[],
+            Some(&workflows),
+            built,
+            &touched,
+        )
+    }
+
+    fn changed(touched: &[&str], test: &TestConfig, workflows: &[&str]) -> bool {
+        changed_by(touched, test, workflows, None)
     }
 
     fn plain(touched: &[&str]) -> bool {
@@ -166,12 +191,23 @@ mod tests {
     }
 
     #[test]
-    fn a_declared_input_is_an_own_file() {
+    fn a_test_input_is_not_an_own_file() {
         let test = TestConfig {
             inputs: vec!["fixtures/**".into()],
             ..TestConfig::default()
         };
-        assert!(changed(&["fixtures/a.json"], &test, &[]));
+        assert!(!changed(&["fixtures/a.json"], &test, &[]));
+    }
+
+    #[test]
+    fn a_package_file_no_build_read_is_not_an_own_file() {
+        let test = TestConfig::default();
+        let built = store::testing::inputs(&["server/src/main.rs", "lib/src/lib.rs"]);
+        let by = |file: &str| changed_by(&[file], &test, &[], Some(&built));
+        assert!(!by("server/probes.toml"));
+        assert!(by("server/src/main.rs"));
+        assert!(by("server/Cargo.toml"));
+        assert!(changed(&["server/probes.toml"], &test, &[]));
     }
 
     fn workspace(tag: &str, own: bool) -> (crate::test::fixture::TempRepo, Config) {
