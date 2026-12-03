@@ -14,6 +14,10 @@
 
 - Restore per-item reuse and serve master bins to the merge-base (#607)
 
+### ⚡ Performance
+
+- Skip the merge-base build when dep-info shows no reach (#608)
+
 
 ## 0.14.2 - 2026-12-03
 
