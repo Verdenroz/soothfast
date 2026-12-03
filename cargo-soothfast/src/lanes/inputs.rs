@@ -205,8 +205,13 @@ impl<'a> Inputs<'a> {
     pub fn reads(&self, lane: &Lane, file: &str) -> bool {
         let digested = lane.lock.is_some() && file == LOCK_FILE;
         !is_scratch(Path::new(file))
-            && (self.ci_inputs.iter().any(|g| glob::matches(g, file))
+            && (self.declared(file)
                 || (!digested && lane.reads.iter().any(|r| self.read_by(lane, r, file))))
+    }
+
+    /// Whether `file` is one a `[ci] inputs` glob names.
+    pub fn declared(&self, file: &str) -> bool {
+        self.ci_inputs.iter().any(|g| glob::matches(g, file))
     }
 
     /// Whether a Rust lane may read `Cargo.lock` by its entries: only when
@@ -241,7 +246,11 @@ impl<'a> Inputs<'a> {
         match reads {
             Reads::Closure(names) => {
                 let pkgs = self.graph.as_ref().map_or(&[][..], Graph::packages);
-                let test = if lane.bench { &self.bench_test } else { &self.test };
+                let test = if lane.bench {
+                    &self.bench_test
+                } else {
+                    &self.test
+                };
                 match reach(pkgs, test, file) {
                     Scope::Workspace => true,
                     Scope::Package(name) => names.contains(name),

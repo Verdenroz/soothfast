@@ -317,6 +317,13 @@ pub fn stored(
     plan(common, dir, target_dir, build).and_then(|plan| plan.load())
 }
 
+/// What the stored build of this bench executable read, when the store holds
+/// it and its list is complete.
+pub fn stored_inputs(common: &CommonArgs) -> Option<store::Inputs> {
+    let exe = stored(common, None, None, Build::Measure)?;
+    store::Inputs::of_entry(&exe).filter(store::Inputs::complete)
+}
+
 /// Path of the bench executable, from the store or else from
 /// `cargo bench --no-run`, which then fills the store.
 pub fn executable(

@@ -77,7 +77,7 @@ pub struct Inputs {
 
 impl Inputs {
     fn to_json(&self) -> Value {
-        json!({ "files": self.files, "env": self.env })
+        json!({ "files": self.files, "env": self.env, "opaque": self.opaque })
     }
 
     fn from_json(v: &Value) -> Option<Inputs> {
@@ -90,8 +90,41 @@ impl Inputs {
         Some(Inputs {
             files: strings("files")?,
             env: strings("env")?,
-            opaque: false,
+            opaque: v["opaque"].as_bool().unwrap_or(true),
         })
+    }
+
+    /// Whether `file` is one of the inputs, or lies under one that is a
+    /// directory.
+    pub fn reads(&self, file: &str) -> bool {
+        self.files.contains(file)
+            || self.files.iter().any(|dir| {
+                file.strip_prefix(dir.as_str())
+                    .is_some_and(|r| r.starts_with('/'))
+            })
+    }
+
+    /// Whether the list can be trusted to name every workspace file the build
+    /// read: nothing opaque, and every path is under the workspace or the
+    /// cargo home, whose registry sources the lockfile covers.
+    pub fn complete(&self) -> bool {
+        let home = std::env::var("CARGO_HOME")
+            .or_else(|_| std::env::var("HOME").map(|h| format!("{h}/.cargo")))
+            .unwrap_or_default();
+        !self.opaque
+            && self.files.iter().all(|f| {
+                let path = Path::new(f);
+                !path.starts_with("..")
+                    && (!path.is_absolute() || (!home.is_empty() && path.starts_with(&home)))
+            })
+    }
+
+    /// The inputs recorded for `entry`, a payload named `<key>-<digest>.<ext>`.
+    pub fn of_entry(entry: &Path) -> Option<Inputs> {
+        let stem = entry.file_stem()?.to_str()?;
+        let key = stem.rsplit_once('-')?.0;
+        let manifest = entry.with_file_name(format!("{key}.manifest"));
+        Inputs::from_json(&serde_json::from_str(&std::fs::read_to_string(manifest).ok()?).ok()?)
     }
 
     /// A hash of what the inputs hold now, or `None` when one cannot be read.
@@ -286,7 +319,7 @@ pub fn entry_key(key: &str) -> &str {
 
 /// Whether `file` shapes a build in a way no manifest shows: cargo reads it
 /// without recording it, or (`build.rs`) builds differently once it exists.
-fn configures_build(file: &Path) -> bool {
+pub(crate) fn configures_build(file: &Path) -> bool {
     let name = file
         .file_name()
         .and_then(|n| n.to_str())
@@ -585,6 +618,46 @@ mod tests {
 
     fn key(repo: &Repo, head: &str) -> String {
         cheap_key(&repo.0, &repo.dirs(), head, &[]).unwrap()
+    }
+
+    #[test]
+    fn inputs_read_a_listed_file_or_what_lies_under_a_listed_directory() {
+        let held = inputs(&["a/src/lib.rs", "a/assets"]);
+        assert!(held.reads("a/src/lib.rs"));
+        assert!(held.reads("a/assets/x.sql"));
+        assert!(!held.reads("a/assets.sql"));
+        assert!(!held.reads("a/probes.toml"));
+    }
+
+    #[test]
+    fn inputs_are_complete_only_for_workspace_and_cargo_home_paths() {
+        assert!(inputs(&["a/src/lib.rs"]).complete());
+        assert!(!inputs(&["/opt/else/where.rs"]).complete());
+        assert!(!inputs(&["../sibling/x.rs"]).complete());
+        let opaque = Inputs {
+            opaque: true,
+            ..inputs(&["a/src/lib.rs"])
+        };
+        assert!(!opaque.complete());
+    }
+
+    #[test]
+    fn an_entry_names_its_manifest_and_a_manifest_without_the_flag_is_opaque() {
+        let repo = Repo::new("of-entry");
+        let dir = repo.store_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        let entry = dir.join("abc123-00ff.bin");
+        std::fs::write(&entry, "x").unwrap();
+        let held = Inputs {
+            opaque: false,
+            ..inputs(&["a/src/lib.rs"])
+        };
+        std::fs::write(dir.join("abc123.manifest"), held.to_json().to_string()).unwrap();
+        assert_eq!(Inputs::of_entry(&entry), Some(held));
+        let legacy = r#"{"files":["a"],"env":[]}"#;
+        std::fs::write(dir.join("abc123.manifest"), legacy).unwrap();
+        assert!(Inputs::of_entry(&entry).is_some_and(|i| i.opaque));
+        assert_eq!(Inputs::of_entry(&dir.join("missing-00ff.bin")), None);
     }
 
     #[test]
