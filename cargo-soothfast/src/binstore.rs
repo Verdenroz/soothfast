@@ -2,7 +2,7 @@
 //! their bytes. The key and the entries follow `store`.
 //!
 //! The key names a tree's content and the toolchain, not where the tree lives.
-//! An entry also records the root it was built at and whether its bytes
+//! An entry also records the root it was built at and whether its loaded bytes
 //! contain that path. One that does can open files under that root at run
 //! time, so it serves only a tree at the same root; one that does not serves
 //! any, so an executable built at the checkout root also serves the merge-base
@@ -94,18 +94,50 @@ fn serves(entry: &Path, root: &Path) -> bool {
     }
 }
 
-/// Whether the bytes of `exe` contain `root` or its canonical form, which is
-/// what cargo bakes when the checkout is reached through a symlink. A file
-/// that cannot be read counts as bound.
+/// Whether the loaded bytes of `exe` contain `root` or its canonical form,
+/// which is what cargo bakes when the checkout is reached through a symlink.
+/// Debug sections are not loaded, so the compile directory they record is
+/// invisible at run time. A file that cannot be read counts as bound.
 fn path_bound(exe: &Path, root: &Path) -> bool {
     let Ok(bytes) = std::fs::read(exe) else {
         return true;
     };
+    let regions: Vec<&[u8]> = match loaded_ranges(&bytes) {
+        Some(ranges) => ranges.into_iter().filter_map(|r| bytes.get(r)).collect(),
+        None => vec![&bytes],
+    };
     let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     [root, canonical.as_path()].iter().any(|path| {
         let needle = path.as_os_str().as_encoded_bytes();
-        bytes.windows(needle.len()).any(|w| w == needle)
+        regions
+            .iter()
+            .any(|bytes| bytes.windows(needle.len()).any(|w| w == needle))
     })
+}
+
+/// The file ranges of the allocated sections of a little-endian ELF64 image,
+/// or `None` for any other file.
+fn loaded_ranges(image: &[u8]) -> Option<Vec<std::ops::Range<usize>>> {
+    const SHF_ALLOC: usize = 2;
+    const SHT_NOBITS: usize = 8;
+    if image.get(..6)? != b"\x7fELF\x02\x01" {
+        return None;
+    }
+    let word = |at: usize, len: usize| -> Option<usize> {
+        let bytes = image.get(at..)?.get(..len)?;
+        usize::try_from(bytes.iter().rev().fold(0u64, |n, &b| n << 8 | u64::from(b))).ok()
+    };
+    let (table, size, count) = (word(0x28, 8)?, word(0x3a, 2)?, word(0x3c, 2)?);
+    let mut ranges = Vec::new();
+    for i in 0..count {
+        let at = table.checked_add(i.checked_mul(size)?)?;
+        if word(at + 8, 8)? & SHF_ALLOC == 0 || word(at + 4, 4)? == SHT_NOBITS {
+            continue;
+        }
+        let start = word(at + 0x18, 8)?;
+        ranges.push(start..start.checked_add(word(at + 0x20, 8)?)?);
+    }
+    Some(ranges)
 }
 
 /// Keep the executable cargo wrote at `exe` for a build that started at
@@ -622,6 +654,43 @@ mod tests {
         std::fs::write(&exe, "no path").unwrap();
         assert!(!path_bound(&exe, &link));
         std::fs::remove_file(&link).unwrap();
+    }
+
+    /// A little-endian ELF64 image whose sections are `(flags, type, bytes)`.
+    fn elf(sections: &[(u64, u32, &[u8])]) -> Vec<u8> {
+        let mut image = vec![0u8; 64];
+        image[..6].copy_from_slice(b"\x7fELF\x02\x01");
+        let mut spans = Vec::new();
+        for (_, _, body) in sections {
+            spans.push((image.len(), body.len()));
+            image.extend_from_slice(body);
+        }
+        let table = image.len();
+        for ((flags, kind, _), (start, len)) in sections.iter().zip(spans) {
+            let mut header = [0u8; 64];
+            header[4..8].copy_from_slice(&kind.to_le_bytes());
+            header[8..16].copy_from_slice(&flags.to_le_bytes());
+            header[0x18..0x20].copy_from_slice(&(start as u64).to_le_bytes());
+            header[0x20..0x28].copy_from_slice(&(len as u64).to_le_bytes());
+            image.extend_from_slice(&header);
+        }
+        image[0x28..0x30].copy_from_slice(&(table as u64).to_le_bytes());
+        image[0x3a..0x3c].copy_from_slice(&64u16.to_le_bytes());
+        image[0x3c..0x3e].copy_from_slice(&(sections.len() as u16).to_le_bytes());
+        image
+    }
+
+    #[test]
+    fn only_a_loaded_section_can_bind_an_executable_to_its_root() {
+        let repo = Repo::new("bin-sections");
+        let exe = repo.0.join("bench");
+        let root = repo.0.display().to_string();
+        let debug = elf(&[(0, 1, root.as_bytes()), (2, 1, b"no path")]);
+        std::fs::write(&exe, debug).unwrap();
+        assert!(!path_bound(&exe, &repo.0));
+        let rodata = elf(&[(0, 1, b"no path"), (2, 1, root.as_bytes())]);
+        std::fs::write(&exe, rodata).unwrap();
+        assert!(path_bound(&exe, &repo.0));
     }
 
     #[test]

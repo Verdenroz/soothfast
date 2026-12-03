@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::binstore;
 use crate::buildstamp::BuildStamp;
 use crate::codekey::{self, Binary};
 use crate::headrun;
@@ -56,6 +57,7 @@ fn harness_lacks_id(cmd: &str) {
 /// items whose executed code a stored entry covers there, and the items left
 /// to run.
 pub struct Reuse {
+    cmd: String,
     items: Items,
     hits: Vec<BTreeMap<String, Entry>>,
     todo: Vec<Vec<String>>,
@@ -130,6 +132,7 @@ impl Reuse {
             (hits, todo)
         };
         Some(Reuse {
+            cmd: cmd.to_string(),
             items,
             hits,
             todo,
@@ -238,15 +241,24 @@ impl Reuse {
             return;
         }
         let (bin, inputs) = &self.sides[side];
+        let stored = binstore::entry_of(bin);
+        let ran_from: Vec<&Path> = [Some(bin.as_path()), stored.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect();
         let functions: BTreeMap<&String, Vec<(String, String)>> = run
             .executed
             .iter()
-            .map(|(id, f)| (id, codekey::portable(bin, f)))
+            .map(|(id, f)| (id, codekey::portable(&ran_from, f)))
             .collect();
         let wanted = codekey::exe_symbols(functions.values().flatten());
+        if wanted.is_empty() {
+            return self.stored_nothing(bin, "no executed function belongs to the bench binary");
+        }
         let Some(binary) = (self.open)(bin, &wanted, inputs) else {
-            return;
+            return self.stored_nothing(bin, "the binary could not be hashed");
         };
+        let mut kept = 0;
         for (id, functions) in functions {
             let Some(metrics) = run.items.get(id) else {
                 continue;
@@ -271,9 +283,21 @@ impl Reuse {
                 self.measured_on.clone(),
             ) {
                 self.items.store(id, entry);
+                kept += 1;
             }
         }
+        if kept == 0 {
+            self.stored_nothing(bin, "no item's functions could be named and hashed");
+        }
         self.items.prune();
+    }
+
+    fn stored_nothing(&self, bin: &Path, why: &str) {
+        println!(
+            "{}: per-item record stored no items from {}: {why}",
+            self.cmd,
+            bin.display()
+        );
     }
 }
 
@@ -346,6 +370,7 @@ mod tests {
         let binary = fake_open(&bin, &BTreeSet::new(), &[]).unwrap();
         let (hits, _) = items.reusable_in(&wanted, &items.load(&wanted), &listed, &[binary]);
         let reuse = Reuse {
+            cmd: "test".into(),
             todo: pending(&listed, &hits),
             hits,
             items,
@@ -452,5 +477,41 @@ mod tests {
         assert_eq!(measured, ["b"]);
         assert!(run.items["a"].reused.is_some());
         assert!(run.items["b"].reused.is_none());
+    }
+
+    #[test]
+    fn a_run_from_the_stored_copy_of_the_binary_still_stores_its_items() {
+        let dir = scratch("stored-copy");
+        std::fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join("bench");
+        let entry = dir.join("entry.bin");
+        std::fs::write(&bin, "f_a=1\n").unwrap();
+        std::fs::write(&entry, "f_a=1\n").unwrap();
+        std::fs::write(dir.join("bench.soothfast-entry"), entry.to_str().unwrap()).unwrap();
+        let reuse = Reuse {
+            cmd: "test".into(),
+            items: Items::at(dir.join("scope")),
+            hits: vec![BTreeMap::new()],
+            todo: vec![Vec::new()],
+            measured_on: Value::Null,
+            sides: vec![(bin, Vec::new())],
+            open: fake_open,
+        };
+        let metrics = ItemMetrics {
+            fingerprint: "fp".into(),
+            ir: Some(7),
+            ..Default::default()
+        };
+        let mut run = Run {
+            items: BTreeMap::from([("a".to_string(), metrics)]),
+            executed: BTreeMap::from([(
+                "a".to_string(),
+                vec![(entry.display().to_string(), "f_a".to_string())],
+            )]),
+            ..Default::default()
+        };
+        reuse.finish(0, &mut run);
+        let stored = Items::at(dir.join("scope")).load(&todo(&["a"]));
+        assert!(stored.wanted().contains("f_a"));
     }
 }
