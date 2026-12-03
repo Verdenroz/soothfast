@@ -85,7 +85,7 @@ jobs:
       generated: ${{ steps.push.outputs.generated }}
       bot_slug: ${{ steps.push.outputs.bot }}
     steps:
-      - uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
       # An empty ref would check out the default branch, which may predate this workflow.
@@ -229,7 +229,7 @@ jobs:
           && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         run: cargo soothfast ci regen --probe | grep -xE 'generated=true|bot=[A-Za-z0-9-]*' >>"$GITHUB_OUTPUT" || true
       - name: Upload the results of tests that need no job
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-result-test-settled-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/settled
@@ -237,7 +237,7 @@ jobs:
       # The docs job merges these with the gate legs' measurements; a gate it carries measured nothing this run.
       # The plan always writes carried.txt, so a re-run's upload replaces an earlier attempt's.
       - name: Upload the baselines of carried gates
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-baseline-carried-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/carried-baselines
@@ -247,7 +247,7 @@ jobs:
           github.event_name == 'pull_request'
           || (github.event_name == 'push'
           && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-lanes-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/lanes
@@ -269,7 +269,7 @@ jobs:
     env:
       GATES_HERE: ${{ github.event_name == 'pull_request' && inputs.shard == 1 }}
     steps:
-      - uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -363,14 +363,14 @@ jobs:
           rustdoc-cache: "false"
       - name: Upload the gate results
         if: always() && env.GATES_HERE == 'true'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-result-rust-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/soothfast-results
           if-no-files-found: ignore
       - name: Upload the head measurement
         if: always() && env.GATES_HERE == 'true'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-baseline-rust-attempt-${{ github.run_attempt }}
           path: .soothfast/baselines/head.json
@@ -382,7 +382,7 @@ jobs:
         run: if [ -d "$RUNNER_TEMP/store" ]; then tar -C "$RUNNER_TEMP/store" -cf "$RUNNER_TEMP/store.tar" .; fi
       - name: Upload the stores
         if: always() && (env.GATES_HERE != 'true' || needs.plan.outputs.site_in_docs == 'true')
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-store-bench
           path: ${{ runner.temp }}/store.tar
@@ -405,7 +405,7 @@ jobs:
           done
       - name: Upload the item listing
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-plan
           path: ${{ runner.temp }}/soothfast-plan/plan.json
@@ -420,7 +420,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -483,7 +483,7 @@ jobs:
         run: if [ -d "$RUNNER_TEMP/store" ]; then tar -C "$RUNNER_TEMP/store" -cf "$RUNNER_TEMP/store.tar" .; fi
       - name: Upload the stores
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-store-rustdoc
           path: ${{ runner.temp }}/store.tar
@@ -499,7 +499,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -530,7 +530,7 @@ jobs:
         run: cargo soothfast ci test $ALL
       - name: Upload the test result
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-result-test-rust-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/soothfast-results
@@ -547,7 +547,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.test_matrix) }}
     steps:
-      - uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -574,7 +574,7 @@ jobs:
         with:
           node-version: ${{ inputs.node }}
       - if: matrix.ecosystem == 'python'
-        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - uses: ./.soothfast-action/action/install
       - if: matrix.ecosystem == 'node'
         working-directory: ${{ matrix.dir }}
@@ -591,13 +591,13 @@ jobs:
           cargo soothfast ci test "${flags[@]}"
       - name: Upload the test result
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-result-test-${{ matrix.name }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/soothfast-results
           if-no-files-found: ignore
       - name: Upload the stored pass
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-pass-${{ matrix.name }}
           path: .soothfast/tests
@@ -615,7 +615,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -650,7 +650,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -717,7 +717,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.shards) }}
     steps:
-      - uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -783,7 +783,7 @@ jobs:
           rustdoc-cache: "false"
       - name: Upload the gate results
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-result-rust${{ matrix.shard != '' && format('-shard-{0}', matrix.slug) || '' }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/soothfast-results
@@ -792,7 +792,7 @@ jobs:
       # failing package saves nothing, and the merge names its items.
       - name: Upload the head measurement
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-baseline-rust${{ matrix.shard != '' && format('-shard-{0}', matrix.slug) || '' }}-attempt-${{ github.run_attempt }}
           path: .soothfast/baselines/head.json
@@ -815,7 +815,7 @@ jobs:
     outputs:
       superseded: ${{ steps.check.outputs.superseded }}
     steps:
-      - uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -860,7 +860,7 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -956,7 +956,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
-      - uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -984,7 +984,7 @@ jobs:
         with:
           node-version: ${{ inputs.node }}
       - if: matrix.ecosystem == 'python'
-        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - uses: ./.soothfast-action/action/install
       # Both sides run on this runner. Walltime gates; set `walltime = "advisory"`
       # under [gate] in soothfast.toml if the runner is too noisy to trust.
@@ -995,14 +995,14 @@ jobs:
         run: cargo soothfast ci gate-import --project "$DIR" --name "$NAME"
       - name: Upload the gate results
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-result-${{ matrix.name }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/soothfast-results
           if-no-files-found: ignore
       - name: Upload the imported measurement
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-baseline-import-${{ matrix.name }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/soothfast-baseline/import-${{ matrix.name }}.json
@@ -1016,7 +1016,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -1116,7 +1116,7 @@ jobs:
         run: cargo soothfast ci docs --no-claims
       - name: Upload the docs result
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-result-docs-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/soothfast-results
@@ -1133,7 +1133,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
       # History for the merge-base, whose claims decide which are unchanged.
@@ -1246,7 +1246,7 @@ jobs:
             --expect-shards "$SHARDS" --plan "$RUNNER_TEMP/plan/plan.json"
       - name: Upload the merged baseline for the site job
         if: ${{ !cancelled() && needs.plan.outputs.site_job == 'true' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-claims-head-attempt-${{ github.run_attempt }}
           path: .soothfast/baselines/head.json
@@ -1297,7 +1297,7 @@ jobs:
           path: ${{ runner.temp }}/soothfast-site
       - name: Upload the claims result
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-result-claims-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/soothfast-results
@@ -1315,7 +1315,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -1455,7 +1455,7 @@ jobs:
           path: ${{ runner.temp }}/soothfast-site
       - name: Upload the site result
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-result-site-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/soothfast-results
@@ -1620,7 +1620,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.checks) }}
     steps:
-      - uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
       # History for the base a spec is gated against.
@@ -1664,7 +1664,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.checks_docs) }}
     steps:
-      - uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
       # History for the base a spec is gated against.
@@ -1703,7 +1703,7 @@ jobs:
       pull-requests: write
       id-token: write
     steps:
-      - uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
       # The base branch, for gh to read the pull request from and for the
@@ -1749,7 +1749,7 @@ jobs:
         run: ./.soothfast-action/action/verdict.sh
       - name: Upload the verdict for comment.yml
         if: "!cancelled()"
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soothfast-verdict-comment-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/soothfast-verdict-comment
@@ -1765,7 +1765,7 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
