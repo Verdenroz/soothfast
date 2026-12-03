@@ -12,6 +12,7 @@
 
 ### 📦 Dependencies
 
+- Bump step-security/harden-runner from 2.21.1 to 2.23.0 (#587)
 - Update yanked pin-project-lite (#602)
 - Bump github/codeql-action/upload-sarif from 4.39.1 to 4.39.4 (#586)
 - Bump astral-sh/setup-uv from 10.3.2 to 10.4.0 (#585)
