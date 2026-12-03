@@ -1,13 +1,26 @@
 # Changelog
 
-## Unreleased (draft vs v0.14.2)
+## 0.14.3 - 2026-12-03
 
 <!-- soothfast:notes -->
-<!-- ### Overview -->
-<!-- What this release means for someone using it. One paragraph. -->
+### Overview
+A patch release that stops the gate building and measuring work a pull request
+cannot have changed. Per-item reuse stored no items whenever a bench ran from
+its stored copy, so every run measured every item again; it now
+records them, and logs a reason whenever a run stores nothing. Whether a changed
+file can reach a bench binary is now read from the HEAD build's dep-info, so a
+docs, config or workflow change no longer builds the merge-base, `[test] inputs`
+no longer count as bench inputs, and a package file no bench reads no longer
+keeps that package in a `pull_requests = "own"` gate. A bench executable built
+on the default branch can now stand in for the merge-base build, because the
+checkout path in its debug info no longer binds it.
 
-<!-- ### Upgrade notes -->
-<!-- What a consumer has to do. "Nothing" is a useful answer. -->
+### Upgrade notes
+Nothing for most repos. Bump the `uses:` pins and `soothfast_ref` together as
+usual. A bench that reads files at run time, rather than embedding them with
+`include_str!` or `include_bytes!`, must list them in `[ci] inputs`, or a change
+to them can skip the merge-base build. Stores recorded by earlier versions hold
+no reusable items; the first default-branch run after the upgrade records them.
 <!-- /soothfast:notes -->
 
 ### 🐛 Fixes
