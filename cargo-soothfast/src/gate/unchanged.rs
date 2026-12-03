@@ -15,18 +15,26 @@ use crate::test::select::{Package, Scope, reach};
 
 /// Whether `refname` leaves the bench binary of the package under gate
 /// alone, so the merge-base would build the same one. Unknown counts as no.
+/// Says which file forced a merge-base build when one does.
 pub(crate) fn bench_inputs_unchanged(common: &CommonArgs, refname: &str) -> bool {
     let root = invoke::project_root();
-    changed_since(&root, Some(refname))
-        .ok()
-        .flatten()
-        .is_some_and(|touched| bench_inputs_untouched(common, &touched))
+    let verdict = match changed_since(&root, Some(refname)).ok().flatten() {
+        Some(touched) => bench_inputs_untouched(common, &touched),
+        None => Err("the changed files are unknown".into()),
+    };
+    if let Err(why) = &verdict {
+        println!("bench inputs: merge-base build needed, {why}");
+    }
+    verdict.is_ok()
 }
 
 /// Whether none of the `touched` files can change the bench binary of the
-/// package under gate. Unknown counts as no.
-pub(crate) fn bench_inputs_untouched(common: &CommonArgs, touched: &BTreeSet<String>) -> bool {
-    let read = || -> Option<bool> {
+/// package under gate, else the first one that can. Unknown counts as no.
+pub(crate) fn bench_inputs_untouched(
+    common: &CommonArgs,
+    touched: &BTreeSet<String>,
+) -> Result<(), String> {
+    let read = || -> Option<Result<(), String>> {
         let package = common.pkg.as_deref()?;
         let root = invoke::project_root();
         let files = Files::read(&root).ok()?;
@@ -50,7 +58,13 @@ pub(crate) fn bench_inputs_untouched(common: &CommonArgs, touched: &BTreeSet<Str
             setup,
         )?;
         let lane = inputs.rust("rust:gate", package)?;
-        Some(leaves_binary_alone(
+        let built = benchexe::stored_inputs(common);
+        let basis = if built.is_some() {
+            "listed or configuring per the HEAD build's dep-info"
+        } else {
+            "read by the lane, no dep-info of the HEAD build"
+        };
+        let forcing = forcing_file(
             &inputs,
             &lane,
             &pkgs,
@@ -58,29 +72,30 @@ pub(crate) fn bench_inputs_untouched(common: &CommonArgs, touched: &BTreeSet<Str
             calling_workflow()
                 .and_then(|caller| workflow_closure(&root, &caller))
                 .as_ref(),
-            benchexe::stored_inputs(common).as_ref(),
+            built.as_ref(),
             touched,
-        ))
+        );
+        Some(forcing.map_or(Ok(()), |file| Err(format!("{file} is {basis}"))))
     };
-    read().unwrap_or(false)
+    read().unwrap_or_else(|| Err("the project cannot be read".into()))
 }
 
-/// Whether no touched file can change the binary `lane` builds. `built` is
+/// The first touched file that can change the binary `lane` builds. `built` is
 /// what the build of HEAD's binary read: a file it does not list cannot
 /// change the binary unless it configures the build. Without it, `[test]
 /// ignore` hides files a build may embed, so only unused workflows, scratch
 /// and other packages' files pass. `workflows` holds what the calling
 /// workflow runs.
-fn leaves_binary_alone(
+fn forcing_file<'a>(
     inputs: &Inputs,
     lane: &Lane,
     pkgs: &[Package],
     test: &TestConfig,
     workflows: Option<&BTreeSet<String>>,
     built: Option<&store::Inputs>,
-    touched: &BTreeSet<String>,
-) -> bool {
-    touched.iter().all(|file| match built {
+    touched: &'a BTreeSet<String>,
+) -> Option<&'a String> {
+    touched.iter().find(|file| !match built {
         Some(built) => {
             !build_wide(file)
                 && !inputs.declared(file)
@@ -234,7 +249,7 @@ mod tests {
         .unwrap();
         let lane = inputs.rust("rust:app", "app").unwrap();
         let touched = touched.iter().map(|f| f.to_string()).collect();
-        leaves_binary_alone(
+        forcing_file(
             &inputs,
             &lane,
             pkgs.packages(),
@@ -243,6 +258,45 @@ mod tests {
             built,
             &touched,
         )
+        .is_none()
+    }
+
+    #[test]
+    fn the_first_file_that_forces_a_build_is_named() {
+        let repo = TempRepo::new("gate-unchanged-forcing");
+        repo.write("app/src/lib.rs", "1");
+        let files = Files::read(&repo.root).unwrap().ids().clone();
+        let setup = Setup {
+            tool: "t".into(),
+            rust_stable: "1".into(),
+            runner: "\"r\"".into(),
+            shards: 1,
+            pins: Pins::default(),
+        };
+        let pkgs = graph(&repo.root);
+        let inputs = Inputs::new(
+            &files,
+            Some(graph(&repo.root)),
+            ignoring(),
+            Vec::new(),
+            setup,
+        )
+        .unwrap();
+        let lane = inputs.rust("rust:app", "app").unwrap();
+        let touched: BTreeSet<String> = ["README.md", "app/src/lib.rs", "z/last.rs"]
+            .map(String::from)
+            .into();
+        let known = built(&["app/src/lib.rs", "z/last.rs"]);
+        let forcing = forcing_file(
+            &inputs,
+            &lane,
+            pkgs.packages(),
+            &ignoring(),
+            None,
+            Some(&known),
+            &touched,
+        );
+        assert_eq!(forcing.map(String::as_str), Some("app/src/lib.rs"));
     }
 
     fn ignoring() -> TestConfig {
