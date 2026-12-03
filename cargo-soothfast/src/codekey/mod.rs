@@ -22,7 +22,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::BufReader;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 
@@ -104,12 +104,16 @@ pub fn exe_symbols<'a>(
         .collect()
 }
 
-/// `functions` as a stored entry keeps them: the object that is `bin` named
-/// [`EXE`] with its symbols normalized, every other object reduced to its
-/// path (its content decides what ran in it), sorted and deduplicated.
-pub fn portable(bin: &Path, functions: &[(String, String)]) -> Vec<(String, String)> {
-    let canonical = bin.canonicalize().ok();
-    let is_bin = |ob: &str| Path::new(ob) == bin || canonical.as_deref() == Some(Path::new(ob));
+/// `functions` as a stored entry keeps them: the objects that are `bins`
+/// named [`EXE`] with their symbols normalized, every other object reduced to
+/// its path (its content decides what ran in it), sorted and deduplicated.
+/// `bins` are the paths one executable may run from.
+pub fn portable(bins: &[&Path], functions: &[(String, String)]) -> Vec<(String, String)> {
+    let canonical: Vec<PathBuf> = bins.iter().filter_map(|b| b.canonicalize().ok()).collect();
+    let is_bin = |ob: &str| {
+        let ob = Path::new(ob);
+        bins.contains(&ob) || canonical.iter().any(|c| c == ob)
+    };
     let set: BTreeSet<(String, String)> = functions
         .iter()
         .filter(|(ob, sym)| !(is_bin(ob) && sym == BELOW_MAIN))
@@ -355,7 +359,7 @@ mod tests {
             f("/w/target/bench", "0x0000000000023eb0"),
         ];
         assert_eq!(
-            portable(Path::new("/w/target/bench"), &functions),
+            portable(&[Path::new("/w/target/bench")], &functions),
             [
                 f("/lib/libc.so.6", ""),
                 f(EXE, "0x0000000000023eb0"),

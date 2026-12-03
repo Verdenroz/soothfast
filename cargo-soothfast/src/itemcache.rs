@@ -171,7 +171,12 @@ impl Items {
         let stored = self.load(&ids);
         let wanted = stored.wanted();
         if wanted.is_empty() {
-            return (none(), Misses::all(Miss::Unstored, ids.len()));
+            let miss = if stored.0.values().all(Vec::is_empty) {
+                Miss::Unstored
+            } else {
+                Miss::NoExe
+            };
+            return (none(), Misses::all(miss, ids.len()));
         }
         let binaries: Option<Vec<Binary>> = bins
             .iter()
@@ -370,6 +375,8 @@ pub enum Miss {
     Unhashed,
     /// Nothing is stored for the item in this scope.
     Unstored,
+    /// Entries are stored, but none ran a function of the bench binary.
+    NoExe,
     /// The binary could not be read at all.
     Unreadable,
 }
@@ -381,6 +388,7 @@ impl Miss {
             Miss::Claims => "claims changed",
             Miss::Unhashed => "unhashable here",
             Miss::Unstored => "never stored",
+            Miss::NoExe => "stored without any bench-binary function",
             Miss::Unreadable => "binary unreadable",
         }
     }
@@ -474,6 +482,21 @@ mod tests {
         let one = Items::at(root.join(scope("one-process")));
         assert!(one.load(&ids()).0["p::a"].is_empty());
         assert_eq!(two.load(&ids()).0["p::a"].len(), 1);
+    }
+
+    #[test]
+    fn entries_that_ran_no_bench_function_are_reported_as_such() {
+        let items = scratch("no-exe");
+        let mut libc_only = entry("k1", 100);
+        libc_only.functions = vec![("/lib/libc.so.6".into(), String::new())];
+        items.store("p::a", libc_only);
+        let listed = [BTreeMap::from([("p::a".to_string(), "fp".to_string())])];
+        let (hits, misses) = items.reusable(&listed, &[(PathBuf::new(), Vec::new())]);
+        assert!(hits[0].is_empty());
+        assert_eq!(
+            misses.to_string(),
+            "1 stored without any bench-binary function"
+        );
     }
 
     #[test]
