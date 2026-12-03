@@ -10,6 +10,10 @@
 <!-- What a consumer has to do. "Nothing" is a useful answer. -->
 <!-- /soothfast:notes -->
 
+### ⚡ Performance
+
+- Build the site beside the gate on pull requests (#601)
+
 ### 📦 Dependencies
 
 - Bump step-security/harden-runner from 2.21.1 to 2.23.0 (#587)
