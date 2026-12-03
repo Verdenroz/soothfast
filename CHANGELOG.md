@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased (draft vs v0.14.2)
+
+<!-- soothfast:notes -->
+<!-- ### Overview -->
+<!-- What this release means for someone using it. One paragraph. -->
+
+<!-- ### Upgrade notes -->
+<!-- What a consumer has to do. "Nothing" is a useful answer. -->
+<!-- /soothfast:notes -->
+
+### 🐛 Fixes
+
+- Restore per-item reuse and serve master bins to the merge-base (#607)
+
+
 ## 0.14.2 - 2026-12-03
 
 <!-- soothfast:notes -->
