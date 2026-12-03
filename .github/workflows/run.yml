@@ -378,10 +378,10 @@ jobs:
       # A gate job of its own reads the packed stores, and the site build, in
       # the docs job or the site job, lists the bench items for its coverage badges.
       - name: Pack the stores
-        if: always() && (env.GATES_HERE != 'true' || needs.plan.outputs.site_in_docs == 'true' || needs.plan.outputs.site_job == 'true')
+        if: always() && (env.GATES_HERE != 'true' || needs.plan.outputs.site_in_docs == 'true')
         run: if [ -d "$RUNNER_TEMP/store" ]; then tar -C "$RUNNER_TEMP/store" -cf "$RUNNER_TEMP/store.tar" .; fi
       - name: Upload the stores
-        if: always() && (env.GATES_HERE != 'true' || needs.plan.outputs.site_in_docs == 'true' || needs.plan.outputs.site_job == 'true')
+        if: always() && (env.GATES_HERE != 'true' || needs.plan.outputs.site_in_docs == 'true')
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: soothfast-store-bench
@@ -641,7 +641,7 @@ jobs:
   # Stores the lanes a pull request or the default branch passed, under the run's own ref, for later runs to carry.
   lane-store:
     name: Save lane passes
-    needs: [plan, build-bench, gate-rust, gate, docs, claims, site, check, check-docs]
+    needs: [plan, build-bench, gate-rust, gate, docs, claims, site, site-pr, check, check-docs]
     if: >-
       ${{ !cancelled() && needs.plan.result == 'success' && (github.event_name == 'pull_request'
       || (github.event_name == 'push'
@@ -1252,6 +1252,16 @@ jobs:
           path: .soothfast/baselines/head.json
           if-no-files-found: ignore
           retention-days: 1
+      # The site-pr job of later pull requests reads it.
+      - name: Save the merged baseline for pull request sites
+        if: >-
+          !cancelled() && needs.plan.outputs.site_job == 'true' && github.event_name == 'push'
+          && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+          && hashFiles('.soothfast/baselines/head.json') != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .soothfast/baselines/head.json
+          key: soothfast-site-baseline-${{ github.event.repository.default_branch }}-${{ github.sha }}
       # The site builds even when a check failed, so the verdict still gets a
       # site result. The trend point and the Pages upload follow passing docs
       # and claims checks.
@@ -1293,13 +1303,14 @@ jobs:
           path: ${{ runner.temp }}/soothfast-results
           if-no-files-found: ignore
 
-  # The site build when a `site_run` hook reads the spec jobs' builds. It
-  # waits for them and for the claims job's merged baseline, and the docs
-  # check waits for neither.
+  # The site build when a `site_run` hook reads the spec jobs' builds. On a
+  # default-branch push it waits for them and for the claims job's merged
+  # baseline, and the docs check waits for neither. A pull request builds it
+  # in site-pr beside the gate.
   site:
     name: site
     needs: [plan, docs, claims, check-docs]
-    if: ${{ !cancelled() && github.event_name != 'schedule' && needs.plan.outputs.site_job == 'true' }}
+    if: ${{ !cancelled() && github.event_name != 'schedule' && github.event_name != 'pull_request' && needs.plan.outputs.site_job == 'true' }}
     runs-on: ${{ fromJSON(needs.plan.outputs.runs_on) }}
     permissions:
       contents: read
@@ -1450,6 +1461,151 @@ jobs:
           path: ${{ runner.temp }}/soothfast-results
           if-no-files-found: ignore
 
+  # A pull request's site build, beside the gate rather than after it. It
+  # reads the bench executables and the merged baseline the default branch's
+  # last push saved, so its pages may carry those numbers rather than this
+  # branch's.
+  site-pr:
+    name: site
+    needs: [plan, build-rustdoc, check-docs]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.plan.outputs.site_job == 'true' }}
+    runs-on: ${{ fromJSON(needs.plan.outputs.runs_on) }}
+    permissions:
+      contents: read
+    steps:
+      - uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          repository: Verdenroz/soothfast
+          ref: ${{ inputs.soothfast_ref }}
+          path: .soothfast-action
+          sparse-checkout: |
+            action
+            action.yml
+            Cargo.toml
+          persist-credentials: false
+      - id: soothfast
+        uses: ./.soothfast-action/action/install
+      - name: Install the pinned rustdoc toolchain
+        run: ./.soothfast-action/action/rustdoc-toolchain.sh
+      - name: Download the built stores
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: soothfast-store-rustdoc
+          path: ${{ runner.temp }}/store-in
+      - name: Unpack the built stores
+        id: store
+        run: |
+          if [ -f "$RUNNER_TEMP/store-in/store.tar" ]; then
+            mkdir -p .soothfast
+            tar -xf "$RUNNER_TEMP/store-in/store.tar" -C .soothfast
+            echo "CARGO_INCREMENTAL=0" >>"$GITHUB_ENV"
+            echo "hit=true" >>"$GITHUB_OUTPUT"
+          fi
+      # Without the built stores, the docs job's rustdoc cache and the rustdoc
+      # target, read only.
+      - if: steps.store.outputs.hit != 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rustdoc
+          save-if: "false"
+      - name: Name the docs job's rustdoc cache
+        if: steps.store.outputs.hit != 'true'
+        id: rustdoc-key
+        env:
+          RUNNER_OS_NAME: ${{ runner.os }}
+          RUNNER_ARCH_NAME: ${{ runner.arch }}
+        run: echo "prefix=soothfast-rustdoc-docs--${RUNNER_OS_NAME}-${RUNNER_ARCH_NAME}" >>"$GITHUB_OUTPUT"
+      - name: Restore the docs job's rustdoc JSON
+        if: steps.store.outputs.hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .soothfast/rustdoc
+          key: ${{ steps.rustdoc-key.outputs.prefix }}-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            ${{ steps.rustdoc-key.outputs.prefix }}-${{ github.ref_name }}-
+            ${{ steps.rustdoc-key.outputs.prefix }}-${{ github.event.pull_request.base.ref || github.ref_name }}-
+            ${{ steps.rustdoc-key.outputs.prefix }}-${{ github.event.repository.default_branch }}-
+      # The hook reads the executables and rustdoc JSON the spec jobs built,
+      # so this job compiles neither again.
+      - name: Download the spec jobs' builds
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: soothfast-store-spec-*
+          path: ${{ runner.temp }}/spec-stores
+      - name: Name the bench executables' cache
+        id: bins-key
+        env:
+          RUNNER_OS_NAME: ${{ runner.os }}
+          RUNNER_ARCH_NAME: ${{ runner.arch }}
+        run: echo "prefix=soothfast-bins-build-bench--${RUNNER_OS_NAME}-${RUNNER_ARCH_NAME}" >>"$GITHUB_OUTPUT"
+      - name: Restore the default branch's bench executables
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .soothfast/bins
+          key: ${{ steps.bins-key.outputs.prefix }}-${{ github.event.repository.default_branch }}-${{ github.sha }}
+          restore-keys: |
+            ${{ steps.bins-key.outputs.prefix }}-${{ github.event.pull_request.base.ref }}-
+            ${{ steps.bins-key.outputs.prefix }}-${{ github.event.repository.default_branch }}-
+      # The executable store is keyed by the compiler, and the spec jobs build on stable.
+      - name: Merge the spec builds
+        id: spec-stores
+        env:
+          CLI: ${{ steps.soothfast.outputs.bin }}
+        run: |
+          shopt -s nullglob globstar
+          for tar in "$RUNNER_TEMP"/spec-stores/**/store.tar; do
+            dir=$(mktemp -d)
+            tar -xf "$tar" -C "$dir"
+            "$CLI" cache merge --from "$dir"
+            rm -rf "$dir"
+            hit=true
+          done
+          if [ "${hit:-}" = true ]; then
+            rustup toolchain install stable --profile minimal
+            echo "hit=true" >>"$GITHUB_OUTPUT"
+          fi
+      # The default branch's merged baseline from its last push. Without one
+      # the hook would fall back to a baseline that does not exist.
+      - name: Restore the default branch's baseline
+        id: baseline
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .soothfast/baselines/head.json
+          key: soothfast-site-baseline-${{ github.event.repository.default_branch }}-${{ github.sha }}
+          restore-keys: |
+            soothfast-site-baseline-${{ github.event.repository.default_branch }}-
+      - name: Note a missing baseline
+        if: steps.baseline.outputs.cache-matched-key == ''
+        run: |
+          echo "site: no stored baseline, rendering without measurements"
+          echo "SOOTHFAST_ALLOW_MISSING_BASELINE=1" >>"$GITHUB_ENV"
+      - name: Build the site
+        if: ${{ !cancelled() }}
+        env:
+          SPEC_BUILDS: ${{ steps.spec-stores.outputs.hit }}
+        run: |
+          # The compiler and CARGO_INCREMENTAL the spec and bench jobs built under, which the store keys name.
+          if [ "$SPEC_BUILDS" = true ]; then
+            export RUSTUP_TOOLCHAIN=stable CARGO_INCREMENTAL=0
+          fi
+          cargo soothfast ci site --out "$RUNNER_TEMP/soothfast-site"
+      - name: Upload the site result
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: soothfast-result-site-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/soothfast-results
+          if-no-files-found: ignore
+
   # One job per spec, proto, coverage, capture and site check the plan found
   # in soothfast.toml. Each is `cargo soothfast ci KIND`, so its flags and
   # packages come from the file.
@@ -1538,7 +1694,7 @@ jobs:
 
   verdict:
     name: verdict
-    needs: [plan, test, test-projects, build-bench, gate-rust, gate, docs, claims, site, check, check-docs]
+    needs: [plan, test, test-projects, build-bench, gate-rust, gate, docs, claims, site, site-pr, check, check-docs]
     if: always() && github.event_name == 'pull_request'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
     environment: soothfast-bot
