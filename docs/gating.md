@@ -29,7 +29,15 @@ single pass whose assertions still run. The merge-base is not built at all
 when every changed file is a workflow the calling one does not run, a
 `.github/` file outside `workflows/` and `actions/`, scratch output, or a file
 of a package the gated package does not depend on: HEAD is measured alone, as
-in the identical pass, and its run is stored under its own binary only. Under callgrind that pass plans the
+in the identical pass, and its run is stored under its own binary only.
+Once HEAD's bench binary has been built, that decision comes from the build's
+dep-info instead: a changed file that neither the rustc dep-info nor a build
+script's `rerun-if-changed` lists, and that does not configure the build
+(`Cargo.toml`, `Cargo.lock`, `build.rs`, toolchain and `.cargo` config), cannot
+change the binary. A bench that reads files at run time (`File::open`, fixtures
+under `CARGO_MANIFEST_DIR`) is invisible to dep-info, so list them in
+`[ci] inputs` or embed them with `include_str!` or `include_bytes!`. Without a
+stored build of HEAD, the file rules above apply. Under callgrind that pass plans the
 one binary per item: stored items are spliced in with their claims, only the
 rest are measured, and what is measured is stored along with the run. The
 first identical run, such as the first after an upgrade, therefore costs one
