@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased (draft vs v0.14.1)
+
+<!-- soothfast:notes -->
+<!-- ### Overview -->
+<!-- What this release means for someone using it. One paragraph. -->
+
+<!-- ### Upgrade notes -->
+<!-- What a consumer has to do. "Nothing" is a useful answer. -->
+<!-- /soothfast:notes -->
+
+### 📦 Dependencies
+
+- Update yanked pin-project-lite (#602)
+- Bump github/codeql-action/upload-sarif from 4.39.1 to 4.39.4 (#586)
+- Bump astral-sh/setup-uv from 10.3.2 to 10.4.0 (#585)
+- Bump actions/upload-artifact from 4.6.2 to 7.0.2 (#584)
+- Bump ossf/scorecard-action from 2.4.4 to 2.6.0 (#583)
+- Bump @cloudflare/workers-types from 5.20261025.1 to 5.20261124.1 in /bot (#588)
+
+
 ## 0.14.1 - 2026-12-02
 
 <!-- soothfast:notes -->
