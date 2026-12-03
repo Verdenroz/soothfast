@@ -853,6 +853,14 @@ and merges the spec builds into its stores, so a hook that renders routes
 pages compiles nothing. The bench build job uploads the bench executables it
 built as well, so the coverage badges <code>report render</code> writes list the bench
 items without building the bench target again.</p>
+<p>A pull request builds the same site in a <code>site-pr</code> job beside the gate
+instead of after it, so the site adds nothing to the run's length and a
+failed build still fails the verdict. It restores the bench executables and
+the merged baseline the default branch's last push saved, so its pages may
+carry that branch's numbers. When no baseline is stored, the job logs <code>site:
+no stored baseline, rendering without measurements</code> and sets
+<code>SOOTHFAST_ALLOW_MISSING_BASELINE=1</code>, which makes <code>report render</code> write its
+tables empty instead of failing on the baseline the hook names.</p>
 <p>The site renders every markdown file under <code>[site] docs_dir</code> and copies every
 other file there as an asset. When <code>docs_dir</code> is also a package, list what
 must not be published in <code>[site] exclude</code>, globs relative to <code>docs_dir</code>:</p>
