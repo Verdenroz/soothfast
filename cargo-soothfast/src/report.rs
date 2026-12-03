@@ -91,6 +91,15 @@ fn load_baseline_required(name: &str) -> Result<Value, String> {
     }
 }
 
+/// `render`'s baseline. `SOOTHFAST_ALLOW_MISSING_BASELINE=1` renders a missing one as no measurements.
+fn render_baseline(name: &str) -> Result<Value, String> {
+    let allow_missing = std::env::var("SOOTHFAST_ALLOW_MISSING_BASELINE").is_ok_and(|v| v == "1");
+    match invoke::load_baseline(name) {
+        Ok(None) if allow_missing => Ok(serde_json::json!({ "version": 1, "items": {} })),
+        _ => load_baseline_required(name),
+    }
+}
+
 fn render(args: &[String]) -> i32 {
     let mut a = match parse(args) {
         Ok(a) => a,
@@ -100,7 +109,7 @@ fn render(args: &[String]) -> i32 {
         Ok(defaults) => a.use_defaults(defaults),
         Err(e) => return err(&e),
     }
-    let baseline = match load_baseline_required(a.baseline_name()) {
+    let baseline = match render_baseline(a.baseline_name()) {
         Ok(b) => b,
         Err(e) => return err(&e),
     };
@@ -824,6 +833,13 @@ mod tests {
                 allocs_pct: 5.0,
             },
         })
+    }
+
+    #[test]
+    fn an_empty_baseline_renders_a_table_without_rows() {
+        let table = soothfast_report::perf_table::markdown(&json!({ "version": 1, "items": {} }));
+        assert!(table.contains("| item |"));
+        assert_eq!(table.lines().filter(|l| l.starts_with('|')).count(), 2);
     }
 
     const HARNESS: &str = "cargo bench failed: unknown runner arg \"--cpu-hide\"";

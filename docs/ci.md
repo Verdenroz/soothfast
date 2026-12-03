@@ -886,6 +886,15 @@ pages compiles nothing. The bench build job uploads the bench executables it
 built as well, so the coverage badges `report render` writes list the bench
 items without building the bench target again.
 
+A pull request builds the same site in a `site-pr` job beside the gate
+instead of after it, so the site adds nothing to the run's length and a
+failed build still fails the verdict. It restores the bench executables and
+the merged baseline the default branch's last push saved, so its pages may
+carry that branch's numbers. When no baseline is stored, the job logs `site:
+no stored baseline, rendering without measurements` and sets
+`SOOTHFAST_ALLOW_MISSING_BASELINE=1`, which makes `report render` write its
+tables empty instead of failing on the baseline the hook names.
+
 The site renders every markdown file under `[site] docs_dir` and copies every
 other file there as an asset. When `docs_dir` is also a package, list what
 must not be published in `[site] exclude`, globs relative to `docs_dir`:
