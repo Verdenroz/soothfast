@@ -141,13 +141,14 @@ sandbox_args() {
     -e "RUNNER_POOL=$mode"
 }
 
-# api METHOD PATH [curl args]: the token comes from the file named by SOOTHFAST_RUNNER_TOKEN_FILE.
+# api METHOD PATH [curl args]: the token comes from the file named by SOOTHFAST_RUNNER_TOKEN_FILE;
+# the header goes through a descriptor so stdin stays free for a request body.
 api() {
   local method=$1 path=$2
   shift 2
-  printf 'Authorization: Bearer %s\n' "$(<"$SOOTHFAST_RUNNER_TOKEN_FILE")" |
-    curl -fsS -X "$method" -H @- \
-      -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' \
-      "$API_URL/repos/$REPO$path" "$@"
+  curl -sS --fail-with-body -X "$method" \
+    -H @<(printf 'Authorization: Bearer %s\n' "$(<"$SOOTHFAST_RUNNER_TOKEN_FILE")") \
+    -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' \
+    "$API_URL/repos/$REPO$path" "$@"
 }
 

@@ -37,6 +37,7 @@ external contributors".
 ```bash
 podman build -t soothfast-runner:dev runner/
 runner/smoke.sh soothfast-runner:dev          # both modes; or add pr / trusted, then a pool name
+# it uses its own network, proxy and cache volume (soothfast-smoke-*), so it can run next to live runners
 ```
 
 `smoke.sh` runs the image with the same flags as `launch.sh` and checks the

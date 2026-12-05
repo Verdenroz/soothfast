@@ -32,22 +32,29 @@ box() {
   local flags flag_lines
   flag_lines=$(
     load_pool "${box_pool:-$pool}"
-    PROXY=$smoke_proxy
-    PROXY_URL=http://$smoke_proxy:3128
-    PROXY_CONF=$shipped_conf
+    smoke_names
     sandbox_args "$mode" "${slot:-}"
   )
   mapfile -t flags <<<"$flag_lines"
   podman run "${flags[@]}" --entrypoint bash "$IMAGE" -c "$script"
 }
 
-load_pool "$pool"
-# shellcheck disable=SC2031
-smoke_proxy=$PROXY-smoke
+# Test-only names, so the smoke test can run next to live runners and never touches their network, proxy or cache.
+smoke_prefix=${SOOTHFAST_SMOKE_PREFIX:-soothfast-smoke}
+smoke_network=$smoke_prefix-net
+smoke_proxy=$smoke_prefix-proxy
+smoke_cache=$smoke_prefix-cache
 shipped_conf=$RUNNER_DIR/proxy/squid.conf
-PROXY=$smoke_proxy
-PROXY_URL=http://$PROXY:3128
-PROXY_CONF=$shipped_conf
+smoke_names() {
+  NETWORK=$smoke_network
+  PROXY=$smoke_proxy
+  PROXY_URL=http://$PROXY:3128
+  PROXY_CONF=$shipped_conf
+  CACHE_VOLUME=$smoke_cache
+}
+
+load_pool "$pool"
+smoke_names
 
 volumes_before=$(podman volume ls -q | sort)
 created_net=
@@ -126,13 +133,31 @@ SOOTHFAST_RUNNER_LABELS_PR=self-hosted,soothfast
 SOOTHFAST_RUNNER_LABELS_TRUSTED=self-hosted,clash-trusted
 POOL
 
+launch_env=(SOOTHFAST_RUNNER_DRY_RUN=1)
 launch_dry() {
   local dir=$1
   shift
   env -i HOME="$HOME" PATH="$PATH" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$UID}" \
-    SOOTHFAST_RUNNER_CONFIG_DIR="$dir" SOOTHFAST_RUNNER_DRY_RUN=1 SOOTHFAST_RUNNER_IMAGE="$IMAGE" \
-    SOOTHFAST_RUNNER_PROXY="$smoke_proxy" SOOTHFAST_RUNNER_PROXY_CONF="$shipped_conf" \
-    "$RUNNER_DIR/launch.sh" "$@" 2>&1
+    SOOTHFAST_RUNNER_CONFIG_DIR="$dir" SOOTHFAST_RUNNER_IMAGE="$IMAGE" \
+    SOOTHFAST_RUNNER_NETWORK="$smoke_network" SOOTHFAST_RUNNER_PROXY="$smoke_proxy" \
+    SOOTHFAST_RUNNER_CACHE="$smoke_cache" SOOTHFAST_RUNNER_PROXY_CONF="$shipped_conf" \
+    "${launch_env[@]}" "$RUNNER_DIR/launch.sh" "$@" 2>&1
+}
+
+mkdir "$config/bin"
+cat >"$config/bin/curl" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  *generate-jitconfig*) echo '{"message":"Validation Failed"}'; exit 22 ;;
+  *) echo '{"default_branch":"main"}' ;;
+esac
+STUB
+chmod +x "$config/bin/curl"
+echo token-smoke >"$config/token"
+
+launch_stubbed() {
+  launch_env=(PATH="$config/bin:$PATH" SOOTHFAST_RUNNER_TOKEN_FILE="$config/token")
+  launch_dry "$@"
 }
 
 (
@@ -142,6 +167,7 @@ launch_dry() {
   check "dry run registers the pool's trusted labels" test "$(launch_dry "$config" 1 trusted small | grep -c 'small-trusted-1 .* labels \["self-hosted","smoke-small-trusted"\]')" = 1
   check "dry run registers a pool to its own repository" test "$(launch_dry "$config" 1 pr small | grep -c 'small-pr-1 in o/small, ')" = 1
   check "a pool of another repository may reuse the labels" test "$(launch_dry "$config" 1 pr twin | grep -c 'twin-pr-1 in o/twin, group 1, labels \["self-hosted","smoke-small"\]')" = 1
+  check "a failed registration reports the API's message" test "$(launch_stubbed "$config" 1 pr small | grep -c 'GitHub API error for o/small: Validation Failed')" = 1
   check "two pools sharing labels are refused" test "$(launch_dry "$config/clash" 1 pr clash | grep -c 'share the labels')" = 1
   box_pool=small
   for mode in "${modes[@]}"; do

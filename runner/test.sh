@@ -28,13 +28,24 @@ printf 'SOOTHFAST_RUNNER_REPO=o/b\nSOOTHFAST_RUNNER_TOKEN_FILE=%s\nSOOTHFAST_RUN
 cat >"$work/bin/curl" <<'EOF'
 #!/usr/bin/env bash
 args=("$@")
-url=${args[${#args[@]}-1]}
+auth=
+body=
 for i in "${!args[@]}"; do
-  [ "${args[$i]}" = -d ] && body=${args[$((i + 1))]} || true
-  case ${args[$i]} in https://*) url=${args[$i]} ;; esac
+  case ${args[$i]} in
+    -H) case ${args[$((i + 1))]} in @*) auth=$(cat "${args[$((i + 1))]#@}") ;; esac ;;
+    -d) body=${args[$((i + 1))]}
+        [ "$body" != @- ] || body=$(cat) ;;
+    https://*) url=${args[$i]} ;;
+  esac
 done
+grep -q '^Authorization: Bearer token-' <<<"$auth" || { echo '{"message":"Bad credentials"}'; exit 22; }
+if grep -qE -- '-X (POST|PATCH)' <<<"$*" && [ -z "$body" ]; then
+  echo '{"message":"Problems parsing JSON"}'
+  exit 22
+fi
 repo=$(sed -E 's|.*/repos/([^/]+/[^/]+)/.*|\1|' <<<"$url")
 case $url in
+  */generate-jitconfig) echo '{"encoded_jit_config":"abc"}' ;;
   */actions/runners*)
     if [ "$repo" = o/b ]; then
       [ -z "${FAIL_B:-}" ] || { echo "curl: (22) 500" >&2; exit 22; }
@@ -99,6 +110,21 @@ labels_within_repository() {
     grep -q 'share the labels .* in o/a' <<<"$out"
 }
 
+api_sends_header_and_stdin_body() {
+  local out
+  SOOTHFAST_RUNNER_CONFIG_DIR=$work/cfg
+  export SOOTHFAST_RUNNER_CONFIG_DIR
+  # shellcheck source=runner/lib.sh
+  source "$dir/lib.sh" &&
+    PATH=$work/bin:$PATH &&
+    load_pool default &&
+    out=$(printf '{"name":"x"}' | api POST /actions/runners/generate-jitconfig -d @-) &&
+    [ "$out" = '{"encoded_jit_config":"abc"}' ] &&
+    ! out=$(printf '' | api POST /actions/runners/generate-jitconfig -d @- 2>&1) &&
+    grep -q 'Problems parsing JSON' <<<"$out"
+}
+
+check "api sends the token header and a body piped on stdin" api_sends_header_and_stdin_body
 check "heartbeat publishes each repository's own label sets" publishes_each_repository
 check "a failing repository does not stop the others and is named" failing_repository_is_named
 check "a repository with no runner online is named and the others still publish" empty_repository_is_named
