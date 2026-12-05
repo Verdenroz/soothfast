@@ -39,7 +39,22 @@ runs:
     - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
       with:
         toolchain: stable
-    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+    - name: Read the local cache directory
+      id: local
+      shell: bash
+      run: echo "dir=${SOOTHFAST_LOCAL_CACHE:-}" >>"$GITHUB_OUTPUT"
+    - name: Restore the target and registry from the local cache
+      if: steps.local.outputs.dir != ''
+      shell: bash
+      env:
+        LOCAL_CACHE: ${{ github.action_path }}/../local-cache.sh
+        SLUG: ${{ inputs.slug }}
+      run: |
+        name=target-check-$SLUG-$(rustc -vV | sed -n 's/^commit-hash: //p')
+        "$LOCAL_CACHE" restore "$name" target
+        "$LOCAL_CACHE" restore registry ~/.cargo/registry
+    - if: steps.local.outputs.dir == ''
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         shared-key: check-${{ inputs.slug }}
         save-if: ${{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
@@ -82,6 +97,16 @@ runs:
         RUNS: ${{ inputs.runs }}
         SOOTHFAST_REGEN: ${{ inputs.regen == 'true' && 'true' || '' }}
       run: cargo soothfast ci checks $RUNS
+    - name: Save the target and registry to the local cache
+      if: ${{ !cancelled() && steps.local.outputs.dir != '' && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+      shell: bash
+      env:
+        LOCAL_CACHE: ${{ github.action_path }}/../local-cache.sh
+        SLUG: ${{ inputs.slug }}
+      run: |
+        name=target-check-$SLUG-$(rustc -vV | sed -n 's/^commit-hash: //p')
+        "$LOCAL_CACHE" save "$name" target
+        "$LOCAL_CACHE" save registry ~/.cargo/registry
     # Both lanes are store hits after the check, so this only copies what
     # the site's routes pages and the regeneration read.
     - name: Stage the spec builds
