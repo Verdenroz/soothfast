@@ -33,10 +33,13 @@ box() {
   podman run "${flags[@]}" --entrypoint bash "$IMAGE" -c "$script"
 }
 
-gateway=$(podman network inspect "$NETWORK" --format '{{(index .Subnets 0).Gateway}}')
-lan=$(ip -4 route show default | awk '{print $3; exit}')
+PROXY=$PROXY-smoke
+PROXY_URL=http://$PROXY:3128
+PROXY_CONF=$RUNNER_DIR/proxy/squid.conf
 
 ensure_proxy
+gateway=$(podman network inspect "$NETWORK" --format '{{(index .Subnets 0).Gateway}}')
+lan=$(ip -4 route show default | awk '{print $3; exit}')
 created_cache=
 podman volume exists "$CACHE_VOLUME" || { podman volume create "$CACHE_VOLUME" >/dev/null; created_cache=1; }
 
@@ -74,5 +77,6 @@ for mode in "${modes[@]}"; do
 done
 
 check "no anonymous volumes left behind" test -z "$(podman volume ls -q --filter dangling=true | grep -E '^[0-9a-f]{64}$' || true)"
+podman rm -f "$PROXY" >/dev/null
 [ -z "$created_cache" ] || podman volume rm "$CACHE_VOLUME" >/dev/null
 exit "$failed"

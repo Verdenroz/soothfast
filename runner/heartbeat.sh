@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Publish which runner pools are online in the SOOTHFAST_RUNNERS repository variable.
 # Usage: heartbeat.sh [stop]   (stop writes t as 0 so consumers fall back at once)
-# Inputs: SOOTHFAST_RUNNER_TOKEN_FILE, SOOTHFAST_RUNNER_REPO.
+# Inputs: the settings in README.md.
 set -euo pipefail
 
 # shellcheck source=runner/lib.sh
@@ -20,13 +20,12 @@ if [ "${1:-}" = stop ]; then
   exit 0
 fi
 
+pools=$(jq -cn --argjson pr "$(labels_json pr)" --argjson trusted "$(labels_json trusted)" '[$pr, $trusted]')
 labels=$(
   api GET "/actions/runners?per_page=100" |
-    jq -c --arg prefix "sf-$(hostname -s)-" '
-      [.runners[] | select(.status == "online" and (.name | startswith($prefix))) | [.labels[].name]]
-      | map(select(index("soothfast") or index("soothfast-trusted")))
-      | map(if index("soothfast-trusted") then ["self-hosted", "soothfast-trusted"] else ["self-hosted", "soothfast"] end)
-      | unique'
+    jq -c --arg prefix "$NAME_PREFIX-" --argjson pools "$pools" '
+      [.runners[] | select(.status == "online" and (.name | startswith($prefix))) | [.labels[].name]] as $online
+      | $pools | map(select(. as $pool | any($online[]; . as $have | ($pool - $have) == [])))'
 )
 
 if [ "$labels" = '[]' ]; then

@@ -4,7 +4,7 @@ Description=Mark soothfast runners offline on shutdown
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-EnvironmentFile=%h/.config/soothfast-runner.env
+EnvironmentFile=-%h/.config/soothfast-runner/env
 ExecStart=/usr/bin/true
 ExecStop=/path/to/soothfast/runner/heartbeat.sh stop
 
