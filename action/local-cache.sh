@@ -33,8 +33,13 @@ save)
   mv "$root/tmp.$$" "$root/$gen"
   ln -sfn "$gen" "$root/current.$$"
   mv -T "$root/current.$$" "$root/current"
+  keep=${SOOTHFAST_LOCAL_CACHE_KEEP:-2}
+  if ! [[ $keep =~ ^[1-9][0-9]*$ ]]; then
+    echo "SOOTHFAST_LOCAL_CACHE_KEEP=$keep is not a positive integer; keeping 2"
+    keep=2
+  fi
   # shellcheck disable=SC2012
-  ls -d "$root"/[0-9]* | sort | head -n -2 | xargs -r rm -rf
+  ls -d "$root"/[0-9]* | sort | head -n "-$keep" | xargs -r rm -rf
   echo "saved local cache $2"
   ;;
 esac

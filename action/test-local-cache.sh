@@ -65,3 +65,14 @@ for i in $(seq 200); do head -c 100000 /dev/zero >"$work/big/$i"; done
 for _ in 1 2; do "$cache" save t "$work/src" >/dev/null & done
 wait
 expect "a restore racing two saves is complete" "$(find "$work/restored" -type f | wc -l)" 200
+
+for keep in 1 3; do
+  rm -rf "$store"
+  for _ in 1 2 3 4 5; do SOOTHFAST_LOCAL_CACHE_KEEP=$keep "$cache" save t "$work/src" >/dev/null; done
+  expect "keep=$keep leaves $keep generations" "$(generations)" "$keep"
+done
+for keep in 0 x -1 ""; do
+  rm -rf "$store"
+  for _ in 1 2 3 4; do SOOTHFAST_LOCAL_CACHE_KEEP=$keep "$cache" save t "$work/src" >/dev/null; done
+  expect "keep=[$keep] falls back to two generations" "$(generations)" 2
+done
