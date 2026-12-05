@@ -661,6 +661,37 @@ Per-project gate jobs:
 `step-security/harden-runner` is the first step of every job; it targets
 hosted runners and its network audit may not apply on yours.
 
+### Local compile cache
+
+A runner that mounts a persistent directory can serve the large compile
+caches from it instead of `actions/cache`, which is slow and capped at 10 GB.
+Set `SOOTHFAST_LOCAL_CACHE` in the runner's environment to the absolute path
+of the mount. When it is unset or empty every job uses `actions/cache` as on
+a hosted runner.
+
+Three caches use it, under `<dir>/<owner>/<repo>/<name>`:
+
+- The cargo registry, named `registry`.
+- The bench target, named `soothfast-target-bench-<os>-<arch>-<rustc commit>`.
+- The check job's target, named `target-check-<slug>-<rustc commit>`.
+
+The small stores (measured runs, bench executables, lanes, rustdoc JSON and
+test passes) stay on `actions/cache`, so hosted and self-hosted runs share
+measurements.
+
+Each name holds generation directories and a `current` symlink to the newest.
+A save copies into a new generation, swaps `current` under a lock, and keeps
+the newest `SOOTHFAST_LOCAL_CACHE_KEEP` generations (default 2, at least 1; a
+value that is not a positive integer is ignored with a notice). A restore
+holds a shared lock while it copies, so a concurrent save cannot delete the
+generation it reads.
+
+A read-only mount restores without saving, which is how to keep pull request
+jobs from writing. Both targets save only on a push to the default branch, and the bench target
+only when a build recompiled something.
+Nothing deletes the names an older toolchain left behind, so clear them from
+the host.
+
 ## One build
 
 Every job that gates, checks docs or runs `spec` commands used to compile for
