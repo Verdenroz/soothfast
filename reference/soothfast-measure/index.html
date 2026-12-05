@@ -257,7 +257,7 @@ enough: an AVX-512-compiled glibc loader SIGILLs before main().</p>
 <figure class="code"><figcaption class="code-bar"><span class="code-lang">rust · ignore</span><button class="code-copy" type="button" data-copy>Copy</button></figcaption><pre><code><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> <span class="tok-fn">summarize</span>(values: &amp;<span class="tok-kw">mut</span> [<span class="tok-ty">f64</span>]) -&gt; <span class="tok-ty">Summary</span>
 </code></pre></figure>
 <p>Summarize a non-empty sample set. Sorts in place.</p>
-<div class="evidence-panel"><div class="ev-ledger"><div class="ev-ledger-head">verified claims</div><div class="ev-row ev-row-pass"><span class="ev-mark">✓</span><span class="ev-item">alloc</span><span class="ev-detail">allocs 4 &lt;= 8</span></div><div class="ev-row ev-row-pass"><span class="ev-mark">✓</span><span class="ev-item">complexity</span><span class="ev-detail">claimed O(n log n); growth drift x1.12 over sizes [1024, 4096, 16384] (limit x2.5)</span></div></div><div class="ev-ledger"><div class="ev-ledger-head">measured as `soothfast_measure::bench_summarize`</div><div class="ev-row"><span class="ev-metric">median walltime (ns)</span><span class="ev-actual">332789</span></div><div class="ev-row"><span class="ev-metric">p99 walltime (ns)</span><span class="ev-actual">341544</span></div><div class="ev-row"><span class="ev-metric">allocations/iter</span><span class="ev-actual">4</span></div><div class="ev-row"><span class="ev-metric">allocated bytes/iter</span><span class="ev-actual">524288</span></div></div></div>
+<div class="evidence-panel"><div class="ev-ledger"><div class="ev-ledger-head">verified claims</div><div class="ev-row ev-row-pass"><span class="ev-mark">✓</span><span class="ev-item">alloc</span><span class="ev-detail">allocs 4 &lt;= 8</span></div><div class="ev-row ev-row-pass"><span class="ev-mark">✓</span><span class="ev-item">complexity</span><span class="ev-detail">claimed O(n log n); growth drift x1.11 over sizes [1024, 4096, 16384] (limit x2.5)</span></div></div><div class="ev-ledger"><div class="ev-ledger-head">measured as `soothfast_measure::bench_summarize`</div><div class="ev-row"><span class="ev-metric">median walltime (ns)</span><span class="ev-actual">338048</span></div><div class="ev-row"><span class="ev-metric">p99 walltime (ns)</span><span class="ev-actual">353355</span></div><div class="ev-row"><span class="ev-metric">allocations/iter</span><span class="ev-actual">4</span></div><div class="ev-row"><span class="ev-metric">allocated bytes/iter</span><span class="ev-actual">524288</span></div></div></div>
 <h2 id="soothfast-measure-sweep"><code>soothfast_measure::sweep</code><a class="anchor" href="#soothfast-measure-sweep" aria-label="Link to this section">#</a></h2>
 <h3 id="drift-limit-constant"><code>DRIFT_LIMIT</code> <sup>constant</sup><a class="anchor" href="#drift-limit-constant" aria-label="Link to this section">#</a></h3>
 <figure class="code"><figcaption class="code-bar"><span class="code-lang">rust · ignore</span><button class="code-copy" type="button" data-copy>Copy</button></figcaption><pre><code><span class="tok-kw">pub</span> <span class="tok-kw">const</span> <span class="tok-ty">DRIFT_LIMIT</span>: <span class="tok-ty">f64</span> = <span class="tok-num">2.5</span>
@@ -278,18 +278,14 @@ the claimed class, and whether it stayed within [<code>DRIFT_LIMIT</code>].</p>
 <figure class="code"><figcaption class="code-bar"><span class="code-lang">rust · ignore</span><button class="code-copy" type="button" data-copy>Copy</button></figcaption><pre><code><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> <span class="tok-fn">evaluate</span>(class: &amp;<span class="tok-ty">str</span>, sizes: &amp;[<span class="tok-ty">usize</span>], values: &amp;[<span class="tok-ty">f64</span>]) -&gt; <span class="tok-ty">SweepOutcome</span>
 </code></pre></figure>
 <p>Evaluate measured values (one per size, same order) against a claim.</p>
-<div class="evidence-panel"><div class="ev-ledger"><div class="ev-ledger-head">verified claims</div><div class="ev-row ev-row-pass"><span class="ev-mark">✓</span><span class="ev-item">alloc</span><span class="ev-detail">allocs 0 &lt;= 0</span></div></div><div class="ev-ledger"><div class="ev-ledger-head">measured as `soothfast_measure::bench_sweep_evaluate`</div><div class="ev-row"><span class="ev-metric">median walltime (ns)</span><span class="ev-actual">12</span></div><div class="ev-row"><span class="ev-metric">p99 walltime (ns)</span><span class="ev-actual">12</span></div><div class="ev-row"><span class="ev-metric">allocations/iter</span><span class="ev-actual">0</span></div><div class="ev-row"><span class="ev-metric">allocated bytes/iter</span><span class="ev-actual">0</span></div></div></div>
+<div class="evidence-panel"><div class="ev-ledger"><div class="ev-ledger-head">verified claims</div><div class="ev-row ev-row-pass"><span class="ev-mark">✓</span><span class="ev-item">alloc</span><span class="ev-detail">allocs 0 &lt;= 0</span></div></div><div class="ev-ledger"><div class="ev-ledger-head">measured as `soothfast_measure::bench_sweep_evaluate`</div><div class="ev-row"><span class="ev-metric">median walltime (ns)</span><span class="ev-actual">13</span></div><div class="ev-row"><span class="ev-metric">p99 walltime (ns)</span><span class="ev-actual">19</span></div><div class="ev-row"><span class="ev-metric">allocations/iter</span><span class="ev-actual">0</span></div><div class="ev-row"><span class="ev-metric">allocated bytes/iter</span><span class="ev-actual">0</span></div></div></div>
 <h2 id="soothfast-measure-walltime"><code>soothfast_measure::walltime</code><a class="anchor" href="#soothfast-measure-walltime" aria-label="Link to this section">#</a></h2>
-<h3 id="default-budget-secs-constant"><code>DEFAULT_BUDGET_SECS</code> <sup>constant</sup><a class="anchor" href="#default-budget-secs-constant" aria-label="Link to this section">#</a></h3>
-<figure class="code"><figcaption class="code-bar"><span class="code-lang">rust · ignore</span><button class="code-copy" type="button" data-copy>Copy</button></figcaption><pre><code><span class="tok-kw">pub</span> <span class="tok-kw">const</span> <span class="tok-ty">DEFAULT_BUDGET_SECS</span>: <span class="tok-ty">u64</span> = <span class="tok-num">30</span>
-</code></pre></figure>
-<p>Default wall-time budget for one item's measurement, in seconds.</p>
 <h3 id="default-samples-constant"><code>DEFAULT_SAMPLES</code> <sup>constant</sup><a class="anchor" href="#default-samples-constant" aria-label="Link to this section">#</a></h3>
 <figure class="code"><figcaption class="code-bar"><span class="code-lang">rust · ignore</span><button class="code-copy" type="button" data-copy>Copy</button></figcaption><pre><code><span class="tok-kw">pub</span> <span class="tok-kw">const</span> <span class="tok-ty">DEFAULT_SAMPLES</span>: <span class="tok-ty">u32</span> = <span class="tok-num">31</span>
 </code></pre></figure>
 <p>Default sample count; odd so the median is a real observation.</p>
 <h3 id="wallmeasurement-struct"><code>WallMeasurement</code> <sup>struct</sup><a class="anchor" href="#wallmeasurement-struct" aria-label="Link to this section">#</a></h3>
-<figure class="code"><figcaption class="code-bar"><span class="code-lang">rust · ignore</span><button class="code-copy" type="button" data-copy>Copy</button></figcaption><pre><code><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> <span class="tok-ty">WallMeasurement</span> { <span class="tok-kw">pub</span> summary: <span class="tok-ty">Summary</span>, <span class="tok-kw">pub</span> p99_ns: <span class="tok-ty">f64</span>, <span class="tok-kw">pub</span> samples: <span class="tok-ty">u32</span>, <span class="tok-kw">pub</span> iters: <span class="tok-ty">u64</span>, <span class="tok-kw">pub</span> rederived_from: <span class="tok-ty">Option</span>&lt;<span class="tok-ty">u64</span>&gt;, <span class="tok-kw">pub</span> requested: <span class="tok-ty">Option</span>&lt;<span class="tok-ty">u32</span>&gt; }
+<figure class="code"><figcaption class="code-bar"><span class="code-lang">rust · ignore</span><button class="code-copy" type="button" data-copy>Copy</button></figcaption><pre><code><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> <span class="tok-ty">WallMeasurement</span> { <span class="tok-kw">pub</span> summary: <span class="tok-ty">Summary</span>, <span class="tok-kw">pub</span> p99_ns: <span class="tok-ty">f64</span>, <span class="tok-kw">pub</span> samples: <span class="tok-ty">u32</span>, <span class="tok-kw">pub</span> iters: <span class="tok-ty">u64</span> }
 </code></pre></figure>
 <p>Wall-clock summary for one item, in ns per iteration.</p>
 <h3 id="calibrate-function"><code>calibrate</code> <sup>function</sup><a class="anchor" href="#calibrate-function" aria-label="Link to this section">#</a></h3>
@@ -302,14 +298,7 @@ are meaningful; gates inside it are coin flips.</p>
 <h3 id="measure-function-4"><code>measure</code> <sup>function</sup><a class="anchor" href="#measure-function-4" aria-label="Link to this section">#</a></h3>
 <figure class="code"><figcaption class="code-bar"><span class="code-lang">rust · ignore</span><button class="code-copy" type="button" data-copy>Copy</button></figcaption><pre><code><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> <span class="tok-fn">measure</span>(runner: <span class="tok-kw">impl</span> <span class="tok-ty">Fn</span>(&amp;<span class="tok-kw">mut</span> <span class="tok-ty">Bencher</span>), samples: <span class="tok-ty">u32</span>) -&gt; <span class="tok-ty">WallMeasurement</span>
 </code></pre></figure>
-<p>Measure one item: pilot run to pick <code>iters</code>, then <code>samples</code> timed loops.
-A pilot is one call, so an item whose later calls are slower than it gets
-<code>iters</code> re-derived when samples land far over the target, and the whole
-measurement stops at the budget.</p>
-<h3 id="set-budget-secs-function"><code>set_budget_secs</code> <sup>function</sup><a class="anchor" href="#set-budget-secs-function" aria-label="Link to this section">#</a></h3>
-<figure class="code"><figcaption class="code-bar"><span class="code-lang">rust · ignore</span><button class="code-copy" type="button" data-copy>Copy</button></figcaption><pre><code><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> <span class="tok-fn">set_budget_secs</span>(secs: <span class="tok-ty">u64</span>)
-</code></pre></figure>
-<p>Cap the wall time one item's measurement may take, in seconds (0 lifts it).</p>
+<p>Measure one item: pilot run to pick <code>iters</code>, then <code>samples</code> timed loops.</p>
 
 <div class="doc-foot">
   <span>built with <b>cargo soothfast docs build</b></span>
@@ -394,8 +383,6 @@ measurement stops at the budget.</p>
   
     <li><a class="toc-l2" href="#soothfast-measure-walltime">soothfast_measure::walltime</a></li>
   
-    <li><a class="toc-l3" href="#default-budget-secs-constant">DEFAULT_BUDGET_SECS constant</a></li>
-  
     <li><a class="toc-l3" href="#default-samples-constant">DEFAULT_SAMPLES constant</a></li>
   
     <li><a class="toc-l3" href="#wallmeasurement-struct">WallMeasurement struct</a></li>
@@ -403,8 +390,6 @@ measurement stops at the budget.</p>
     <li><a class="toc-l3" href="#calibrate-function">calibrate function</a></li>
   
     <li><a class="toc-l3" href="#measure-function-4">measure function</a></li>
-  
-    <li><a class="toc-l3" href="#set-budget-secs-function">set_budget_secs function</a></li>
   
   </ul>
 

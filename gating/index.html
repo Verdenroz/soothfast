@@ -604,9 +604,6 @@ build time, which is the price of a comparison that means something;
 <code>--codegen-units N</code> or <code>inherit</code> opts out, as does</p>
 <figure class="code"><figcaption class="code-bar"><span class="code-lang">toml</span><button class="code-copy" type="button" data-copy>Copy</button></figcaption><pre><code><span class="tok-kw">[gate]</span>
 <span class="tok-ty">codegen-units </span>=<span class="tok-str"> &quot;inherit&quot;</span></code></pre></figure>
-<p><code>[gate] walltime-budget = 30</code> bounds the seconds one item's walltime
-measurement may take (<code>0</code> for no limit); see
-<a href="../measuring/#how-long-a-walltime-measurement-runs">measuring</a>.</p>
 <p>The mask of hidden CPU features is part of the build stamp too, but only
 when it is not the default. A reference saved under another <code>cpu</code> setting
 than the run has reads as <code>build settings differ: cpu (default -&gt; AVX,...)</code>
