@@ -42,6 +42,7 @@ bot-check: ## Type-check + test the soothfast-bot Worker, shellcheck and test th
 	npm --prefix bot test
 	shellcheck action/*.sh
 	action/test-target-cache.sh
+	action/test-local-cache.sh
 
 baselines: ## Measure every self-bench crate into the "self" baseline
 	@for crate in $(BENCH_CRATES); do \
