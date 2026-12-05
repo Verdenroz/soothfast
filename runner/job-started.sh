@@ -18,7 +18,7 @@ case ${RUNNER_POOL:-} in
     ;;
   pr)
     case ${GITHUB_EVENT_NAME:-} in
-      push | workflow_dispatch | schedule) ;;
+      push | workflow_dispatch | schedule | merge_group) ;;
       pull_request)
         head=$(jq -er .pull_request.head.repo.full_name "${GITHUB_EVENT_PATH:-/nonexistent}") ||
           refuse "cannot read the pull request head repository"
