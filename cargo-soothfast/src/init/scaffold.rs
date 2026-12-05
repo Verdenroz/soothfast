@@ -104,7 +104,7 @@ impl Scaffold {
             }
             Kind::Section => State::Differs,
             Kind::Bot if bot_enabled(text) => State::Current,
-            Kind::Runner if labels(text) == labels(&self.content) => State::Current,
+            Kind::Runner if runner(text) == runner(&self.content) => State::Current,
             Kind::TestCi if test_ci(text) == test_ci(&self.content) => State::Current,
             Kind::Docs if docs(text) == docs(&self.content) => State::Current,
             Kind::Runner | Kind::TestCi | Kind::Docs | Kind::Bot => State::Differs,
@@ -208,8 +208,12 @@ pub(super) fn path_diff(scaffolds: &[&Scaffold], current: &str) -> String {
     format!("--- {path} (current)\n+++ {path} ({by} would write)\n{hunks}")
 }
 
-fn labels(text: &str) -> Result<Option<Vec<String>>, String> {
-    Ci::parse(text).map(|ci| ci.labels)
+fn runner(text: &str) -> Result<Ci, String> {
+    Ci::parse(text).map(|ci| Ci {
+        test: None,
+        docs: None,
+        ..ci
+    })
 }
 
 fn test_ci(text: &str) -> Result<bool, String> {
@@ -307,7 +311,7 @@ pub(super) fn scaffold(ws: &Workspace) -> Vec<Scaffold> {
             content: ecosystem::section(&ws.projects),
         });
     }
-    if ws.ci.labels.is_some() {
+    if ws.ci.has_runner() {
         files.push(Scaffold {
             path: "soothfast.toml".into(),
             kind: Kind::Runner,

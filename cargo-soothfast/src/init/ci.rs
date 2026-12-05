@@ -1,5 +1,5 @@
 //! Where the reusable workflow runs and whether it runs the repo's tests:
-//! `[runner] labels` and `[test] ci` in `soothfast.toml`, and the packages
+//! `[runner]` and `[test] ci` in `soothfast.toml`, and the packages
 //! `[docs] package` names for `docs check` (read by `config::docs`).
 
 use soothfast_site::toml::{TomlValue, logical_lines, parse_value};
@@ -10,6 +10,9 @@ use super::ecosystem::table_name;
 #[derive(Default, Debug, PartialEq, Clone)]
 pub struct Ci {
     pub labels: Option<Vec<String>>,
+    pub heavy: Option<Vec<String>>,
+    pub heavy_trusted: Option<Vec<String>>,
+    pub image: Option<String>,
     pub test: Option<bool>,
     pub docs: Option<Vec<String>>,
 }
@@ -37,13 +40,16 @@ impl Ci {
             };
             let key = key.trim();
             match (table, key) {
-                ("runner", "labels") => match parse_value(value.trim()) {
-                    Ok(TomlValue::StrArray(labels)) if !labels.is_empty() => {
-                        ci.labels = Some(labels)
-                    }
+                ("runner", "labels") => ci.labels = Some(label_list(lineno, "labels", value)?),
+                ("runner", "heavy") => ci.heavy = Some(label_list(lineno, "heavy", value)?),
+                ("runner", "heavy_trusted") => {
+                    ci.heavy_trusted = Some(label_list(lineno, "heavy_trusted", value)?)
+                }
+                ("runner", "image") => match parse_value(value.trim()) {
+                    Ok(TomlValue::Str(image)) if !image.is_empty() => ci.image = Some(image),
                     _ => {
                         return Err(format!(
-                            "line {lineno}: `labels` under [runner] is a non-empty list of strings"
+                            "line {lineno}: `image` under [runner] is a non-empty string"
                         ));
                     }
                 },
@@ -65,6 +71,9 @@ impl Ci {
     pub fn over(self, base: Ci) -> Ci {
         Ci {
             labels: self.labels.or(base.labels),
+            heavy: self.heavy.or(base.heavy),
+            heavy_trusted: self.heavy_trusted.or(base.heavy_trusted),
+            image: self.image.or(base.image),
             test: self.test.or(base.test),
             docs: self.docs.or(base.docs),
         }
@@ -72,7 +81,15 @@ impl Ci {
 
     /// Whether the settings leave the workflow at its defaults.
     pub fn is_default(&self) -> bool {
-        self.labels.is_none() && self.runs_test()
+        !self.has_runner() && self.runs_test()
+    }
+
+    /// Whether any `[runner]` key is set.
+    pub fn has_runner(&self) -> bool {
+        self.labels.is_some()
+            || self.heavy.is_some()
+            || self.heavy_trusted.is_some()
+            || self.image.is_some()
     }
 
     pub fn runs_test(&self) -> bool {
@@ -98,8 +115,30 @@ impl Ci {
 
     /// The `[runner]` table.
     pub fn runner_section(&self) -> String {
-        let labels = self.labels.clone().unwrap_or_default();
-        format!("[runner]\nlabels = {}\n", serde_json::json!(labels))
+        let lists = [
+            ("labels", &self.labels),
+            ("heavy", &self.heavy),
+            ("heavy_trusted", &self.heavy_trusted),
+        ];
+        let mut text = String::from("[runner]\n");
+        for (key, labels) in lists {
+            if let Some(labels) = labels {
+                text.push_str(&format!("{key} = {}\n", serde_json::json!(labels)));
+            }
+        }
+        if let Some(image) = &self.image {
+            text.push_str(&format!("image = {}\n", serde_json::json!(image)));
+        }
+        text
+    }
+}
+
+fn label_list(lineno: usize, key: &str, value: &str) -> Result<Vec<String>, String> {
+    match parse_value(value.trim()) {
+        Ok(TomlValue::StrArray(labels)) if !labels.is_empty() => Ok(labels),
+        _ => Err(format!(
+            "line {lineno}: `{key}` under [runner] is a non-empty list of strings"
+        )),
     }
 }
 
@@ -132,12 +171,27 @@ mod tests {
     fn the_runner_section_round_trips_and_other_tables_are_skipped() {
         let ci = Ci {
             labels: Some(vec!["a".into(), "b".into()]),
+            heavy: Some(vec!["self-hosted".into(), "big".into()]),
+            heavy_trusted: Some(vec!["self-hosted".into(), "trusted".into()]),
+            image: Some("ghcr.io/o/runner:1".into()),
             test: None,
             docs: None,
         };
         let text = format!("[gate]\nwalltime = \"hard\"\n\n{}", ci.runner_section());
         assert_eq!(Ci::parse(&text), Ok(ci));
         assert_eq!(Ci::parse("[gate]\nx = 1\n"), Ok(Ci::default()));
+    }
+
+    #[test]
+    fn the_heavy_keys_are_read_and_leave_the_defaults() {
+        let text = "[runner]\nheavy = [\"self-hosted\",\"x\"]\nimage = \"i:1\"\n";
+        let ci = Ci::parse(text).unwrap();
+        assert_eq!(ci.heavy, Some(vec!["self-hosted".into(), "x".into()]));
+        assert_eq!(ci.heavy_trusted, None);
+        assert_eq!(ci.image.as_deref(), Some("i:1"));
+        assert!(!ci.is_default());
+        assert_eq!(ci.runner_section(), text);
+        assert_eq!(ci.runs_on_json(), "\"ubuntu-latest\"");
     }
 
     #[test]
@@ -155,6 +209,10 @@ mod tests {
         assert!(Ci::parse("[runner]\nlabels = []\n").is_err());
         assert!(Ci::parse("[runner]\nlabels = \"x\"\n").is_err());
         assert!(Ci::parse("[runner]\nnope = 1\n").is_err());
+        assert!(Ci::parse("[runner]\nheavy = []\n").is_err());
+        assert!(Ci::parse("[runner]\nheavy_trusted = \"x\"\n").is_err());
+        assert!(Ci::parse("[runner]\nimage = [\"x\"]\n").is_err());
+        assert!(Ci::parse("[runner]\nimage = \"\"\n").is_err());
         assert!(Ci::parse("[test]\nci = \"no\"\n").is_err());
     }
 
@@ -166,11 +224,13 @@ mod tests {
         };
         let table = Ci {
             labels: Some(vec!["x".into()]),
+            heavy: Some(vec!["h".into()]),
             test: Some(true),
-            docs: None,
+            ..Ci::default()
         };
         let merged = flags.over(table);
         assert_eq!(merged.test, Some(false));
         assert_eq!(merged.labels, Some(vec!["x".into()]));
+        assert_eq!(merged.heavy, Some(vec!["h".into()]));
     }
 }

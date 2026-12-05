@@ -389,7 +389,7 @@ mod tests {
             ci: Ci {
                 labels: Some(vec!["corvid".into()]),
                 test: Some(false),
-                docs: None,
+                ..Ci::default()
             },
             ..ws(&["a"], None)
         };

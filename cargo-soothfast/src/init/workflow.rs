@@ -121,6 +121,13 @@ fn caller_job(ws: &Workspace) -> String {
                 .map(|_| format!("'{}'", ws.ci.runs_on_json())),
         ),
         (
+            "runners",
+            ws.ci
+                .heavy
+                .as_ref()
+                .map(|_| "${{ vars.SOOTHFAST_RUNNERS }}".to_string()),
+        ),
+        (
             "java",
             (ws.java != "21").then(|| format!("\"{}\"", ws.java)),
         ),
@@ -414,5 +421,22 @@ mod tests {
         assert!(text.contains("run.yml@"), "{text}");
         assert!(text.contains("      runs_on: '[\"self-hosted\",\"linux\"]'\n"));
         assert!(!text.contains("\n  test:\n") && !text.contains("@@"));
+    }
+
+    #[test]
+    fn runners_is_passed_only_when_heavy_labels_are_set() {
+        let heavy = Workspace {
+            ci: Ci::parse("[runner]\nheavy = [\"self-hosted\", \"big\"]\n").unwrap(),
+            ..ws(&["a"], None)
+        };
+        let text = workflow(&heavy);
+        assert!(text.contains("run.yml@"), "{text}");
+        assert!(text.contains("      runners: ${{ vars.SOOTHFAST_RUNNERS }}\n"));
+        assert!(!text.contains("runs_on"), "{text}");
+        let light = Workspace {
+            ci: Ci::parse("[runner]\nlabels = [\"self-hosted\"]\n").unwrap(),
+            ..ws(&["a"], None)
+        };
+        assert!(!workflow(&light).contains("runners"));
     }
 }
