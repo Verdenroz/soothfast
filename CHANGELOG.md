@@ -1,13 +1,42 @@
 # Changelog
 
-## Unreleased (draft vs v0.14.3)
+## 0.15.0 - 2026-12-05
 
 <!-- soothfast:notes -->
-<!-- ### Overview -->
-<!-- What this release means for someone using it. One paragraph. -->
+### Overview
+A release about where CI jobs run. `[runner.pools.NAME]` and `[runner.jobs]` in
+`soothfast.toml` place a job class (`bench`, `test`, `check`, `docs`, `site`) on
+a named self-hosted pool while that pool's heartbeat is fresh, and on the hosted
+`labels` otherwise. Fork pull requests never use a pool. `runner/` is a kit for
+such a host: one rootless Podman container per job, registered just in time,
+with no route out except an egress proxy, a compile cache that only
+default-branch jobs write, and an opt-in cache per pull request that the host
+keys from the GitHub API. The kit bounds its own disk use and can keep a proxy
+access log, the runner's diagnostics and a failed job's volumes for debugging.
+On any runner, `[gate] ignore` names paths that never reach a bench, per-item
+measurement reuse now stores items for benches that leave a registry section
+empty, and a wall-time measurement is bounded when an item's later calls run far
+slower than its first.
 
-<!-- ### Upgrade notes -->
-<!-- What a consumer has to do. "Nothing" is a useful answer. -->
+### Upgrade notes
+Bump the `uses:` pins and `soothfast_ref` together as usual. Nothing else is
+required: pools, `[gate] ignore`, the kit and every kit feature are opt-in. To
+use a pool, pass `runners: ${{ toJSON(vars) }}` to the reusable workflow and
+give `[runner] image`, when set, by digest. A wall-time measurement now stops
+at 30 seconds per item once it has three samples, and re-derives its iteration
+count when samples land far over target; the runner names any item it cut back.
+Set `walltime-budget = 0` under `[gate]`, or `--walltime-budget 0`, to remove
+the cut-off; an item whose samples run far over target is still re-derived, up
+to three times. Items whose code key could not be computed before are
+measured once more and then reused. `soothfast_measure::walltime::WallMeasurement`
+gained two public fields, so code that builds one with a struct literal needs
+them. A `[runner.NAME]` table other than `[runner.pools.NAME]` and
+`[runner.jobs]` is now a configuration error; 0.14.3 skipped it. On a private
+repository the plan job cannot read the run's start time, so a pool's heartbeat
+is aged from the clock at placement and a class can fall back to hosted runners
+sooner than its `heartbeat_ttl`. The runner image is published as
+`ghcr.io/verdenroz/soothfast-runner:0.15.0`; `[runner] image` takes a digest, so
+read it with `podman image inspect --format '{{.Digest}}'` after pulling.
 <!-- /soothfast:notes -->
 
 ### ✨ Features
