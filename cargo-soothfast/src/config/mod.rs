@@ -135,6 +135,9 @@ impl Config {
         if common.codegen_units.is_none() {
             common.codegen_units = gate.codegen_units.clone();
         }
+        if common.walltime_budget.is_none() {
+            common.walltime_budget = gate.walltime_budget.clone();
+        }
         if common.features.is_none() {
             common.features = settings.features.clone();
         }

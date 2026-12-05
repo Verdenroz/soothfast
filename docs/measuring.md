@@ -251,6 +251,28 @@ the filter is a substring match.
 measures every item in full instead of reusing stored counts. `gate` has no
 single flag for this; it takes `--no-reuse-base` and `--no-item-cache`.
 
+## How long a walltime measurement runs
+
+A walltime measurement times one call to choose how many iterations make a
+sample of about 2 ms, then takes 31 samples (`--samples`) after two warmups. An
+item whose later calls run slower than that one call (a rate limiter with a
+burst allowance, a cache that fills, a pool that drains) would otherwise cost
+many times what the pilot suggested. Two things bound it:
+
+- When two samples in a row take more than eight times the target, the
+  iteration count is derived again from the slow sample and sampling
+  restarts, up to three times. Samples near the target never trigger this, so
+  an item that behaves keeps the iteration and sample counts it always had.
+- One item's measurement stops at `--walltime-budget SECS`, default 30 (`0`
+  for no limit), once it has at least three samples. The summary is then
+  taken over the samples it has.
+
+The runner prints `walltime: ITEM was cut back: ...` on stderr when either
+applies. Such an item usually measures something other than its code, so
+look at what its later calls do. The setting is also `walltime-budget` under
+`[gate]` in `soothfast.toml`, which the flag overrides, and a run measured
+with one set is stored apart from runs measured without.
+
 ## What tests and benches execute
 
 `coverage measure` counts an item as measured when a bench names it in

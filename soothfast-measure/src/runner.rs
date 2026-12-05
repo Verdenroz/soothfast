@@ -100,6 +100,10 @@ fn parse_args_from(mut it: impl Iterator<Item = String>) -> Args {
                 Some(n) if n > 0 => args.samples = n,
                 _ => die("--samples needs a positive integer"),
             },
+            "--walltime-budget" => match it.next().and_then(|s| s.parse().ok()) {
+                Some(secs) => walltime::set_budget_secs(secs),
+                None => die("--walltime-budget needs a number of seconds, 0 for none"),
+            },
             "--callgrind-exec" => match it.next() {
                 Some(id) => args.callgrind_exec = Some(id),
                 None => die("--callgrind-exec needs an item id"),
@@ -472,6 +476,7 @@ pub fn main() {
 
         if use_wall {
             let m = walltime::measure(item.runner, args.samples);
+            report_cut(&e.id, &m);
             emit_result(
                 e,
                 "walltime",
@@ -697,6 +702,14 @@ fn emit_assertion(id: &str, kind: &str, ok: bool, detail: &str, json: bool) {
     }
 }
 
+fn report_cut(id: &str, m: &walltime::WallMeasurement) {
+    if let Some(note) = m.cut_note() {
+        eprintln!(
+            "walltime: {id} was cut back: {note}; it may measure something other than its own code"
+        );
+    }
+}
+
 fn evaluate_assertions(
     e: &Entry,
     wall: Option<&walltime::WallMeasurement>,
@@ -715,7 +728,11 @@ fn evaluate_assertions(
     };
     let allocs = allocs.or(alloc_on_demand.as_ref());
     let wall_on_demand = match (a.p99_ns, wall) {
-        (Some(_), None) => Some(walltime::measure(item.runner, args.samples)),
+        (Some(_), None) => {
+            let m = walltime::measure(item.runner, args.samples);
+            report_cut(&e.id, &m);
+            Some(m)
+        }
         _ => None,
     };
     let wall = wall.or(wall_on_demand.as_ref());

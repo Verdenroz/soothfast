@@ -231,7 +231,7 @@ commands:
            --save-failed lists them as save-failed instead, for a passing
            gate whose numbers could not be saved; the flags need --failed)
   measure  [-p PKG] [--filter S] [--backend auto|all|walltime|alloc|perfcnt|callgrind|buildcost]
-           [--samples N] [--features F] [--features-matrix \"default;full\"]
+           [--samples N] [--walltime-budget SECS] [--features F] [--features-matrix \"default;full\"]
            [--target NAME] [--save-baseline NAME] [--no-reuse]
            [--no-item-cache] [--no-cache] [-j N] [--cpu default|portable|NAMES]
            (--filter takes substrings, `|` alternatives and `^`/`$` anchors;
@@ -240,7 +240,7 @@ commands:
            and measures only timing again; --no-reuse measures in full;
            --no-item-cache measures every item rather than reusing those
            whose executed code a stored measurement already covers)
-  gate     [-p PKG] [--filter S] [--backend B] [--samples N] [--features F]
+  gate     [-p PKG] [--filter S] [--backend B] [--samples N] [--walltime-budget SECS] [--features F]
            [--baseline NAME] [--ratchet NAME] [--against-ref REF] [--deps]
            [--features-matrix M] [--target NAME] [--save-baseline NAME]
            [--codegen-units N|inherit] [--no-reuse-base] [--allow-gone]

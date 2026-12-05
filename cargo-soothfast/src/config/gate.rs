@@ -18,6 +18,8 @@ pub struct GateConfig {
     /// `walltime = "advisory"`: a walltime overrun prints as SOFT and never
     /// fails the gate. Deterministic counters gate as usual.
     pub walltime_advisory: bool,
+    /// Seconds one item's wall-time measurement may take, 0 for no limit.
+    pub walltime_budget: Option<String>,
     /// Paths that can never change a bench binary, for the merge-base build
     /// decision and `pull_requests = "own"`.
     pub ignore: Vec<String>,
@@ -57,6 +59,12 @@ fn set(cfg: &mut GateConfig, key: &str, value: TomlValue) -> Result<(), String> 
             cfg.walltime_advisory = s == "advisory"
         }
         ("walltime", _) => return Err("`walltime` under [gate] is \"hard\" or \"advisory\"".into()),
+        ("walltime-budget", TomlValue::Int(n)) if n >= 0 => {
+            cfg.walltime_budget = Some(n.to_string())
+        }
+        ("walltime-budget", _) => {
+            return Err("`walltime-budget` under [gate] is a number of seconds, 0 for none".into());
+        }
         ("ignore", TomlValue::StrArray(v)) => {
             check_ignore(&v)?;
             cfg.ignore = v
@@ -145,6 +153,16 @@ mod tests {
     fn an_unknown_walltime_mode_is_an_error() {
         assert!(parse("[gate]\nwalltime = \"soft\"\n").is_err());
         assert!(parse("[gate]\nwalltime = true\n").is_err());
+    }
+
+    #[test]
+    fn reads_the_walltime_budget() {
+        let budget = |v: &str| parse(&format!("[gate]\nwalltime-budget = {v}\n"));
+        assert_eq!(budget("60").unwrap().walltime_budget.as_deref(), Some("60"));
+        assert_eq!(budget("0").unwrap().walltime_budget.as_deref(), Some("0"));
+        assert!(budget("-1").is_err());
+        assert!(budget("\"30\"").is_err());
+        assert_eq!(GateConfig::default().walltime_budget, None);
     }
 
     #[test]
