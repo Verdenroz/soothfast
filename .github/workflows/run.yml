@@ -16,7 +16,7 @@ on:
         type: boolean
         default: false
       runs_on:
-        description: "JSON runner labels for the plan job; the soothfast.toml [ci] table decides the rest"
+        description: "JSON runner labels for the plan job; the soothfast.toml [runner] table decides the rest"
         required: false
         type: string
         default: '"ubuntu-latest"'
