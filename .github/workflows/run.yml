@@ -68,10 +68,8 @@ jobs:
       rust: ${{ steps.plan.outputs.rust }}
       test: ${{ steps.plan.outputs.test }}
       runs_on: ${{ steps.plan.outputs.runs_on }}
-      heavy_want: ${{ steps.plan.outputs.heavy_want }}
-      heavy_image: ${{ steps.plan.outputs.heavy_image }}
-      runs_on_heavy: ${{ steps.pick.outputs.runs_on_heavy }}
-      heavy_container: ${{ steps.pick.outputs.heavy_container }}
+      placement_want: ${{ steps.plan.outputs.placement_want }}
+      placement: ${{ steps.pick.outputs.placement }}
       packages: ${{ steps.plan.outputs.packages }}
       docs: ${{ steps.plan.outputs.docs }}
       docs_package: ${{ steps.plan.outputs.docs_package }}
@@ -236,8 +234,7 @@ jobs:
       - name: Pick the runner for the heavy jobs
         id: pick
         env:
-          HEAVY_WANT: ${{ steps.plan.outputs.heavy_want }}
-          HEAVY_IMAGE: ${{ steps.plan.outputs.heavy_image }}
+          PLACEMENT_WANT: ${{ steps.plan.outputs.placement_want }}
           RUNS_ON: ${{ steps.plan.outputs.runs_on }}
           RUNNERS: ${{ inputs.runners }}
         run: .soothfast-action/action/pick-runner.sh
@@ -282,8 +279,8 @@ jobs:
     name: ${{ github.event_name == 'pull_request' && inputs.shard == 1 && 'Build and gate' || 'Build (bench)' }}
     needs: plan
     if: github.event_name != 'schedule' && needs.plan.outputs.packages != ''
-    runs-on: ${{ fromJSON(needs.plan.outputs.runs_on_heavy) }}
-    container: ${{ needs.plan.outputs.heavy_container }}
+    runs-on: ${{ fromJSON(needs.plan.outputs.placement).bench.runs_on }}
+    container: ${{ fromJSON(needs.plan.outputs.placement).bench.container }} # zizmor: ignore[unpinned-images] the CLI rejects an image without a digest
     permissions:
       contents: read
       pull-requests: read
@@ -516,8 +513,8 @@ jobs:
     name: Test
     needs: plan
     if: github.event_name != 'schedule' && needs.plan.outputs.test == 'true'
-    runs-on: ${{ fromJSON(needs.plan.outputs.runs_on_heavy) }}
-    container: ${{ needs.plan.outputs.heavy_container }}
+    runs-on: ${{ fromJSON(needs.plan.outputs.placement).test.runs_on }}
+    container: ${{ fromJSON(needs.plan.outputs.placement).test.container }} # zizmor: ignore[unpinned-images] the CLI rejects an image without a digest
     permissions:
       contents: read
     steps:
@@ -731,8 +728,8 @@ jobs:
     if: >-
       ${{ !cancelled() && needs.plan.result == 'success' && github.event_name != 'schedule'
       && needs.plan.outputs.packages != '' && (github.event_name != 'pull_request' || inputs.shard != 1) }}
-    runs-on: ${{ fromJSON(needs.plan.outputs.runs_on_heavy) }}
-    container: ${{ needs.plan.outputs.heavy_container }}
+    runs-on: ${{ fromJSON(needs.plan.outputs.placement).bench.runs_on }}
+    container: ${{ fromJSON(needs.plan.outputs.placement).bench.container }} # zizmor: ignore[unpinned-images] the CLI rejects an image without a digest
     permissions:
       contents: read
       pull-requests: read
@@ -874,7 +871,7 @@ jobs:
       && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
       && needs.plan.outputs.generated != 'true' }}
     runs-on: ${{ fromJSON(needs.plan.outputs.runs_on) }}
-    container: ${{ needs.plan.outputs.heavy_image }}
+    container: ${{ fromJSON(needs.plan.outputs.placement).regen.container }} # zizmor: ignore[unpinned-images] the CLI rejects an image without a digest
     environment: soothfast-bot
     concurrency:
       # A push that regenerates nothing must not cancel a real regeneration.
@@ -1335,8 +1332,8 @@ jobs:
     name: site
     needs: [plan, docs, claims, check-docs]
     if: ${{ !cancelled() && github.event_name != 'schedule' && github.event_name != 'pull_request' && needs.plan.outputs.site_job == 'true' }}
-    runs-on: ${{ fromJSON(needs.plan.outputs.runs_on_heavy) }}
-    container: ${{ needs.plan.outputs.heavy_container }}
+    runs-on: ${{ fromJSON(needs.plan.outputs.placement).site.runs_on }}
+    container: ${{ fromJSON(needs.plan.outputs.placement).site.container }} # zizmor: ignore[unpinned-images] the CLI rejects an image without a digest
     permissions:
       contents: read
     steps:
@@ -1494,8 +1491,8 @@ jobs:
     name: site
     needs: [plan, build-rustdoc, check-docs]
     if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.plan.outputs.site_job == 'true' }}
-    runs-on: ${{ fromJSON(needs.plan.outputs.runs_on_heavy) }}
-    container: ${{ needs.plan.outputs.heavy_container }}
+    runs-on: ${{ fromJSON(needs.plan.outputs.placement).site.runs_on }}
+    container: ${{ fromJSON(needs.plan.outputs.placement).site.container }} # zizmor: ignore[unpinned-images] the CLI rejects an image without a digest
     permissions:
       contents: read
     steps:
@@ -1639,8 +1636,8 @@ jobs:
     name: ${{ matrix.slug }}
     needs: plan
     if: github.event_name != 'schedule' && needs.plan.outputs.checks_any == 'true'
-    runs-on: ${{ fromJSON(needs.plan.outputs.runs_on_heavy) }}
-    container: ${{ needs.plan.outputs.heavy_container }}
+    runs-on: ${{ fromJSON(needs.plan.outputs.placement).check.runs_on }}
+    container: ${{ fromJSON(needs.plan.outputs.placement).check.container }} # zizmor: ignore[unpinned-images] the CLI rejects an image without a digest
     permissions:
       contents: read
     strategy:
@@ -1684,8 +1681,8 @@ jobs:
     name: ${{ matrix.slug }}
     needs: plan
     if: github.event_name != 'schedule' && needs.plan.outputs.checks_docs_any == 'true'
-    runs-on: ${{ fromJSON(needs.plan.outputs.runs_on_heavy) }}
-    container: ${{ needs.plan.outputs.heavy_container }}
+    runs-on: ${{ fromJSON(needs.plan.outputs.placement).docs.runs_on }}
+    container: ${{ fromJSON(needs.plan.outputs.placement).docs.container }} # zizmor: ignore[unpinned-images] the CLI rejects an image without a digest
     permissions:
       contents: read
     strategy:

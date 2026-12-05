@@ -1,23 +1,31 @@
 #!/usr/bin/env bash
-# Picks the runner for the heavy jobs: the labels in HEAVY_WANT when the
-# pool's heartbeat in RUNNERS is under three minutes old (and no more than a
-# minute ahead) and one advertised label set holds them all, else RUNS_ON. A
-# bad or missing heartbeat is a fallback, never a failure. The image becomes
-# the jobs' container only on the fallback.
-# Inputs: HEAVY_WANT RUNNERS RUNS_ON HEAVY_IMAGE, and NOW to override the clock.
+# Resolves the placement of each job class. A class whose PLACEMENT_WANT
+# labels are set runs on them when the pool's heartbeat in RUNNERS is under
+# three minutes old (and no more than a minute ahead) and one advertised
+# label set holds them all; any other class runs on RUNS_ON in its image. A
+# bad or missing heartbeat or want is a fallback, never a failure.
+# Inputs: PLACEMENT_WANT RUNNERS RUNS_ON, and NOW to override the clock.
+# Output: placement, `{class: {runs_on, container}}` for each class.
 set -uo pipefail
 
 out=${GITHUB_OUTPUT:-/dev/stdout}
 now=${NOW:-$(date +%s)}
+classes='["bench","test","check","docs","site","regen"]'
 
-if [ -n "${HEAVY_WANT:-}" ] && [ -n "${RUNNERS:-}" ] &&
-  jq -e --argjson want "$HEAVY_WANT" --argjson now "$now" '
-    (.t | type == "number" and . > 0 and $now - . < 180 and . <= $now + 60)
-    and any(.labels[]; . as $set | all($want[]; . as $l | any($set[]; . == $l)))
-  ' <<<"$RUNNERS" >/dev/null 2>&1; then
-  echo "runs_on_heavy=$(jq -c . <<<"$HEAVY_WANT")" >>"$out"
-  echo "heavy_container=" >>"$out"
-else
-  echo "runs_on_heavy=$RUNS_ON" >>"$out"
-  echo "heavy_container=${HEAVY_IMAGE:-}" >>"$out"
-fi
+sets=$(jq -c --argjson now "$now" '
+  if (.t | type == "number" and . > 0 and $now - . < 180 and . <= $now + 60)
+  then [.labels[]? | select(type == "array")] else [] end
+' <<<"${RUNNERS:-}" 2>/dev/null) || sets='[]'
+[ -n "$sets" ] || sets='[]'
+
+placement=$(jq -c --argjson sets "$sets" --argjson runs "$RUNS_ON" '
+  map_values(
+    . as $c |
+    if $c.want != null and any($sets[]; . as $set | all($c.want[]; . as $l | any($set[]; . == $l)))
+    then {runs_on: $c.want, container: ""}
+    else {runs_on: $runs, container: ($c.image // "")}
+    end)
+' <<<"${PLACEMENT_WANT:-}" 2>/dev/null) || placement=
+[ -n "$placement" ] ||
+  placement=$(jq -c --argjson runs "$RUNS_ON" 'map({key: ., value: {runs_on: $runs, container: ""}}) | from_entries' <<<"$classes")
+echo "placement=$placement" >>"$out"

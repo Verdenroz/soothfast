@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::ci::checks::{self, Check};
 use crate::ci::env::{CiEnv, Flags};
 use crate::config::Config;
-use crate::init::ci::Ci;
+use crate::init::ci::{Ci, HEAVY_CLASSES};
 use crate::init::ecosystem::{Project, Suite, slug};
 use crate::init::{self, RustPlan};
 use crate::landing::{self, PullRequest};
@@ -192,7 +192,7 @@ struct Plan {
     rust: Option<RustPlan>,
     projects: Vec<Project>,
     ci: Ci,
-    /// The labels the heavy jobs try, none for a fork or an unset `heavy`.
+    /// The labels the heavy jobs try, none for a fork, a hosted event or an unset `heavy`.
     heavy_want: Vec<String>,
     docs: bool,
     /// Whether `docs check` builds rustdoc, so needs a nightly at all.
@@ -608,18 +608,33 @@ impl Plan {
         json!({ "include": legs })
     }
 
-    fn heavy_want(&self) -> String {
-        if self.heavy_want.is_empty() {
-            return String::new();
-        }
-        json!(self.heavy_want).to_string()
-    }
-
-    fn heavy_image(&self) -> &str {
-        match (&self.ci.heavy, &self.ci.image) {
-            (Some(_), Some(image)) => image,
-            _ => "",
-        }
+    /// What each job class asks of the picker: the labels to try, none when
+    /// the class stays hosted, and the image for the hosted fallback. `regen`
+    /// holds the bench image, which it reads the bench jobs' output in.
+    fn placement_want(&self) -> Value {
+        let selected = |class: &str| {
+            self.ci.heavy.is_some()
+                && self
+                    .ci
+                    .heavy_jobs
+                    .as_ref()
+                    .is_none_or(|jobs| jobs.iter().any(|j| j == class))
+        };
+        let entry = |class: &str| {
+            let on = selected(class);
+            let want = (on && !self.heavy_want.is_empty()).then_some(&self.heavy_want);
+            let image = self.ci.image.as_deref().filter(|_| on).unwrap_or("");
+            json!({ "want": want, "image": image })
+        };
+        let mut map: serde_json::Map<String, Value> = HEAVY_CLASSES
+            .iter()
+            .map(|class| (class.to_string(), entry(class)))
+            .collect();
+        map.insert(
+            "regen".into(),
+            json!({ "want": null, "image": map["bench"]["image"] }),
+        );
+        Value::Object(map)
     }
 
     /// `key=value` lines for `$GITHUB_OUTPUT`. The matrix holds only the
@@ -633,7 +648,7 @@ impl Plan {
         let packages = self.packages().join(" ");
         let tests = self.test_matrix();
         format!(
-            "matrix={}\nprojects={}\nrust={}\ntest={}\npackages={packages}\ndocs={}\ndocs_package={docs_package}\ndocs_binds_rust={}\ntest_matrix={}\ntest_projects={}\ntest_all={}\ntest_expect={}\nshards={}\nruns_on={}\nheavy_want={}\nheavy_image={}\nlanding={}\nchecks={}\nchecks_any={}\nchecks_docs={}\nchecks_docs_any={}\nchecks_expect={}\nsite_in_docs={}\nsite_job={}\nsite_deploy={}\ntrend_url={}\n",
+            "matrix={}\nprojects={}\nrust={}\ntest={}\npackages={packages}\ndocs={}\ndocs_package={docs_package}\ndocs_binds_rust={}\ntest_matrix={}\ntest_projects={}\ntest_all={}\ntest_expect={}\nshards={}\nruns_on={}\nplacement_want={}\nlanding={}\nchecks={}\nchecks_any={}\nchecks_docs={}\nchecks_docs_any={}\nchecks_expect={}\nsite_in_docs={}\nsite_job={}\nsite_deploy={}\ntrend_url={}\n",
             self.matrix(false),
             !self.matrix(false)["include"]
                 .as_array()
@@ -648,8 +663,7 @@ impl Plan {
             self.test_expect(),
             self.shard_legs(),
             self.ci.runs_on_json(),
-            self.heavy_want(),
-            self.heavy_image(),
+            self.placement_want(),
             self.landing,
             self.check_matrix(self.matrix_checks()),
             self.matrix_checks().next().is_some(),
@@ -959,10 +973,13 @@ pub(in crate::plan) mod tests {
         );
     }
 
+    const IMAGE: &str =
+        "ghcr.io/o/runner@sha256:0000000000000000000000000000000000000000000000000000000000000000";
+
     fn heavy_ci() -> Ci {
-        Ci::parse(
-            "[runner]\nheavy = [\"self-hosted\", \"h\"]\nheavy_trusted = [\"self-hosted\", \"t\"]\nimage = \"i:1\"\n",
-        )
+        Ci::parse(&format!(
+            "[runner]\nheavy = [\"self-hosted\", \"h\"]\nheavy_trusted = [\"self-hosted\", \"t\"]\nimage = \"{IMAGE}\"\n"
+        ))
         .unwrap()
     }
 
@@ -999,22 +1016,72 @@ pub(in crate::plan) mod tests {
         assert_eq!(want(&push, &no_trusted, &pr(None)), ["h"]);
     }
 
+    fn placement(p: &Plan) -> Value {
+        let out = p.outputs();
+        let line = out
+            .lines()
+            .find_map(|l| l.strip_prefix("placement_want="))
+            .unwrap();
+        serde_json::from_str(line).unwrap()
+    }
+
     #[test]
-    fn the_heavy_outputs_keep_the_light_runner_labels() {
+    fn the_placement_selects_every_class_by_default() {
         let mut p = plan(Some(&["a"]), vec![]);
         p.ci = heavy_ci();
         p.heavy_want = vec!["self-hosted".into(), "h".into()];
-        let out = p.outputs();
-        assert!(
-            out.contains(
-                "runs_on=\"ubuntu-latest\"\nheavy_want=[\"self-hosted\",\"h\"]\nheavy_image=i:1\n"
-            ),
-            "{out}"
-        );
-        let unset = plan(Some(&["a"]), vec![]).outputs();
-        assert!(unset.contains("heavy_want=\nheavy_image=\n"), "{unset}");
-        p.ci.image = None;
-        assert!(p.outputs().contains("heavy_image=\n"));
+        let map = placement(&p);
+        for class in HEAVY_CLASSES {
+            assert_eq!(map[class]["want"], json!(["self-hosted", "h"]), "{class}");
+            assert_eq!(map[class]["image"], IMAGE, "{class}");
+        }
+        assert_eq!(map["regen"], json!({ "want": null, "image": IMAGE }));
+        assert!(p.outputs().contains("runs_on=\"ubuntu-latest\"\n"));
+    }
+
+    #[test]
+    fn heavy_jobs_selects_a_subset_of_classes() {
+        let mut p = plan(Some(&["a"]), vec![]);
+        p.ci = heavy_ci();
+        p.ci.heavy_jobs = Some(vec!["site".into()]);
+        p.heavy_want = vec!["h".into()];
+        let map = placement(&p);
+        assert_eq!(map["site"], json!({ "want": ["h"], "image": IMAGE }));
+        for class in ["bench", "test", "check", "docs"] {
+            assert_eq!(map[class], json!({ "want": null, "image": "" }), "{class}");
+        }
+        assert_eq!(map["regen"]["image"], "");
+        p.ci.heavy_jobs = Some(vec!["bench".into()]);
+        assert_eq!(placement(&p)["regen"]["image"], IMAGE);
+    }
+
+    #[test]
+    fn a_hosted_event_keeps_the_images_and_drops_every_want() {
+        let mut p = plan(Some(&["a"]), vec![]);
+        p.ci = heavy_ci();
+        let map = placement(&p);
+        for class in HEAVY_CLASSES {
+            assert_eq!(
+                map[class],
+                json!({ "want": null, "image": IMAGE }),
+                "{class}"
+            );
+        }
+    }
+
+    #[test]
+    fn without_heavy_no_class_is_selected() {
+        let mut p = plan(Some(&["a"]), vec![]);
+        p.ci = Ci {
+            heavy_jobs: Some(vec!["test".into()]),
+            image: Some(IMAGE.into()),
+            ..Ci::default()
+        };
+        p.heavy_want = vec!["h".into()];
+        let map = placement(&p);
+        for class in HEAVY_CLASSES {
+            assert_eq!(map[class], json!({ "want": null, "image": "" }), "{class}");
+        }
     }
 
     #[test]

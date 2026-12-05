@@ -240,16 +240,24 @@ the caller passes as `runs_on` (written when `[runner]` sets them); every
 other job runs on the labels `[runner]` names, except the heavy jobs below. `init --check` compares the whole set,
 so a flagless check after a flagged init is clean.
 
-`[runner]` can also send the heavy jobs (build, gate, test, checks, site) to a
-self-hosted pool: `heavy` is its label list, used for pull requests from the
-repository itself; `heavy_trusted` (default `heavy`) is used for pushes to the
-default branch; `image` is the container the heavy jobs run in when they land
-on the `labels` runners instead. Fork pull requests never use the pool. The
-caller passes the pool's heartbeat, `{"t": <unix seconds>, "labels": [[...]]}`,
-as the `runners` input from the `SOOTHFAST_RUNNERS` variable; the pool is used
-only while `t` is under three minutes old and one advertised label set holds
-every wanted label. Otherwise the jobs fall back to `labels`. The regen job,
-which holds the bot's token, always runs on `labels`, in `image` when set.
+`[runner]` can also send the heavy jobs to a self-hosted pool. `heavy` is its
+label list, used for pull requests from the repository itself; `heavy_trusted`
+(default `heavy`) is used for pushes to the default branch. Fork pull requests
+and every other event stay on the `labels` runners. `heavy_jobs` picks the job
+classes that move, from `bench` (the bench build and the gate shards, which
+move together), `test`, `check` (the check matrix), `docs` (the docs check)
+and `site`; without it every class moves, and without `heavy` none does.
+`image` is the container a moved class runs in when it lands on the `labels`
+runners instead. It must be pinned by digest (`name@sha256:` and 64 hex
+digits), and init rejects it otherwise. The caller passes the pool's
+heartbeat, `{"t": <unix seconds>, "labels": [[...]]}`, as the `runners` input
+from the `SOOTHFAST_RUNNERS` variable. The plan prints each class's wanted
+labels and image as `placement_want`, and a script resolves them against the
+heartbeat into a `placement` map the jobs read: a class uses the pool only
+while `t` is under three minutes old (and not more than a minute ahead) and
+one advertised label set holds every wanted label, else it falls back to
+`labels`. The regen job, which holds the bot's token, always runs on `labels`,
+in the `bench` image when `bench` moves.
 
 Init warns about any other workflow in `.github/workflows` that calls
 soothfast, since its jobs run twice next to the generated ones. A plain init

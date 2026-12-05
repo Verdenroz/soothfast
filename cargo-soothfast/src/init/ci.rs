@@ -6,12 +6,17 @@ use soothfast_site::toml::{TomlValue, logical_lines, parse_value};
 
 use super::ecosystem::table_name;
 
+/// The job classes `[runner] heavy_jobs` selects from. `bench` is the bench
+/// build and the gate shards, which measure and compare, so they move together.
+pub const HEAVY_CLASSES: [&str; 5] = ["bench", "test", "check", "docs", "site"];
+
 /// Each field is set or left to its default.
 #[derive(Default, Debug, PartialEq, Clone)]
 pub struct Ci {
     pub labels: Option<Vec<String>>,
     pub heavy: Option<Vec<String>>,
     pub heavy_trusted: Option<Vec<String>>,
+    pub heavy_jobs: Option<Vec<String>>,
     pub image: Option<String>,
     pub test: Option<bool>,
     pub docs: Option<Vec<String>>,
@@ -45,11 +50,21 @@ impl Ci {
                 ("runner", "heavy_trusted") => {
                     ci.heavy_trusted = Some(label_list(lineno, "heavy_trusted", value)?)
                 }
+                ("runner", "heavy_jobs") => {
+                    let jobs = label_list(lineno, "heavy_jobs", value)?;
+                    if let Some(bad) = jobs.iter().find(|j| !HEAVY_CLASSES.contains(&j.as_str())) {
+                        return Err(format!(
+                            "line {lineno}: unknown job class {bad:?} in `heavy_jobs` under [runner]; valid: {}",
+                            HEAVY_CLASSES.join(", ")
+                        ));
+                    }
+                    ci.heavy_jobs = Some(jobs);
+                }
                 ("runner", "image") => match parse_value(value.trim()) {
-                    Ok(TomlValue::Str(image)) if !image.is_empty() => ci.image = Some(image),
+                    Ok(TomlValue::Str(image)) if pinned(&image) => ci.image = Some(image),
                     _ => {
                         return Err(format!(
-                            "line {lineno}: `image` under [runner] is a non-empty string"
+                            "line {lineno}: `image` under [runner] is a string pinned by digest (`name@sha256:` and 64 hex digits)"
                         ));
                     }
                 },
@@ -73,6 +88,7 @@ impl Ci {
             labels: self.labels.or(base.labels),
             heavy: self.heavy.or(base.heavy),
             heavy_trusted: self.heavy_trusted.or(base.heavy_trusted),
+            heavy_jobs: self.heavy_jobs.or(base.heavy_jobs),
             image: self.image.or(base.image),
             test: self.test.or(base.test),
             docs: self.docs.or(base.docs),
@@ -89,6 +105,7 @@ impl Ci {
         self.labels.is_some()
             || self.heavy.is_some()
             || self.heavy_trusted.is_some()
+            || self.heavy_jobs.is_some()
             || self.image.is_some()
     }
 
@@ -119,6 +136,7 @@ impl Ci {
             ("labels", &self.labels),
             ("heavy", &self.heavy),
             ("heavy_trusted", &self.heavy_trusted),
+            ("heavy_jobs", &self.heavy_jobs),
         ];
         let mut text = String::from("[runner]\n");
         for (key, labels) in lists {
@@ -131,6 +149,12 @@ impl Ci {
         }
         text
     }
+}
+
+fn pinned(image: &str) -> bool {
+    image.split_once("@sha256:").is_some_and(|(name, hex)| {
+        !name.is_empty() && hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+    })
 }
 
 fn label_list(lineno: usize, key: &str, value: &str) -> Result<Vec<String>, String> {
@@ -173,7 +197,8 @@ mod tests {
             labels: Some(vec!["a".into(), "b".into()]),
             heavy: Some(vec!["self-hosted".into(), "big".into()]),
             heavy_trusted: Some(vec!["self-hosted".into(), "trusted".into()]),
-            image: Some("ghcr.io/o/runner:1".into()),
+            heavy_jobs: Some(vec!["bench".into(), "site".into()]),
+            image: Some(format!("ghcr.io/o/runner@sha256:{}", "a".repeat(64))),
             test: None,
             docs: None,
         };
@@ -184,11 +209,15 @@ mod tests {
 
     #[test]
     fn the_heavy_keys_are_read_and_leave_the_defaults() {
-        let text = "[runner]\nheavy = [\"self-hosted\",\"x\"]\nimage = \"i:1\"\n";
-        let ci = Ci::parse(text).unwrap();
+        let image = format!("i@sha256:{}", "0".repeat(64));
+        let text = format!(
+            "[runner]\nheavy = [\"self-hosted\",\"x\"]\nheavy_jobs = [\"test\"]\nimage = \"{image}\"\n"
+        );
+        let ci = Ci::parse(&text).unwrap();
         assert_eq!(ci.heavy, Some(vec!["self-hosted".into(), "x".into()]));
         assert_eq!(ci.heavy_trusted, None);
-        assert_eq!(ci.image.as_deref(), Some("i:1"));
+        assert_eq!(ci.heavy_jobs, Some(vec!["test".into()]));
+        assert_eq!(ci.image.as_deref(), Some(image.as_str()));
         assert!(!ci.is_default());
         assert_eq!(ci.runner_section(), text);
         assert_eq!(ci.runs_on_json(), "\"ubuntu-latest\"");
@@ -211,8 +240,16 @@ mod tests {
         assert!(Ci::parse("[runner]\nnope = 1\n").is_err());
         assert!(Ci::parse("[runner]\nheavy = []\n").is_err());
         assert!(Ci::parse("[runner]\nheavy_trusted = \"x\"\n").is_err());
+        assert!(Ci::parse("[runner]\nheavy_jobs = []\n").is_err());
+        let unknown = Ci::parse("[runner]\nheavy_jobs = [\"bench\", \"nope\"]\n").unwrap_err();
+        assert!(unknown.contains("\"nope\"") && unknown.contains("bench, test, check, docs, site"));
         assert!(Ci::parse("[runner]\nimage = [\"x\"]\n").is_err());
         assert!(Ci::parse("[runner]\nimage = \"\"\n").is_err());
+        assert!(Ci::parse("[runner]\nimage = \"ghcr.io/o/r:1\"\n").is_err());
+        let short = format!("[runner]\nimage = \"r@sha256:{}\"\n", "a".repeat(63));
+        assert!(Ci::parse(&short).unwrap_err().contains("pinned by digest"));
+        let nonhex = format!("[runner]\nimage = \"r@sha256:{}\"\n", "g".repeat(64));
+        assert!(Ci::parse(&nonhex).is_err());
         assert!(Ci::parse("[test]\nci = \"no\"\n").is_err());
     }
 
