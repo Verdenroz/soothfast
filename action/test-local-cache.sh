@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Proves local-cache.sh: restoring nothing, a round trip that keeps mtimes,
 # generations swapped and pruned, a read-only mount left alone, and
-# concurrent saves leaving a valid current, and stale names pruned by age.
+# concurrent saves leaving a valid current, stale names pruned by age, and an
+# overlay root that takes saves and is preferred on restore.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 trap 'chmod -R u+w "$work"; rm -rf "$work"' EXIT
 export SOOTHFAST_LOCAL_CACHE=$work/cache GITHUB_REPOSITORY=o/r
+unset SOOTHFAST_LOCAL_CACHE_OVERLAY
 store=$SOOTHFAST_LOCAL_CACHE/o/r/t
 cache=$here/local-cache.sh
 
@@ -126,3 +128,55 @@ SOOTHFAST_LOCAL_CACHE_MAX_AGE_DAYS=60 "$cache" save t "$work/src" >/dev/null
 expect "a longer max age keeps a 40 day old name" "$([ -d "$repo/old" ] && echo kept || echo gone)" kept
 SOOTHFAST_LOCAL_CACHE_MAX_AGE_DAYS=7 "$cache" save t "$work/src" >/dev/null
 expect "a shorter max age removes a 10 day old name" "$([ -d "$repo/fresh" ] && echo kept || echo gone)" gone
+
+overlay=$work/overlay
+ov=$overlay/o/r
+mkdir -p "$overlay"
+export SOOTHFAST_LOCAL_CACHE_OVERLAY=$overlay
+rm -rf "$repo"
+mkdir "$work/b" "$work/o"
+echo base >"$work/b/x"
+echo over >"$work/o/x"
+unset SOOTHFAST_LOCAL_CACHE_OVERLAY
+"$cache" save t "$work/b" >/dev/null
+export SOOTHFAST_LOCAL_CACHE_OVERLAY=$overlay
+
+expect "restore falls back to the base without the name" "$("$cache" restore t "$work/r1")" "restored local cache t from the base"
+expect "the base content is restored" "$(cat "$work/r1/x")" base
+
+"$cache" save t "$work/o" >/dev/null
+expect "a save lands in the overlay" "$(cat "$ov/t/current/x")" over
+expect "a save leaves the base unchanged" "$(cat "$repo/t/current/x")" base
+expect "restore prefers the overlay" "$("$cache" restore t "$work/r2")" "restored local cache t from the overlay"
+expect "the overlay content is restored" "$(cat "$work/r2/x")" over
+
+for _ in 1 2 3; do "$cache" save t "$work/o" >/dev/null; done
+expect "the overlay keeps one generation" "$(find "$ov/t" -mindepth 1 -maxdepth 1 -type d | wc -l)" 1
+SOOTHFAST_LOCAL_CACHE_KEEP=3 "$cache" save t "$work/o" >/dev/null
+expect "the overlay ignores the keep setting" "$(find "$ov/t" -mindepth 1 -maxdepth 1 -type d | wc -l)" 1
+
+aged old 40
+"$cache" save t "$work/o" >/dev/null
+expect "the overlay save does not age out names" "$([ -d "$repo/old" ] && echo kept || echo gone)" kept
+
+"$cache" save registry "$work/o" >/dev/null
+expect "registry is saved to the base only" "$([ -d "$ov/registry" ] && echo overlay || echo none) $([ -d "$repo/registry" ] && echo base)" "none base"
+"$cache" restore registry "$work/r3" >/dev/null
+expect "registry restores from the base" "$(cat "$work/r3/x")" over
+
+if [ "$(id -u)" != 0 ]; then
+  rm -rf "$ov"
+  chmod -R a-w "$overlay"
+  "$cache" save t "$work/o" >/dev/null
+  chmod -R u+w "$overlay"
+  expect "a read-only overlay saves to the base" "$(cat "$repo/t/current/x") $([ -d "$ov/t" ] && echo overlay || echo none)" "over none"
+  chmod -R a-w "$repo"
+  out=$("$cache" save registry "$work/o")
+  chmod -R u+w "$repo"
+  expect "registry with a read-only base is a no-op" "$out" "local cache registry is read only; not saved"
+fi
+
+export SOOTHFAST_LOCAL_CACHE_OVERLAY=$work/missing
+expect "a missing overlay is ignored with a notice" "$("$cache" restore t "$work/r4")" $'SOOTHFAST_LOCAL_CACHE_OVERLAY is missing or unreadable; ignored\nrestored local cache t'
+unset SOOTHFAST_LOCAL_CACHE_OVERLAY
+expect "an unset overlay restores with the plain message" "$("$cache" restore t "$work/r5")" "restored local cache t"
