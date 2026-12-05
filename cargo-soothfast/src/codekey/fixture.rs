@@ -188,6 +188,7 @@ impl Fixture {
             &self.wanted,
             Cursor::new(dis.as_bytes()),
             &mut labels,
+            &mut HashMap::new(),
         );
         (hashes, labels)
     }

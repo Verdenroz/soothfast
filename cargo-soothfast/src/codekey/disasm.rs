@@ -19,7 +19,7 @@ struct Span {
     names: Vec<String>,
     instrs: Vec<(u64, String)>,
     text: String,
-    resolved: bool,
+    unresolved: Option<String>,
 }
 
 impl Span {
@@ -30,7 +30,7 @@ impl Span {
             names: vec![name],
             instrs: Vec::new(),
             text: String::new(),
-            resolved: true,
+            unresolved: None,
         }
     }
 
@@ -63,14 +63,24 @@ impl Span {
                     self.text.push_str(&n);
                     self.text.push('\n');
                 }
-                None => self.resolved = false,
+                None => {
+                    self.unresolved
+                        .get_or_insert(format!("{addr:x}: {}", body.trim()));
+                }
             }
         }
     }
 
     /// `None` when an instruction did not resolve or there were none.
     fn hash(&self) -> Option<u64> {
-        (self.resolved && !self.text.is_empty()).then(|| fnv1a(self.text.as_bytes()))
+        (self.unresolved.is_none() && !self.text.is_empty()).then(|| fnv1a(self.text.as_bytes()))
+    }
+
+    fn why_unhashed(&self) -> String {
+        match &self.unresolved {
+            Some(instruction) => format!("unresolved instruction {instruction}"),
+            None => "no instructions".to_string(),
+        }
     }
 }
 
@@ -80,12 +90,14 @@ impl Span {
 ///
 /// Code named by address (`0x...`) or by an `at:` label has no extent in the
 /// symbol table; it runs from its objdump label to the next one. `labels`
-/// receives the `at:` name of each wanted address.
+/// receives the `at:` name of each wanted address, and `unhashed` the reason
+/// each name left out has no hash.
 pub(super) fn hash_functions(
     resolver: &Resolver,
     wanted: &BTreeSet<String>,
     mut disassembly: impl BufRead,
     labels: &mut HashMap<String, String>,
+    unhashed: &mut HashMap<String, String>,
 ) -> HashMap<String, u64> {
     let mut spans: Vec<Span> = Vec::new();
     for s in resolver.symbols {
@@ -148,6 +160,12 @@ pub(super) fn hash_functions(
     let mut copies: HashMap<String, Vec<Option<u64>>> = HashMap::new();
     for span in spans.into_iter().chain(labeled) {
         let hash = span.hash();
+        if hash.is_none() {
+            let why = span.why_unhashed();
+            for name in &span.names {
+                unhashed.entry(name.clone()).or_insert_with(|| why.clone());
+            }
+        }
         for name in span.names {
             copies.entry(name).or_default().push(hash);
         }
