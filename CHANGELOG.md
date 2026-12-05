@@ -12,6 +12,7 @@
 
 ### ✨ Features
 
+- runner: Bound disk use on long-lived hosts (#623)
 - runner: Serve several repositories from one host (#620)
 - Let [gate] ignore name paths that never reach a bench (#618)
 - runner: Add sandboxed self-hosted runner kit (#615)
