@@ -115,7 +115,9 @@ impl<'a> Resolver<'a> {
     /// `hint` is the symbol objdump printed next to the address, used only
     /// for code that has no sized symbol (PLT stubs) and GOT slots.
     pub(super) fn place(&self, addr: u64, hint: Option<&str>) -> Option<Place> {
-        let section = self.section_at(addr)?;
+        let Some(section) = self.section_at(addr) else {
+            return self.end_marker(addr);
+        };
         let code = self.sections[section].code;
         if let Some(i) = self.in_symbol(addr, section) {
             let off = addr - self.symbols[i].addr;
@@ -133,9 +135,7 @@ impl<'a> Resolver<'a> {
             {
                 return Some(Place::Code(name.clone()));
             }
-            Some(Marker::End { name, section }) => {
-                return Some(Place::Bounded(name.clone(), Node::Section(*section)));
-            }
+            Some(Marker::End { .. }) => return self.end_marker(addr),
             Some(Marker::Opaque(_)) | None => {}
         }
         if code {
@@ -158,6 +158,17 @@ impl<'a> Resolver<'a> {
                 .unwrap_or((Node::Section(section), self.sections[section].vma)),
         };
         Some(Place::Data(node, addr - start, format!("{slot}{zst}")))
+    }
+
+    /// The place of a `__stop_` marker at `addr`, which keys on the section it
+    /// ends and so does not depend on the empty sections that share the address.
+    fn end_marker(&self, addr: u64) -> Option<Place> {
+        match self.markers.get(&addr)? {
+            Marker::End { name, section } => {
+                Some(Place::Bounded(name.clone(), Node::Section(*section)))
+            }
+            Marker::Opaque(_) => None,
+        }
     }
 
     /// The node of `section` that ends exactly at `addr`, which nothing
@@ -709,6 +720,58 @@ Idx Name          Size      VMA               LMA               File off  Algn
         assert_ne!(hash(&stops, 0x2009, 1), hash(&stops, 0x2009, 2));
         let none = fixture(HashMap::new());
         assert_eq!(hash(&none, 0x2018, 1), None);
+    }
+
+    #[test]
+    fn a_stop_symbol_resolves_with_any_number_of_empty_sections_at_its_address() {
+        let sections = |empty: usize| {
+            let mut listing = "\
+Idx Name          Size      VMA               LMA               File off  Algn
+  0 .text         00000100  0000000000001000  0000000000001000  00001000  2**4
+                  CONTENTS, ALLOC, LOAD, READONLY, CODE
+  1 .got          00000008  0000000000002000  0000000000002000  00002000  2**3
+                  CONTENTS, ALLOC, LOAD, DATA
+  2 linkme_x      00000008  0000000000002008  0000000000002008  00002008  2**3
+                  CONTENTS, ALLOC, LOAD, DATA
+"
+            .to_string();
+            for i in 0..empty {
+                listing += &format!(
+                    "  {} linkme_e{i}     00000000  0000000000002010  0000000000002010  00002010  2**3\n                  CONTENTS, ALLOC, LOAD, DATA\n",
+                    3 + i
+                );
+            }
+            listing += "  9 .after        00000020  0000000000002020  0000000000002020  00002020  2**3\n                  CONTENTS, ALLOC, LOAD, DATA\n";
+            listing
+        };
+        let dis = "\
+0000000000001000 <_ZN3foo3bar17h1E>:
+    1000:\tcmp    0x1000(%rip),%rax        # 2000 <_GLOBAL_OFFSET_TABLE_>
+    1007:\tret
+";
+        let hash = |empty: usize, at: usize, byte: u8| {
+            let sections = sections(empty);
+            let fixture = Fixture::default()
+                .sections(&sections)
+                .symbols(FN_SYMBOLS)
+                .relocs("0000000000002000 R_X86_64_RELATIVE  *ABS*+0x0000000000002010")
+                .relro(0x2000, 8)
+                .wanted(&[BAR])
+                .markers(parse_markers(
+                    "0000000000002010 r __stop_linkme_x\n",
+                    &loaded(&sections),
+                ));
+            let mut image = vec![0; 0x3000];
+            image[at] = byte;
+            bar(&fixture.hashes(&image, dis))
+        };
+        let stable = hash(0, 0x2020, 1);
+        assert!(stable.is_some());
+        for empty in 0..=3 {
+            assert_eq!(hash(empty, 0x2020, 1), stable);
+            assert_eq!(hash(empty, 0x2020, 1), hash(empty, 0x2020, 2));
+            assert_ne!(hash(empty, 0x2009, 1), hash(empty, 0x2009, 2));
+        }
     }
 
     const LAZY_SECTIONS: &str = "\
