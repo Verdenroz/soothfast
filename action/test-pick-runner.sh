@@ -4,6 +4,9 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=action/guard.sh
+source "$here/guard.sh"
+guard_start
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 now=1000000
@@ -24,6 +27,7 @@ all_hosted=$(jq -cn --argjson h "$host" '["bench","test","check","docs","site","
 
 # pick NAME RUNNERS PLACEMENT_WANT EXPECTED: the expected classes over an all-hosted map
 pick() {
+  guard_mark "$1"
   : >"$work/out"
   NOW=$now SNAPSHOT_AT=${SNAP:-} RUNNERS=$2 PLACEMENT_WANT=$3 RUNS_ON=$host GITHUB_OUTPUT=$work/out "$here/pick-runner.sh" >"$work/log"
   local got expected
@@ -116,6 +120,7 @@ fi
 
 # One line per class says why a pool was or was not used.
 logs() { # NAME RUNNERS WANT SNAP EXPECTED_LINE
+  guard_mark "$1"
   : >"$work/out"
   NOW=$now SNAPSHOT_AT=$4 RUNNERS=$2 PLACEMENT_WANT=$3 RUNS_ON=$host GITHUB_OUTPUT=$work/out "$here/pick-runner.sh" >"$work/log"
   if ! grep -qxF -- "$5" "$work/log"; then
@@ -152,4 +157,5 @@ if [ -s "$work/out" ] || ! grep -q RUNS_ON "$work/err"; then
   failed=1
 fi
 
+guard_finish || failed=1
 exit "$failed"

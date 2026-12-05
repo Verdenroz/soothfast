@@ -8,6 +8,9 @@ set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 # shellcheck source=runner/versions.env
 source "$RUNNER_DIR/versions.env"
+# shellcheck source=action/guard.sh
+source "$RUNNER_DIR/../action/guard.sh"
+guard_limit=${SMOKE_CASE_TIMEOUT:-300}
 
 [ $# -ge 1 ] || { echo "usage: $0 <image> [pr|trusted]" >&2; exit 2; }
 IMAGE=$1
@@ -17,12 +20,13 @@ pool=${3:-default}
 
 failed=0
 check() {
-  local name=$1
+  local name=$1 rc=0
   shift
-  if "$@" >/dev/null 2>&1; then
+  guard_run "$name" "$@" || rc=$?
+  if [ "$rc" = 0 ]; then
     echo "ok   $name"
   else
-    echo "FAIL $name"
+    echo "FAIL $name$([ "$rc" != 124 ] || echo " (hung, killed after ${guard_limit}s)")"
     failed=1
   fi
 }
@@ -380,4 +384,5 @@ podman rm -f "$PROXY" >/dev/null
 [ -z "$created_cache" ] || podman volume rm "$CACHE_VOLUME" >/dev/null
 [ -z "$created_net" ] || podman network rm "$NETWORK" >/dev/null
 check "no volumes left behind" test "$(podman volume ls -q | sort)" = "$volumes_before"
+guard_finish || failed=1
 exit "$failed"

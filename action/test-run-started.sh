@@ -4,6 +4,9 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=action/guard.sh
+source "$here/guard.sh"
+guard_start
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/bin"
@@ -29,6 +32,7 @@ run() { # MODE
     GITHUB_RUN_ID=7 GITHUB_RUN_ATTEMPT=2 GITHUB_OUTPUT=$work/out "$here/run-started.sh" 2>"$work/err"
 }
 expect() { # NAME EXPECTED_OUTPUT
+  guard_mark "$1"
   if [ "$(cat "$work/out")" != "$2" ]; then
     echo "FAIL $1: $(cat "$work/out")"
     failed=1
@@ -48,4 +52,5 @@ run down
 expect "no answer" ""
 grep -q "run-started" "$work/err" || { echo "FAIL no reason on stderr"; failed=1; }
 
+guard_finish || failed=1
 exit "$failed"
