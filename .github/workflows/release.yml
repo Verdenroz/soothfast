@@ -200,6 +200,31 @@ jobs:
             sleep 30
           done
 
+  runner-image:
+    name: Publish runner image
+    runs-on: ubuntu-latest
+    needs: [resolve, publish]
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Build and push the image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          image="ghcr.io/${OWNER,,}/soothfast-runner:$VERSION"
+          podman build -t "$image" runner/
+          podman login -u "$OWNER" --password-stdin ghcr.io <<<"$GH_TOKEN"
+          podman push "$image"
+
   # The release itself is authored by soothfast-bot; the broker accepts the
   # tag because its commit is already on master.
   release:
