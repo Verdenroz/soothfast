@@ -237,8 +237,19 @@ to read `soothfast.toml`, then runs a test job, a gate for the cargo
 workspace, one gate job per other project and a docs check when tracked
 markdown carries `<!-- soothfast:` markers. The plan job runs on the labels
 the caller passes as `runs_on` (written when `[runner]` sets them); every
-other job runs on the labels `[runner]` names. `init --check` compares the whole set,
+other job runs on the labels `[runner]` names, except the heavy jobs below. `init --check` compares the whole set,
 so a flagless check after a flagged init is clean.
+
+`[runner]` can also send the heavy jobs (build, gate, test, checks, site) to a
+self-hosted pool: `heavy` is its label list, used for pull requests from the
+repository itself; `heavy_trusted` (default `heavy`) is used for pushes to the
+default branch; `image` is the container the heavy jobs run in when they land
+on the `labels` runners instead. Fork pull requests never use the pool. The
+caller passes the pool's heartbeat, `{"t": <unix seconds>, "labels": [[...]]}`,
+as the `runners` input from the `SOOTHFAST_RUNNERS` variable; the pool is used
+only while `t` is under three minutes old and one advertised label set holds
+every wanted label. Otherwise the jobs fall back to `labels`. The regen job,
+which holds the bot's token, always runs on `labels`, in `image` when set.
 
 Init warns about any other workflow in `.github/workflows` that calls
 soothfast, since its jobs run twice next to the generated ones. A plain init
