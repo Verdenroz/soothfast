@@ -36,6 +36,7 @@ jobs:
       - run: action/test-target-cache.sh
       - run: runner/test.sh
       - run: action/test-pick-runner.sh
+      - run: action/test-run-started.sh
 
   # The Worker holds the App private key; the deploy token is the only
   # credential this repo keeps for it.

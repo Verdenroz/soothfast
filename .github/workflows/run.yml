@@ -231,12 +231,20 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --verified-commits "$VERIFIED" \
             --event "$EVENT" --default-branch "$DEFAULT_BRANCH" \
             ${BASE_REF:+--base "origin/$BASE_REF"} ${LABELS:+--labels "$LABELS"} >> "$GITHUB_OUTPUT"
+      # The caller's vars are a snapshot from when the run started, so a heartbeat ages from there.
+      - name: Read when this run attempt started
+        id: started
+        if: contains(steps.plan.outputs.placement_want, '"want":[')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .soothfast-action/action/run-started.sh
       - name: Pick the runner for each job class
         id: pick
         env:
           PLACEMENT_WANT: ${{ steps.plan.outputs.placement_want }}
           RUNS_ON: ${{ steps.plan.outputs.runs_on }}
           RUNNERS: ${{ inputs.runners }}
+          SNAPSHOT_AT: ${{ steps.started.outputs.at }}
         run: .soothfast-action/action/pick-runner.sh
       # Fails open: no answer reads as not a landing.
       - name: Check whether the push is the bot's landing
