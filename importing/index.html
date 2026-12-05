@@ -391,6 +391,23 @@ the small one:</p>
 <span class="tok-ty">test </span>=<span class="tok-str"> &quot;big&quot;</span>
 <span class="tok-ty">check </span>=<span class="tok-str"> &quot;small&quot;</span>
 <span class="tok-ty">docs </span>=<span class="tok-str"> &quot;small&quot;</span></code></pre></figure>
+<p>To build a host for a pool, see <a href="https://github.com/Verdenroz/soothfast/blob/master/runner/README.md">runner/README.md</a>. The
+labels in <code>soothfast.toml</code> and on the host are two copies of one fact:
+<code>[runner.pools.NAME] labels</code> must equal the pool's
+<code>SOOTHFAST_RUNNER_LABELS_PR</code> and <code>trusted</code> must equal its
+<code>SOOTHFAST_RUNNER_LABELS_TRUSTED</code>. Without <code>trusted</code>, a push to the default
+branch runs on the <code>pr</code> runners, whose cache is read-only, so the compile cache
+is never written. With the kit's default labels:</p>
+<figure class="code"><figcaption class="code-bar"><span class="code-lang">toml</span><button class="code-copy" type="button" data-copy>Copy</button></figcaption><pre><code><span class="tok-kw">[runner.pools.default]</span>
+<span class="tok-ty">labels </span>=<span class="tok-str"> [&quot;self-hosted&quot;, &quot;soothfast&quot;]</span>
+<span class="tok-ty">trusted </span>=<span class="tok-str"> [&quot;self-hosted&quot;, &quot;soothfast-trusted&quot;]</span></code></pre></figure>
+<p>After adding pools, run <code>cargo soothfast init</code> again so the caller passes
+<code>runners: ${{ toJSON(vars) }}</code>; without it every class falls back to <code>labels</code>
+without a message. <code>[runner] image</code> takes a digest: after building or pulling
+the image, read it with <code>podman image inspect --format &#39;{{.Digest}}&#39; IMAGE</code>
+and write <code>IMAGE@sha256:...</code>. The host's token is a fine-grained token that
+expires; when it does, launches fail, the heartbeat stops and every class falls
+back to <code>labels</code> with no error in any workflow.</p>
 <p>Some rules are fixed on purpose. A pull request from a fork never uses a
 pool, even when <code>pull_request</code> is listed, because its code is untrusted and a
 pool keeps state between runs. <code>merge_group</code> is the exception to rely on
@@ -421,10 +438,12 @@ advertises a label set holding every wanted label, else it falls back to
 <code>labels</code>. Variables with other names and malformed values are skipped.</p>
 <p>The <code>vars</code> the caller passes are a snapshot from when the run attempt
 started, so a heartbeat's age is measured from that moment, read from the
-attempt's <code>run_started_at</code> with the job's token: a public repository needs no
-permission, and a private one needs <code>actions: read</code> on the plan job, without
-which the age is measured from the clock when the pick step runs, which only
-makes a pool look older. The pick step's log has one line per class with the
+attempt's <code>run_started_at</code> with the job's token. A public repository answers
+without a permission. The plan job holds only <code>contents: read</code> and
+<code>pull-requests: read</code>, and the generated caller grants no <code>actions: read</code>, so on
+a private repository the age is measured from the clock when the pick step
+runs, which only makes a pool look older: a class can fall back to <code>labels</code>
+sooner than its ttl says. The pick step's log has one line per class with the
 heartbeat's age, the window and the outcome. A placement is decided once per
 attempt, so "Re-run failed jobs" reuses the earlier placement, and jobs placed
 on a pool that has died since stay queued until GitHub times them out. Use

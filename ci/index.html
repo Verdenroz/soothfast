@@ -635,7 +635,11 @@ installation token in an earlier step (for example with
 slug as <code>bot-slug</code>. The <code>id-token: write</code> permission and the environment are
 then unnecessary.</p>
 <h2 id="self-hosted-runners">Self-hosted runners<a class="anchor" href="#self-hosted-runners" aria-label="Link to this section">#</a></h2>
-<p>A runner that only has <code>git</code>, <code>bash</code>, <code>curl</code>, <code>docker</code> and the runner agent
+<p>To send job classes to a self-hosted pool, with a hosted fallback while the
+pool is down, see <code>[runner.pools]</code> in <a href="../importing/">importing</a>. To build a host
+for one, see <a href="https://github.com/Verdenroz/soothfast/blob/master/runner/README.md">runner/README.md</a>. The rest of this section
+lists what any self-hosted runner needs.</p>
+<p>A runner that only has <code>git</code>, <code>bash</code>, <code>curl</code> and the runner agent
 can run the reusable <code>run.yml</code> workflow (see <a href="../importing/">importing</a>) if it
 provides the following.</p>
 <p>Every job:</p>
