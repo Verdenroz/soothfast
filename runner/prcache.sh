@@ -6,6 +6,7 @@
 # prcache-helper.sh does that in a container, and its output is matched against fixed patterns.
 # Usage: prcache.sh sweep [POOL] | drop PR [POOL] | report [POOL]
 # Internal, called by launch.sh: enable POOL CONTAINER | attach POOL CONTAINER RUNNER_ID | harvest POOL CONTAINER
+# Internal, called by smoke.sh: helper POOL CONTAINER OVERLAY STORE ARGS... (see prcache-helper.sh)
 set -euo pipefail
 
 # shellcheck source=runner/lib.sh
@@ -398,6 +399,14 @@ case $command in
   enable) enable "$@" ;;
   attach) attach "$@" ;;
   harvest) harvest "$@" ;;
+  helper)
+    setup "$1"
+    container=$2
+    overlay_volume=$container-overlay
+    helper_owner=$container
+    shift 2
+    helper "$@"
+    ;;
   sweep | report)
     status=0
     for pool in $(stores "${1:-}"); do
