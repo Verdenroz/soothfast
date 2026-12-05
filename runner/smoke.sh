@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Check an image against the sandbox contract, with the flags launch.sh uses.
-# Usage: smoke.sh <image> [pr|trusted]   (both pools when the mode is omitted)
+# Usage: smoke.sh <image> [pr|trusted] [pool]   (both modes when omitted; pool defaults to default)
 set -euo pipefail
 
 # shellcheck source=runner/lib.sh
@@ -10,8 +10,9 @@ source "$RUNNER_DIR/versions.env"
 
 [ $# -ge 1 ] || { echo "usage: $0 <image> [pr|trusted]" >&2; exit 2; }
 IMAGE=$1
-modes=("${2:-pr}")
-[ $# -eq 1 ] && modes=(pr trusted)
+modes=(pr trusted)
+[ $# -ge 2 ] && modes=("$2")
+pool=${3:-default}
 
 failed=0
 check() {
@@ -25,23 +26,51 @@ check() {
   fi
 }
 
-# shellcheck disable=SC2329
+# shellcheck disable=SC2329,SC2030,SC2031
 box() {
   local mode=$1 script=$2
-  local flags
-  mapfile -t flags < <(sandbox_args "$mode")
+  local flags flag_lines
+  flag_lines=$(
+    load_pool "${box_pool:-$pool}"
+    PROXY=$smoke_proxy
+    PROXY_URL=http://$smoke_proxy:3128
+    PROXY_CONF=$shipped_conf
+    sandbox_args "$mode" "${slot:-}"
+  )
+  mapfile -t flags <<<"$flag_lines"
   podman run "${flags[@]}" --entrypoint bash "$IMAGE" -c "$script"
 }
 
-PROXY=$PROXY-smoke
+load_pool "$pool"
+# shellcheck disable=SC2031
+smoke_proxy=$PROXY-smoke
+shipped_conf=$RUNNER_DIR/proxy/squid.conf
+PROXY=$smoke_proxy
 PROXY_URL=http://$PROXY:3128
-PROXY_CONF=$RUNNER_DIR/proxy/squid.conf
+PROXY_CONF=$shipped_conf
 
+volumes_before=$(podman volume ls -q | sort)
+created_net=
+podman network exists "$NETWORK" || created_net=1
 ensure_proxy
 gateway=$(podman network inspect "$NETWORK" --format '{{(index .Subnets 0).Gateway}}')
 lan=$(ip -4 route show default | awk '{print $3; exit}')
 created_cache=
 podman volume exists "$CACHE_VOLUME" || { podman volume create "$CACHE_VOLUME" >/dev/null; created_cache=1; }
+
+limits() {
+  local mode=$1 cpus memory pids cpus_set
+  read -r cpus memory pids cpus_set < <(
+    load_pool "${box_pool:-$pool}"
+    echo "$CPUS $MEMORY $PIDS $(cpuset "${slot:-}")"
+  )
+  check "cpu limit is $cpus" box "$mode" "[ \"\$(cut -d' ' -f1 /sys/fs/cgroup/cpu.max)\" = $((cpus * 100000)) ]"
+  check "memory limit is $memory" box "$mode" "[ \"\$(cat /sys/fs/cgroup/memory.max)\" = $(numfmt --from=iec "${memory^^}") ]"
+  check "pids limit is $pids" box "$mode" "[ \"\$(cat /sys/fs/cgroup/pids.max)\" = $pids ]"
+  if [ -n "$cpus_set" ]; then
+    check "cpuset is $cpus_set" box "$mode" "[ \"\$(cat /sys/fs/cgroup/cpuset.cpus.effective)\" = $cpus_set ]"
+  fi
+}
 
 for mode in "${modes[@]}"; do
   echo "== $mode"
@@ -61,9 +90,7 @@ for mode in "${modes[@]}"; do
     "for d in /opt/runner/_work /home/runner; do [ \"\$(stat -f -c %T \$d)\" != tmpfs ] && [ \"\$(stat -c %U \$d)\" = runner ] && touch \$d/.smoke && rm \$d/.smoke || exit 1; done"
   check "tmp is tmpfs" box "$mode" "[ \"\$(stat -f -c %T /tmp)\" = tmpfs ]"
   check "cache path is exported" box "$mode" "[ \"\$SOOTHFAST_LOCAL_CACHE\" = /cache ]"
-  check "cpu limit is $CPUS" box "$mode" "[ \"\$(cut -d' ' -f1 /sys/fs/cgroup/cpu.max)\" = $((CPUS * 100000)) ]"
-  check "memory limit is $MEMORY" box "$mode" "[ \"\$(cat /sys/fs/cgroup/memory.max)\" = $(numfmt --from=iec "${MEMORY^^}") ]"
-  check "pids limit is $PIDS" box "$mode" "[ \"\$(cat /sys/fs/cgroup/pids.max)\" = $PIDS ]"
+  limits "$mode"
   check "github.com reachable through the proxy" box "$mode" "curl -fsSI -o /dev/null https://github.com"
   check "index.crates.io reachable through the proxy" box "$mode" "curl -fsSI -o /dev/null https://index.crates.io/config.json"
   check "direct egress fails" box "$mode" "! curl -sS --noproxy '*' -m 5 -o /dev/null https://github.com"
@@ -76,7 +103,54 @@ for mode in "${modes[@]}"; do
   check "loopback-resolving name refused by the proxy" box "$mode" "[ \"\$(curl -s -o /dev/null -w '%{http_code}' -m 10 http://localtest.me)\" = 403 ]"
 done
 
-check "no anonymous volumes left behind" test -z "$(podman volume ls -q --filter dangling=true | grep -E '^[0-9a-f]{64}$' || true)"
+config=$(mktemp -d)
+trap 'rm -rf -- "$config"' EXIT
+mkdir "$config/pools"
+cat >"$config/pools/small.env" <<'POOL'
+SOOTHFAST_RUNNER_LABELS_PR=self-hosted,smoke-small
+SOOTHFAST_RUNNER_LABELS_TRUSTED=self-hosted,smoke-small-trusted
+SOOTHFAST_RUNNER_CPUS=2
+SOOTHFAST_RUNNER_MEMORY=2g
+SOOTHFAST_RUNNER_PIDS=512
+SOOTHFAST_RUNNER_CPUSET_smoke=0-1
+POOL
+mkdir -p "$config/clash/pools"
+cat >"$config/clash/pools/clash.env" <<'POOL'
+SOOTHFAST_RUNNER_LABELS_PR=self-hosted,soothfast
+SOOTHFAST_RUNNER_LABELS_TRUSTED=self-hosted,clash-trusted
+POOL
+
+launch_dry() {
+  local dir=$1
+  shift
+  env -i HOME="$HOME" PATH="$PATH" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$UID}" \
+    SOOTHFAST_RUNNER_CONFIG_DIR="$dir" SOOTHFAST_RUNNER_DRY_RUN=1 SOOTHFAST_RUNNER_IMAGE="$IMAGE" \
+    SOOTHFAST_RUNNER_PROXY="$smoke_proxy" SOOTHFAST_RUNNER_PROXY_CONF="$shipped_conf" \
+    "$RUNNER_DIR/launch.sh" "$@" 2>&1
+}
+
+(
+  export SOOTHFAST_RUNNER_CONFIG_DIR=$config
+  echo "== second pool"
+  check "dry run registers the pool's labels" test "$(launch_dry "$config" 1 pr small | grep -c 'small-pr-1 .* labels \["self-hosted","smoke-small"\]')" = 1
+  check "dry run registers the pool's trusted labels" test "$(launch_dry "$config" 1 trusted small | grep -c 'small-trusted-1 .* labels \["self-hosted","smoke-small-trusted"\]')" = 1
+  check "two pools sharing labels are refused" test "$(launch_dry "$config/clash" 1 pr clash | grep -c 'share the labels')" = 1
+  box_pool=small
+  for mode in "${modes[@]}"; do
+    echo "== small $mode"
+    limits "$mode"
+  done
+  if grep -qw cpuset "/sys/fs/cgroup/user.slice/user-$UID.slice/user@$UID.service/cgroup.controllers" 2>/dev/null; then
+    slot=smoke
+    limits "${modes[0]}"
+  else
+    echo "skip cpuset: controller not delegated"
+  fi
+  exit "$failed"
+) || failed=1
+
 podman rm -f "$PROXY" >/dev/null
 [ -z "$created_cache" ] || podman volume rm "$CACHE_VOLUME" >/dev/null
+[ -z "$created_net" ] || podman network rm "$NETWORK" >/dev/null
+check "no volumes left behind" test "$(podman volume ls -q | sort)" = "$volumes_before"
 exit "$failed"

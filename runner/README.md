@@ -33,7 +33,7 @@ external contributors".
 
 ```bash
 podman build -t soothfast-runner:dev runner/
-runner/smoke.sh soothfast-runner:dev          # both pools; or add pr / trusted
+runner/smoke.sh soothfast-runner:dev          # both modes; or add pr / trusted, then a pool name
 ```
 
 `smoke.sh` runs the image with the same flags as `launch.sh` and checks the
@@ -51,6 +51,7 @@ mkdir -p ~/.config/soothfast-runner
 cp runner/env.example ~/.config/soothfast-runner/env   # then edit
 runner/launch.sh 1 pr          # blocks until the job ends
 runner/launch.sh 1 trusted
+runner/launch.sh 2 pr big      # slot 2 of the pool named big
 SOOTHFAST_RUNNER_DRY_RUN=1 runner/launch.sh 1 pr   # no GitHub call; runs `true`
 ```
 
@@ -58,30 +59,57 @@ SOOTHFAST_RUNNER_DRY_RUN=1 runner/launch.sh 1 pr   # no GitHub call; runs `true`
 JIT config for the repository, and runs one container. Keep a loop around it
 (systemd `Restart=always`) to keep a pool populated.
 
+## Pools
+
+A pool is a name plus its own labels and resources, so one host can serve
+workflow pools of different sizes. Names are lowercase letters, digits and
+hyphens. A pool named `default` with no file behaves as the settings above say.
+Any other pool, or a customised `default`, has a file
+`$SOOTHFAST_RUNNER_CONFIG_DIR/pools/<name>.env` that is read after the shared
+`env` and can override any setting (`pool.env.example` shows one). The pool picks
+labels and resources; the trust mode (`pr` or `trusted`) still decides the cache
+mount mode and the job-started rule.
+
+`launch.sh <slot> <pr|trusted> [pool]` runs one slot, and the systemd instance
+name is `<pool>-<mode>-<slot>`, for example `soothfast-runner@default-pr-1`.
+Example: on a 32-thread, 60 GB host, a `big` pool (`CPUS=16`, `MEMORY=26g`, one
+slot) and a default pool whose `pools/default.env` sets `CPUS=4` and `MEMORY=8g`
+(two slots) use 16 + 2 x 4 = 24 threads and 26 + 2 x 8 = 42 GB, leaving the rest
+for the host:
+
+```bash
+systemctl --user enable --now soothfast-runner@big-pr-1 \
+  soothfast-runner@default-pr-1 soothfast-runner@default-pr-2
+```
+
 ## Settings
 
 `launch.sh`, `heartbeat.sh` and `smoke.sh` read one optional env file,
-`$SOOTHFAST_RUNNER_ENV` or `~/.config/soothfast-runner/env`; the example units
-read the same path with `EnvironmentFile=-`. Use plain `KEY=value` lines
+`env` in `$SOOTHFAST_RUNNER_CONFIG_DIR` (default `~/.config/soothfast-runner`); the
+example units read the same path with `EnvironmentFile=-`. Use plain `KEY=value` lines
 (no quotes, no expansion). `env.example` lists every setting. Values in the file
-override the process environment.
+override the process environment, and a pool file overrides the shared one.
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `SOOTHFAST_RUNNER_TOKEN_FILE` | none, required | File holding the token; never passed to a container |
-| `SOOTHFAST_RUNNER_REPO` | `Verdenroz/soothfast` | `owner/repo` the runners register to; repository level is the only supported scope, organisation-level runners are not supported yet |
+| `SOOTHFAST_RUNNER_REPO` | none, required by `launch.sh` and `heartbeat.sh` | `owner/repo` the runners register to; repository level is the only supported scope, organisation-level runners are not supported yet |
 | `SOOTHFAST_RUNNER_API_URL` | `https://api.github.com` | API base, for GitHub Enterprise Server |
 | `SOOTHFAST_RUNNER_GROUP_ID` | `1` | Runner group the JIT runners join |
-| `SOOTHFAST_RUNNER_LABELS_PR` | `self-hosted,soothfast` | Comma-separated labels of the `pr` pool; registered and advertised by the heartbeat. Match `[runner] heavy` |
-| `SOOTHFAST_RUNNER_LABELS_TRUSTED` | `self-hosted,soothfast-trusted` | Same for the `trusted` pool; match `heavy_trusted`. The two sets must differ |
-| `SOOTHFAST_RUNNER_NAME_PREFIX` | `sf-<short hostname>` | Runner names are `<prefix>-<slot>-<pool>-<random>`; the heartbeat counts runners with this prefix as this host's |
+| `SOOTHFAST_RUNNER_LABELS_PR` | `self-hosted,soothfast` | Comma-separated labels of the pool's `pr` runners; registered and advertised by the heartbeat. Match the workflow's `heavy` labels for that pool |
+| `SOOTHFAST_RUNNER_LABELS_TRUSTED` | `self-hosted,soothfast-trusted` | Same for the pool's `trusted` runners. Every pool and mode on a host needs a label set no other one uses; `launch.sh` refuses to start otherwise |
+| `SOOTHFAST_RUNNER_NAME_PREFIX` | `sf-<short hostname>` | Runner names are `<prefix>-<pool>-<mode>-<slot>-<random>`; the heartbeat counts runners with this prefix as this host's |
 | `SOOTHFAST_RUNNER_IMAGE` | `soothfast-runner:latest` | Image to run |
 | `SOOTHFAST_RUNNER_CPUS` | `8` | Container CPU limit |
 | `SOOTHFAST_RUNNER_MEMORY` | `13g` | Memory limit; swap equals memory, so none |
 | `SOOTHFAST_RUNNER_PIDS` | `4096` | Pids limit |
+| `SOOTHFAST_RUNNER_BUILD_JOBS` | the slot's CPU count | `CARGO_BUILD_JOBS` inside the container |
+| `SOOTHFAST_RUNNER_CPUSET` | unset (no pinning) | CPUs every slot is pinned to, for example `0-7`; needs the cpuset controller delegated |
+| `SOOTHFAST_RUNNER_CPUSET_<slot>` | unset | Pins one slot and wins over the shared cpuset |
+| `SOOTHFAST_RUNNER_CPU_WEIGHT` | unset | `--cpu-shares` (default weight is 1024): lower it so the host stays responsive while jobs run |
+| `SOOTHFAST_RUNNER_IO_WEIGHT` | unset | `--blkio-weight` (10 to 1000); the kernel applies it only on disks using the BFQ I/O scheduler |
 | `SOOTHFAST_RUNNER_TMP_SIZE` | `4g` | `/tmp` tmpfs size (counts against memory) |
 | `SOOTHFAST_RUNNER_DIAG_SIZE` | `256m` | Runner diagnostics tmpfs size (counts against memory) |
-| `CARGO_BUILD_JOBS` | the CPU count | Passed to the job |
 | `SOOTHFAST_RUNNER_CACHE` | `soothfast-cache` | Podman volume mounted at `/cache`, exported to the job as `SOOTHFAST_LOCAL_CACHE` |
 | `SOOTHFAST_LOCAL_CACHE_KEEP` | unset | Passed to the job when set (generations the local cache keeps) |
 | `SOOTHFAST_RUNNER_NETWORK` | `soothfast-runner-net` | Internal Podman network the jobs attach to |
@@ -89,11 +117,38 @@ override the process environment.
 | `SOOTHFAST_RUNNER_PROXY_IMAGE` | Squid image pinned by digest | Proxy image |
 | `SOOTHFAST_RUNNER_PROXY_CONF` | `runner/proxy/squid.conf` | Squid config. The shipped file's private-range denial is what keeps jobs off the LAN, so a replacement must keep it. Its `dns_nameservers` line may need changing on networks that block public resolvers. `smoke.sh` always tests the shipped file |
 | `SOOTHFAST_RUNNER_DRY_RUN` | unset | Skip the GitHub API and run `true` in the container |
-| `SOOTHFAST_RUNNER_ENV` | `~/.config/soothfast-runner/env` | Env file path |
+| `SOOTHFAST_RUNNER_CONFIG_DIR` | `~/.config/soothfast-runner` | Holds `env` and `pools/<name>.env` |
+| `SOOTHFAST_RUNNER_HEARTBEAT_VAR` | `SOOTHFAST_RUNNERS` | Repository variable the heartbeat writes; must start with `SOOTHFAST_RUNNERS`, so each host can use its own (the workflow reads every variable with that prefix) |
 
-Four default containers fit a 32-thread, 60 GB machine. `/tmp` and the runner's
-diagnostics are tmpfs and count against the memory limit; the job's work
-directory and home are anonymous volumes on disk, removed with the container.
+The number of slots is the number of enabled systemd template instances
+(`soothfast-runner@default-pr-1`, `soothfast-runner@big-pr-1`, and so on); nothing else sets it. Size it so slots times CPUs stays within the
+host's threads and slots times memory within its RAM, leaving headroom for the
+host itself. For example, on a 32-thread, 60 GB machine, four slots at the default
+8 CPUs and 13g use 32 threads and 52 GB; three slots leave 8 threads for the host.
+
+`/tmp` and the runner's diagnostics are tmpfs and count against the memory
+limit. The job's work directory and home are anonymous volumes on disk, removed
+with the container, and the cache is a named volume. None of them has a size
+limit: Podman's volume `size` option needs project quotas on the storage
+filesystem (XFS), so it is not enforceable on most setups (it failed on btrfs).
+The limit is the host filesystem, so watch it, for example with
+`podman system df` and `df -h ~/.local/share/containers/storage`.
+
+### Delegating cgroup controllers
+
+`SOOTHFAST_RUNNER_CPUSET`, `_CPU_WEIGHT` and `_IO_WEIGHT` need the user session to
+own the matching cgroup controller. The launcher refuses to start rather than run
+unpinned. Check with
+`cat /sys/fs/cgroup/user.slice/user-$UID.slice/user@$UID.service/cgroup.controllers`;
+if `cpuset`, `cpu` or `io` is missing, create
+`/etc/systemd/system/user@.service.d/delegate.conf`:
+
+```ini
+[Service]
+Delegate=cpuset cpu io memory pids
+```
+
+and log in again (or reboot).
 
 Deliberately fixed:
 
@@ -114,14 +169,15 @@ Deliberately fixed:
 ## Heartbeat and systemd
 
 `heartbeat.sh` checks the runners API for online runners of this host (names
-starting with `SOOTHFAST_RUNNER_NAME_PREFIX`), then writes the repository Actions variable
-`SOOTHFAST_RUNNERS`:
+starting with `SOOTHFAST_RUNNER_NAME_PREFIX`), across the default pool and every
+pool with a file, then writes the repository Actions variable
+`SOOTHFAST_RUNNER_HEARTBEAT_VAR` (default `SOOTHFAST_RUNNERS`):
 
 ```json
 {"t":1760000000,"labels":[["self-hosted","soothfast"],["self-hosted","soothfast-trusted"]]}
 ```
 
-Only pools with an online runner are listed, each as its configured label set. Consumers treat it as valid for 180
+Only label sets with an online runner are listed, each as configured. Consumers treat it as valid for 180
 seconds, so run it every 60. `heartbeat.sh stop` writes `t` as `0`.
 
 `systemd/` holds example user units: `soothfast-runner@.service` (instance

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run one ephemeral runner container for a single job, then return.
-# Usage: launch.sh <slot> <pr|trusted>
+# Usage: launch.sh <slot> <pr|trusted> [pool]   (pool defaults to default)
 # Inputs: the settings in README.md; SOOTHFAST_RUNNER_DRY_RUN skips the GitHub API
 # and runs `true` in the container.
 set -euo pipefail
@@ -8,20 +8,28 @@ set -euo pipefail
 # shellcheck source=runner/lib.sh
 source "$(dirname "$0")/lib.sh"
 
-[ $# -eq 2 ] || { echo "usage: $0 <slot> <pr|trusted>" >&2; exit 2; }
+[ $# -ge 2 ] && [ $# -le 3 ] || { echo "usage: $0 <slot> <pr|trusted> [pool]" >&2; exit 2; }
 slot=$1
 mode=$2
+pool=${3:-default}
+[[ $slot =~ ^[0-9A-Za-z_]+$ ]] || { echo "slot must be letters, digits or underscores, got $slot" >&2; exit 2; }
 
 case $mode in
-  pr | trusted) labels=$(labels_json "$mode") ;;
-  *) echo "pool must be pr or trusted, got $mode" >&2; exit 2 ;;
+  pr | trusted) ;;
+  *) echo "mode must be pr or trusted, got $mode" >&2; exit 2 ;;
 esac
 
+load_pool "$pool"
+check_labels
+labels=$(labels_json "$mode")
+
+flag_lines=$(sandbox_args "$mode" "$slot") || exit 1
+mapfile -t flags <<<"$flag_lines"
 ensure_proxy
 podman volume exists "$CACHE_VOLUME" || podman volume create "$CACHE_VOLUME" >/dev/null
 
 IMAGE=${SOOTHFAST_RUNNER_IMAGE:-soothfast-runner:latest}
-name=$NAME_PREFIX-$slot-$mode
+name=$NAME_PREFIX-$pool-$mode-$slot
 command=()
 if [ -n "${SOOTHFAST_RUNNER_DRY_RUN:-}" ]; then
   jitconfig=dry-run
@@ -29,6 +37,7 @@ if [ -n "${SOOTHFAST_RUNNER_DRY_RUN:-}" ]; then
   default_branch=${DEFAULT_BRANCH:-master}
   command=(--entrypoint true)
 else
+  : "${SOOTHFAST_RUNNER_REPO:?owner/repo the runners register to}"
   : "${SOOTHFAST_RUNNER_TOKEN_FILE:?path to the token file}"
   default_branch=$(api GET "" | jq -r .default_branch)
   jitconfig=$(
@@ -40,7 +49,6 @@ else
 fi
 
 export JITCONFIG=$jitconfig
-mapfile -t flags < <(sandbox_args "$mode")
 exec podman run --name "$name" "${flags[@]}" \
   -e JITCONFIG -e "DEFAULT_BRANCH=$default_branch" \
   "${command[@]}" "$IMAGE"

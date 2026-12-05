@@ -1,9 +1,9 @@
 [Unit]
-Description=soothfast ephemeral runner, instance <slot>-<pool>
+Description=soothfast ephemeral runner, instance <pool>-<pr|trusted>-<slot>
 
 [Service]
 EnvironmentFile=-%h/.config/soothfast-runner/env
-ExecStart=/usr/bin/bash -c 'i=$$1; exec /path/to/soothfast/runner/launch.sh "$${i%%%%-*}" "$${i#*-}"' _ %i
+ExecStart=/usr/bin/bash -c 'i=$$1; rest=$${i%%-*}; exec /path/to/soothfast/runner/launch.sh "$${i##*-}" "$${rest##*-}" "$${rest%%-*}"' _ %i
 Restart=always
 RestartSec=5
 

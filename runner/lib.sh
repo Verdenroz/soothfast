@@ -1,32 +1,97 @@
 #!/usr/bin/env bash
 # Shared by launch.sh, heartbeat.sh and smoke.sh; source it, do not run it.
-# Every setting is a SOOTHFAST_RUNNER_* variable, optionally set in the env file
-# (see env.example); the table in README.md lists them all.
+# Every setting is a SOOTHFAST_RUNNER_* variable, optionally set in the shared env
+# file or a pool file (see env.example); the table in README.md lists them all.
 
 RUNNER_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-env_file=${SOOTHFAST_RUNNER_ENV:-$HOME/.config/soothfast-runner/env}
-if [ -f "$env_file" ]; then
+# The settings in the caller's environment, so each load_pool starts from them and not from another pool's file.
+SETTINGS_SNAPSHOT=$(export -p | sed -n 's/^declare -x \(SOOTHFAST_\(RUNNER\|LOCAL\)_[A-Za-z0-9_]*=.*\)/export \1/p' | grep -v '^export SOOTHFAST_RUNNER_CONFIG_DIR=' || true)
+
+config_dir() {
+  echo "${SOOTHFAST_RUNNER_CONFIG_DIR:-$HOME/.config/soothfast-runner}"
+}
+
+# Every pool with a settings file, plus default.
+pool_names() {
+  local file
+  {
+    echo default
+    for file in "$(config_dir)"/pools/*.env; do
+      [ -f "$file" ] && basename "$file" .env
+    done
+  } | sort -u
+}
+
+# load_pool [POOL]: read the shared env file, then the pool's, and set the
+# variables below. Call it once per shell, or inside a subshell per pool.
+load_pool() {
+  local dir name
+  POOL=${1:-default}
+  [[ $POOL =~ ^[a-z0-9-]+$ ]] || { echo "pool names are lowercase letters, digits and hyphens, got $POOL" >&2; return 1; }
+  dir=$(config_dir)
+  for name in $(compgen -e | grep -E '^SOOTHFAST_(RUNNER|LOCAL)_' | grep -vx SOOTHFAST_RUNNER_CONFIG_DIR || true); do
+    unset "$name"
+  done
+  eval "$SETTINGS_SNAPSHOT"
   set -a
-  # shellcheck disable=SC1090
-  source "$env_file"
+  # shellcheck disable=SC1090,SC1091
+  [ ! -f "$dir/env" ] || source "$dir/env"
+  # shellcheck disable=SC1090,SC1091
+  [ ! -f "$dir/pools/$POOL.env" ] || source "$dir/pools/$POOL.env"
   set +a
-fi
-CACHE_VOLUME=${SOOTHFAST_RUNNER_CACHE:-soothfast-cache}
-CPUS=${SOOTHFAST_RUNNER_CPUS:-8}
-MEMORY=${SOOTHFAST_RUNNER_MEMORY:-13g}
-PIDS=${SOOTHFAST_RUNNER_PIDS:-4096}
-NETWORK=${SOOTHFAST_RUNNER_NETWORK:-soothfast-runner-net}
-PROXY=${SOOTHFAST_RUNNER_PROXY:-soothfast-runner-proxy}
-PROXY_IMAGE=${SOOTHFAST_RUNNER_PROXY_IMAGE:-docker.io/ubuntu/squid@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029}
-PROXY_CONF=${SOOTHFAST_RUNNER_PROXY_CONF:-$RUNNER_DIR/proxy/squid.conf}
-TMP_SIZE=${SOOTHFAST_RUNNER_TMP_SIZE:-4g}
-DIAG_SIZE=${SOOTHFAST_RUNNER_DIAG_SIZE:-256m}
-LABELS_PR=${SOOTHFAST_RUNNER_LABELS_PR:-self-hosted,soothfast}
-LABELS_TRUSTED=${SOOTHFAST_RUNNER_LABELS_TRUSTED:-self-hosted,soothfast-trusted}
-GROUP_ID=${SOOTHFAST_RUNNER_GROUP_ID:-1}
-NAME_PREFIX=${SOOTHFAST_RUNNER_NAME_PREFIX:-sf-$(hostname -s)}
-API_URL=${SOOTHFAST_RUNNER_API_URL:-https://api.github.com}
-PROXY_URL=http://$PROXY:3128
+  CACHE_VOLUME=${SOOTHFAST_RUNNER_CACHE:-soothfast-cache}
+  NETWORK=${SOOTHFAST_RUNNER_NETWORK:-soothfast-runner-net}
+  PROXY=${SOOTHFAST_RUNNER_PROXY:-soothfast-runner-proxy}
+  PROXY_IMAGE=${SOOTHFAST_RUNNER_PROXY_IMAGE:-docker.io/ubuntu/squid@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029}
+  PROXY_CONF=${SOOTHFAST_RUNNER_PROXY_CONF:-$RUNNER_DIR/proxy/squid.conf}
+  PROXY_URL=http://$PROXY:3128
+  CPUS=${SOOTHFAST_RUNNER_CPUS:-8}
+  MEMORY=${SOOTHFAST_RUNNER_MEMORY:-13g}
+  PIDS=${SOOTHFAST_RUNNER_PIDS:-4096}
+  TMP_SIZE=${SOOTHFAST_RUNNER_TMP_SIZE:-4g}
+  DIAG_SIZE=${SOOTHFAST_RUNNER_DIAG_SIZE:-256m}
+  LABELS_PR=${SOOTHFAST_RUNNER_LABELS_PR:-self-hosted,soothfast}
+  LABELS_TRUSTED=${SOOTHFAST_RUNNER_LABELS_TRUSTED:-self-hosted,soothfast-trusted}
+  GROUP_ID=${SOOTHFAST_RUNNER_GROUP_ID:-1}
+  NAME_PREFIX=${SOOTHFAST_RUNNER_NAME_PREFIX:-sf-$(hostname -s)}
+  API_URL=${SOOTHFAST_RUNNER_API_URL:-https://api.github.com}
+  REPO=${SOOTHFAST_RUNNER_REPO:-}
+}
+
+# cpuset SLOT: the slot's cpuset, else the shared one, else nothing.
+cpuset() {
+  local slotted=SOOTHFAST_RUNNER_CPUSET_$1
+  echo "${!slotted:-${SOOTHFAST_RUNNER_CPUSET:-}}"
+}
+
+# require_controller NAME SETTING: fail unless the user manager delegates the cgroup controller.
+require_controller() {
+  local file=/sys/fs/cgroup/user.slice/user-$UID.slice/user@$UID.service/cgroup.controllers
+  grep -qw "$1" "$file" 2>/dev/null && return 0
+  echo "$2 needs the $1 cgroup controller, which is not delegated to your user session; add" >&2
+  echo "'Delegate=cpuset cpu io memory pids' under [Service] in a drop-in for user@.service (see README), then log in again" >&2
+  return 1
+}
+
+# labels_json MODE: the loaded pool's labels for the trust mode as a JSON array, trimmed.
+labels_json() {
+  local csv=$LABELS_PR
+  [ "$1" = trusted ] && csv=$LABELS_TRUSTED
+  jq -cn --arg csv "$csv" '[$csv | split(",")[] | gsub("^\\s+|\\s+$"; "") | select(. != "")]'
+}
+
+# check_labels: fail when two pool and mode pairs on this host share a label set.
+check_labels() {
+  local pool mode
+  for pool in $(pool_names); do
+    for mode in pr trusted; do
+      printf '%s\t%s/%s\n' "$( (load_pool "$pool"; labels_json "$mode" | jq -c sort) )" "$pool" "$mode"
+    done
+  done | sort | awk -F'\t' '
+    $1 == prev { printf "%s and %s share the labels %s; give each pool and mode its own label set\n", prevname, $2, $1 > "/dev/stderr"; bad = 1 }
+    { prev = $1; prevname = $2 }
+    END { exit bad }'
+}
 
 ensure_proxy() {
   (
@@ -45,14 +110,21 @@ ensure_proxy() {
   ) 9>"${XDG_RUNTIME_DIR:-/run/user/$UID}/soothfast-runner.lock"
 }
 
-# Prints the flags shared by every sandboxed container: mode is pr or trusted.
+# Prints the flags shared by every sandboxed container of the loaded pool: mode is pr or trusted.
 sandbox_args() {
-  local mode=$1 cache_mode=ro
+  local mode=$1 slot=${2:-} cache_mode=ro cpus_set
   [ "$mode" = trusted ] && cache_mode=rw
+  cpus_set=$(cpuset "$slot")
+  if [ -n "$cpus_set" ]; then require_controller cpuset "SOOTHFAST_RUNNER_CPUSET" || return 1; fi
+  if [ -n "${SOOTHFAST_RUNNER_CPU_WEIGHT:-}" ]; then require_controller cpu "SOOTHFAST_RUNNER_CPU_WEIGHT" || return 1; fi
+  if [ -n "${SOOTHFAST_RUNNER_IO_WEIGHT:-}" ]; then require_controller io "SOOTHFAST_RUNNER_IO_WEIGHT" || return 1; fi
   printf '%s\n' \
     --rm --read-only --cap-drop=all --security-opt no-new-privileges \
     --network "$NETWORK" \
     --cpus "$CPUS" --memory "$MEMORY" --memory-swap "$MEMORY" --pids-limit "$PIDS" \
+    ${cpus_set:+--cpuset-cpus "$cpus_set"} \
+    ${SOOTHFAST_RUNNER_CPU_WEIGHT:+--cpu-shares "$SOOTHFAST_RUNNER_CPU_WEIGHT"} \
+    ${SOOTHFAST_RUNNER_IO_WEIGHT:+--blkio-weight "$SOOTHFAST_RUNNER_IO_WEIGHT"} \
     --tmpfs /tmp:rw,exec,nosuid,size="$TMP_SIZE" \
     --mount type=volume,destination=/home/runner \
     --mount type=volume,destination=/opt/runner/_work \
@@ -60,18 +132,11 @@ sandbox_args() {
     -v "$CACHE_VOLUME:/cache:$cache_mode" \
     -e SOOTHFAST_LOCAL_CACHE=/cache \
     ${SOOTHFAST_LOCAL_CACHE_KEEP:+-e "SOOTHFAST_LOCAL_CACHE_KEEP=$SOOTHFAST_LOCAL_CACHE_KEEP"} \
-    -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$CPUS}" \
+    -e CARGO_BUILD_JOBS="${SOOTHFAST_RUNNER_BUILD_JOBS:-$CPUS}" \
     -e "HTTP_PROXY=$PROXY_URL" -e "HTTPS_PROXY=$PROXY_URL" \
     -e "http_proxy=$PROXY_URL" -e "https_proxy=$PROXY_URL" \
     -e "NO_PROXY=$PROXY" -e "no_proxy=$PROXY" \
     -e "RUNNER_POOL=$mode"
-}
-
-# labels_json POOL: the pool's labels as a JSON array, trimmed.
-labels_json() {
-  local csv=$LABELS_PR
-  [ "$1" = trusted ] && csv=$LABELS_TRUSTED
-  jq -cn --arg csv "$csv" '[$csv | split(",")[] | gsub("^\\s+|\\s+$"; "") | select(. != "")]'
 }
 
 # api METHOD PATH [curl args]: the token comes from the file named by SOOTHFAST_RUNNER_TOKEN_FILE.
@@ -84,4 +149,3 @@ api() {
       "$API_URL/repos/$REPO$path" "$@"
 }
 
-REPO=${SOOTHFAST_RUNNER_REPO:-Verdenroz/soothfast}
