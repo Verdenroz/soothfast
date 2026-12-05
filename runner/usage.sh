@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Read-only report of what the kit keeps on this host: free space, containers, job volumes,
-# caches per repository with per-name sizes and ages, and images. Changes nothing.
+# caches per repository with per-name sizes and ages, pull request caches, and images. Changes nothing.
 # Usage: usage.sh
 set -euo pipefail
 
@@ -62,6 +62,9 @@ done | sort -u | while read -r volume; do
     printf '  %s\t%s\t%s\n' "${owner_repo%/}" "$(human "$(size "$name")")" "$age"
   done
 done
+
+section "Pull request caches (per pull request: size, names, days since use)"
+"$RUNNER_DIR/prcache.sh" report || true
 
 section "Images"
 podman images --filter reference='*soothfast-runner*' --format '{{.Repository}}:{{.Tag}}\t{{.Size}}\t{{.CreatedSince}}'

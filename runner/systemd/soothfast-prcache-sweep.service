@@ -1,0 +1,7 @@
+[Unit]
+Description=Sweep the soothfast pull request caches
+
+[Service]
+Type=oneshot
+EnvironmentFile=-%h/.config/soothfast-runner/env
+ExecStart=/path/to/soothfast/runner/prcache.sh sweep

@@ -2,6 +2,7 @@
 # Runner job-started hook: refuses jobs this host must not run, failing closed.
 # pr: same-repository events only, so a fork's workflow cannot use the runner.
 # trusted: pushes to the default branch only.
+# pr with an /overlay mount also asks the host for a pull request cache (see prcache.sh).
 # Inputs: RUNNER_POOL, DEFAULT_BRANCH, GITHUB_EVENT_NAME, GITHUB_REF, GITHUB_REPOSITORY, GITHUB_EVENT_PATH.
 set -euo pipefail
 
@@ -29,3 +30,21 @@ case ${RUNNER_POOL:-} in
     ;;
   *) refuse "unknown runner pool '${RUNNER_POOL:-}'" ;;
 esac
+
+# The host decides whether this job may use the pull request cache, so the overlay stays unused
+# until it says ready. Nothing below can fail the job.
+handoff=/overlay/.handoff
+if [ "${RUNNER_POOL:-}" = pr ] && [ "${GITHUB_EVENT_NAME:-}" = pull_request ] && [ -d /overlay ] &&
+  [[ ${GITHUB_RUN_ID:-} =~ ^[0-9]+$ && -n ${GITHUB_ENV:-} ]]; then
+  if mkdir -p "$handoff" && : >"$handoff/request.$GITHUB_RUN_ID"; then
+    for ((i = 0; i < ${SOOTHFAST_RUNNER_PR_CACHE_WAIT:-60}; i++)); do
+      if [ -f "$handoff/ready" ]; then
+        echo SOOTHFAST_LOCAL_CACHE_OVERLAY=/overlay >>"$GITHUB_ENV" || true
+        break
+      fi
+      [ ! -e "$handoff/denied" ] || break
+      sleep 1
+    done
+  fi
+fi
+exit 0

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Check an image against the sandbox contract, with the flags launch.sh uses.
 # Usage: smoke.sh <image> [pr|trusted] [pool]   (both modes when omitted; pool defaults to default)
+# shellcheck disable=SC2016,SC2030,SC2031,SC2317,SC2329
 set -euo pipefail
 
 # shellcheck source=runner/lib.sh
@@ -33,6 +34,9 @@ box() {
   flag_lines=$(
     load_pool "${box_pool:-$pool}"
     smoke_names
+    PR_CACHE_ACTIVE=${cache_active:-}
+    VOLUME_PREFIX=${cache_active:+$smoke_prefix-job}
+    PR_CACHE_OVERLAY=${cache_active:+$smoke_prefix-job-overlay}
     sandbox_args "$mode" "${slot:-}"
   )
   mapfile -t flags <<<"$flag_lines"
@@ -152,10 +156,12 @@ reclaims_leftovers() {
   local slot_name=$smoke_prefix-small-pr-7 gone
   podman volume create --label soothfast-runner=1 --label "soothfast-runner.container=$slot_name" "$slot_name-runner" >/dev/null
   podman volume create --label soothfast-runner=1 --label "soothfast-runner.container=$smoke_prefix-other-pr-7" "$smoke_prefix-other-pr-7-runner" >/dev/null
+  podman volume create --label soothfast-runner=1 --label "soothfast-runner.container=$slot_name" "$slot_name-overlay" >/dev/null
   podman volume create "$slot_name-unlabelled" >/dev/null
   launch_dry "$config" 7 pr small >/dev/null
   gone=$(podman volume exists "$slot_name-runner" || echo gone)
   [ "$gone" = gone ] &&
+    ! podman volume exists "$slot_name-overlay" &&
     podman volume exists "$smoke_prefix-other-pr-7-runner" &&
     podman volume exists "$slot_name-unlabelled" &&
     ! podman volume exists "$slot_name-home"
@@ -168,7 +174,7 @@ launch_env=(SOOTHFAST_RUNNER_DRY_RUN=1)
 launch_dry() {
   local dir=$1
   shift
-  env -i HOME="$HOME" PATH="$PATH" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$UID}" \
+  env -i HOME="$HOME" PATH="$PATH" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$UID}" XDG_STATE_HOME="$config/state" \
     SOOTHFAST_RUNNER_CONFIG_DIR="$dir" SOOTHFAST_RUNNER_IMAGE="$IMAGE" \
     SOOTHFAST_RUNNER_NAME_PREFIX="$smoke_prefix" SOOTHFAST_RUNNER_NETWORK="$smoke_network" SOOTHFAST_RUNNER_PROXY="$smoke_proxy" \
     SOOTHFAST_RUNNER_PROXY_CONF="$shipped_conf" \
@@ -220,7 +226,154 @@ launch_stubbed() {
   exit "$failed"
 ) || failed=1
 
-for volume in "$smoke_prefix-cache-small" soothfast-cache-o-twin; do
+mkdir -p "$config/prc"
+prc_job=$smoke_prefix-job
+prc_store=$smoke_prefix-prcache
+cat >"$config/prc/env" <<ENV
+SOOTHFAST_RUNNER_REPO=o/prc
+SOOTHFAST_RUNNER_PR_CACHE=1
+SOOTHFAST_RUNNER_PR_CACHE_VOLUME=$prc_store
+SOOTHFAST_RUNNER_PR_CACHE_WAIT=10
+SOOTHFAST_RUNNER_STATE_DIR=$config/state
+SOOTHFAST_RUNNER_CACHE=$smoke_cache
+SOOTHFAST_RUNNER_IMAGE=$IMAGE
+ENV
+cat >"$config/pools/prc.env" <<ENV
+SOOTHFAST_RUNNER_REPO=o/prc
+SOOTHFAST_RUNNER_LABELS_PR=self-hosted,smoke-prc
+SOOTHFAST_RUNNER_LABELS_TRUSTED=self-hosted,smoke-prc-trusted
+SOOTHFAST_RUNNER_PR_CACHE=1
+SOOTHFAST_RUNNER_PR_CACHE_VOLUME=$prc_store
+ENV
+
+prc() {
+  env -i HOME="$HOME" PATH="$PATH" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$UID}" \
+    SOOTHFAST_RUNNER_CONFIG_DIR="$config/prc" "$RUNNER_DIR/prcache.sh" "$@"
+}
+
+# prc_helper OVERLAY STORE ARGS...: one helper command, run as prcache.sh runs it.
+prc_helper() {
+  prc helper default "$prc_job" "$prc_job-overlay" "$@"
+}
+
+# peek VOLUME SCRIPT: runs a script in a throwaway container that sees only that volume, read-only, at /v.
+peek() {
+  podman run --rm --network none --read-only --cap-drop=all --user 1000:1000 --entrypoint bash \
+    --mount "type=volume,source=$1,destination=/v,ro" "$IMAGE" -c "$2"
+}
+
+# plant SCRIPT: runs as the job would, with the overlay mounted and the cache read-only.
+plant() {
+  cache_active=1 box pr "$1"
+}
+
+# shellcheck disable=SC2329,SC2317
+prc_symlinks_are_not_followed() {
+  local gen=1700000000000000000
+  podman run --rm --network none --read-only --cap-drop=all --user 1000:1000 --entrypoint bash \
+    --mount "type=volume,source=$prc_store,destination=/store" "$IMAGE" \
+    -c 'mkdir -p /store/data/99/canary && echo canary >/store/data/99/canary/secret'
+  podman run --rm --network none --read-only --cap-drop=all --user 1000:1000 --entrypoint bash \
+    --mount "type=volume,source=$smoke_cache,destination=/cache" "$IMAGE" -c 'echo trusted >/cache/canary-trusted' 2>/dev/null || true
+  plant "mkdir -p /overlay/o/prc/bench/$gen /overlay/o/prc/evil /overlay/o/prc/linked &&
+    echo built >/overlay/o/prc/bench/$gen/artifact &&
+    ln -s /store/data/99/canary/secret /overlay/o/prc/bench/$gen/to-store &&
+    ln -s /cache/canary-trusted /overlay/o/prc/bench/$gen/to-cache &&
+    ln -s $gen /overlay/o/prc/bench/current &&
+    ln -s /store/data/99/canary /overlay/o/prc/evil/current &&
+    rm -rf /overlay/o/prc/linked && ln -s /cache /overlay/o/prc/linked" &&
+    [[ "$(prc_helper ro rw harvest o/prc 5 1000000 1000 8 | tr '\n' ' ')" =~ ^saved\ bench\ [0-9]+\ 4\ done\ $ ]] || return 1
+  [ "$(peek "$prc_store" 'cat /v/data/99/canary/secret; ls /v/data/5; readlink /v/data/5/bench/to-store /v/data/5/bench/to-cache | tr "\n" " "')" = $'canary\nbench\n/store/data/99/canary/secret /cache/canary-trusted ' ]
+}
+
+# shellcheck disable=SC2329,SC2317
+prc_hard_links_fail() {
+  plant "! ln /cache/canary-trusted /overlay/hl && ! ln /overlay/o/prc/bench/1700000000000000000/artifact /cache/hl"
+}
+
+# shellcheck disable=SC2329,SC2317
+prc_seed_after_harvest() {
+  plant "rm -rf /overlay/o && touch -d '2001-02-03 04:05:06' /nonexistent 2>/dev/null; true" &&
+    prc_helper rw ro seed o/prc 5 bench | grep -qx 'seeded bench' &&
+    plant 'gen=$(readlink /overlay/o/prc/bench/current) && [ "$(cat /overlay/o/prc/bench/$gen/artifact)" = built ]'
+}
+
+# shellcheck disable=SC2329,SC2317
+prc_oversize_is_rejected() {
+  plant 'head -c 200000 /dev/zero >/overlay/o/prc/bench/$(readlink /overlay/o/prc/bench/current)/big' &&
+    [ "$(prc_helper ro rw harvest o/prc 5 100000 1000 8)" = rejected ] &&
+    [ "$(peek "$prc_store" 'ls /v/data/5/bench | tr "\n" " "')" = "artifact to-cache to-store " ]
+}
+
+# shellcheck disable=SC2329,SC2317
+prc_hook_times_out_cleanly() {
+  plant 'echo "{\"pull_request\":{\"head\":{\"repo\":{\"full_name\":\"o/prc\"}}}}" >/tmp/event.json &&
+    : >/tmp/env &&
+    RUNNER_POOL=pr GITHUB_EVENT_NAME=pull_request GITHUB_REPOSITORY=o/prc GITHUB_EVENT_PATH=/tmp/event.json GITHUB_RUN_ID=5 GITHUB_ENV=/tmp/env \
+      SOOTHFAST_RUNNER_PR_CACHE_WAIT=2 /usr/local/libexec/soothfast-runner/job-started.sh &&
+    [ ! -s /tmp/env ] && [ -e /overlay/.handoff/request.5 ] &&
+    touch /overlay/.handoff/ready &&
+    RUNNER_POOL=pr GITHUB_EVENT_NAME=pull_request GITHUB_REPOSITORY=o/prc GITHUB_EVENT_PATH=/tmp/event.json GITHUB_RUN_ID=5 GITHUB_ENV=/tmp/env \
+      SOOTHFAST_RUNNER_PR_CACHE_WAIT=2 /usr/local/libexec/soothfast-runner/job-started.sh &&
+    [ "$(cat /tmp/env)" = SOOTHFAST_LOCAL_CACHE_OVERLAY=/overlay ]'
+}
+
+# shellcheck disable=SC2329,SC2317
+prc_mounts_have_nosuid_nodev() {
+  plant 'grep " /overlay " /proc/self/mountinfo | grep -q nosuid && grep " /overlay " /proc/self/mountinfo | grep -q nodev' &&
+    podman run --rm --network none --read-only --cap-drop=all --user 1000:1000 --entrypoint bash \
+      --mount "type=volume,source=$prc_store,destination=/store,nosuid,nodev" "$IMAGE" \
+      -c 'grep " /store " /proc/self/mountinfo | grep nosuid | grep -q nodev'
+}
+
+# shellcheck disable=SC2329,SC2317
+prc_launch_dry_mounts_and_removes_the_overlay() {
+  launch_dry "$config" 4 pr prc >/dev/null && ! podman volume ls -q | grep -q "$smoke_prefix-prc-pr-4-overlay" &&
+    podman volume exists "$prc_store" && [ -z "$(podman ps -aq --filter "label=soothfast-runner.helper=$smoke_prefix-prc-pr-4")" ]
+}
+
+# shellcheck disable=SC2329,SC2317
+prc_sizes_over_four_gib_are_reported_whole() {
+  plant 'truncate -s 5G /overlay/o/prc/bench/$(readlink /overlay/o/prc/bench/current)/sparse' &&
+    prc_helper ro rw harvest o/prc 6 10000000000 1000 8 | grep -Eq '^saved bench 53687[0-9]{5} '
+}
+
+prc_helper_is_killed_at_its_limit() {
+  local start=$SECONDS
+  env -i HOME="$HOME" PATH="$PATH" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$UID}" HELPER_LIMIT=3 \
+    SOOTHFAST_RUNNER_CONFIG_DIR="$config/prc" "$RUNNER_DIR/prcache.sh" helper default "$prc_job" "$prc_job-overlay" ro - watch || true
+  [ $((SECONDS - start)) -lt 30 ] && ! podman ps -aq --filter "label=soothfast-runner.helper=$prc_job" | grep -q .
+}
+
+prc_helper_refuses_a_missing_volume() {
+  ! prc helper default "$prc_job" "$smoke_prefix-nonexistent" ro - list && ! podman volume exists "$smoke_prefix-nonexistent"
+}
+
+(
+  export SOOTHFAST_RUNNER_CONFIG_DIR=$config
+  echo "== pull request cache"
+  check "the kernel and filesystem allow reflinks between two volumes (probe)" prc enable default "$prc_job"
+  podman volume create --label soothfast-runner=1 --label "soothfast-runner.container=$prc_job" "$prc_job-overlay" >/dev/null
+  check "a trusted container has no /overlay mount" box trusted '! grep -q " /overlay " /proc/self/mountinfo'
+  check "a pull request container without the cache has no /overlay mount" box pr '! grep -q " /overlay " /proc/self/mountinfo'
+  check "an active pull request container has a writable /overlay" plant 'touch /overlay/.smoke && rm /overlay/.smoke'
+  check "no job container sees the store volume" plant '! grep -q -e " /store " -e prcache /proc/self/mountinfo && [ -z "$(ls -A /store)" ]'
+  check "the overlay and the store mounts are nosuid and nodev" prc_mounts_have_nosuid_nodev
+  check "harvest copies links as links and never reads or alters what they name" prc_symlinks_are_not_followed
+  check "a hard link from the overlay into /cache fails, both ways" prc_hard_links_fail
+  check "an oversize save is rejected and the store keeps its last content" prc_oversize_is_rejected
+  check "seed then harvest round trip preserves content" prc_seed_after_harvest
+  check "the hook leaves GITHUB_ENV alone on timeout and sets it after ready" prc_hook_times_out_cleanly
+  check "the image's awk reports sizes over 4 GiB whole" prc_sizes_over_four_gib_are_reported_whole
+  check "a helper that outlives its limit is killed, not just signalled" prc_helper_is_killed_at_its_limit
+  check "a helper refuses a missing volume and does not create it" prc_helper_refuses_a_missing_volume
+  check "a dry run with the cache on mounts, removes the overlay and leaves no helper behind" prc_launch_dry_mounts_and_removes_the_overlay
+  exit "$failed"
+) || failed=1
+
+podman volume rm "$prc_job-overlay" "$prc_job-home" "$prc_job-runner" "$prc_store" "$smoke_prefix-cache-prc" >/dev/null 2>&1 || true
+
+for volume in "$smoke_prefix-cache-small" soothfast-cache-o-twin soothfast-cache-o-prc; do
   podman volume rm "$volume" >/dev/null 2>&1 || true
 done
 podman rm -f "$PROXY" >/dev/null

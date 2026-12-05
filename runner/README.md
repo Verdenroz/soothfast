@@ -30,7 +30,10 @@ external contributors".
   repository's settings and runners, which is why the token stays on the host
   in a file with mode `0600` (scripts read the path from
   `SOOTHFAST_RUNNER_TOKEN_FILE`), is never passed into a container, and should
-  not cover repositories that do not use the runners.
+  not cover repositories that do not use the runners. The pull request cache
+  (below) also needs read access to **Actions**, **Pull requests** and
+  **Contents**; public repositories answer those calls without them, private
+  ones do not.
 
 ## Build and check
 
@@ -160,6 +163,19 @@ override the process environment, and a pool file overrides the shared one.
 | `SOOTHFAST_RUNNER_CACHE` | `soothfast-cache-<owner>-<repo>` (lowercase, other characters become `-`; `soothfast-cache` when no repository is set) | Podman volume mounted at `/cache`, exported to the job as `SOOTHFAST_LOCAL_CACHE`. Set it to keep an existing volume. Pools of different repositories must not share one: `launch.sh` refuses, naming both pools |
 | `SOOTHFAST_LOCAL_CACHE_KEEP` | unset | Passed to the job when set (generations the local cache keeps) |
 | `SOOTHFAST_LOCAL_CACHE_MAX_AGE_DAYS` | unset (the cache script defaults to 30) | Passed to the job when set: cache names whose newest generation is older than this are removed after a save; `0` disables |
+| `SOOTHFAST_RUNNER_PR_CACHE` | unset (off) | `1` turns on the pull request cache for the pool's `pr` runners; anything else leaves it off |
+| `SOOTHFAST_RUNNER_PR_CACHE_VOLUME` | `soothfast-prcache-<owner>-<repo>` | Podman volume holding the per-pull-request stores. Never mounted in a job container; must not be a cache volume, and `launch.sh` refuses when it is or when two repositories share it. Created by the kit and not adopted when it already exists unlabelled |
+| `SOOTHFAST_RUNNER_PR_CACHE_ON_REWRITE` | `discard` | `discard` or `keep`; anything else is a launch error. See Pull request cache |
+| `SOOTHFAST_RUNNER_PR_CACHE_WAIT` | `60` | Seconds the job-started hook waits for the host to answer, at least 10. The host's whole answer (lookups, lock wait, seed) is cut off 5 seconds earlier. A job that is not answered runs without the cache |
+| `SOOTHFAST_RUNNER_PR_CACHE_MAX_STORE` | `8g` | Largest store of one pull request, counting each hard link; a bigger save is rejected and the previous store stays |
+| `SOOTHFAST_RUNNER_PR_CACHE_MAX_TOTAL` | `40g` | Largest total of all stores in the volume; the least recently used pull requests are dropped past it |
+| `SOOTHFAST_RUNNER_PR_CACHE_MAX_FILES` | `500000` | Most files in one cache name; a bigger save is rejected |
+| `SOOTHFAST_RUNNER_PR_CACHE_MAX_NAMES` | `8` | Most cache names kept per pull request |
+| `SOOTHFAST_RUNNER_PR_CACHE_MAX_AGE_DAYS` | `14` | A store not used for this long is dropped by the sweep |
+| `SOOTHFAST_RUNNER_PR_CACHE_HELPER_TIMEOUT` | `900` | Seconds one helper container (seed, save, delete, list) may run; the container is killed at the limit and the step counts as failed |
+| `SOOTHFAST_RUNNER_PR_CACHE_PHASE_TIMEOUT` | `2400` | Seconds the save after a job, or one store's sweep or drop, may take in all; at least twice the helper timeout plus the wait plus 60, or the launch fails |
+| `SOOTHFAST_RUNNER_API_TIMEOUT` | `30` | Seconds any GitHub API call may take (the connection gets 10) |
+| `SOOTHFAST_RUNNER_STATE_DIR` | `${XDG_STATE_HOME:-~/.local/state}/soothfast-runner` | Where the host keeps pull request cache metadata and locks |
 | `SOOTHFAST_RUNNER_NETWORK` | `soothfast-runner-net` | Internal Podman network the jobs attach to |
 | `SOOTHFAST_RUNNER_PROXY` | `soothfast-runner-proxy` | Proxy container name, also the proxy host jobs use |
 | `SOOTHFAST_RUNNER_NO_PROXY` | empty | Comma-separated extra hosts added to `NO_PROXY` (`localhost`, `127.0.0.1`, `::1` and the proxy are always there). It only decides which requests skip the proxy: the container has no route except through the proxy, so a bypassed name that is not loopback fails to connect |
@@ -200,6 +216,19 @@ and log in again (or reboot).
 
 Deliberately fixed:
 
+- Pull request cache: the cache name pattern `^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`
+  (a name becomes a directory, so the pattern is the path-safety rule) and the
+  exclusion of `registry` (cargo trusts extracted registry sources without
+  re-checking them); one generation per name, so a stale tree cannot linger;
+  the handoff file names and the `/overlay` and `/store` paths, which the hook
+  and the helper agree on; the helper container's flags (no network, read-only
+  root, no capabilities, `no-new-privileges`, 1 GiB memory, 256 pids) and its
+  `nosuid,nodev` volume mounts; a run's jobs are looked up on the first 100 of
+  the latest attempt; the three-second retry step of that lookup; one-day
+  expiry of the helper's scratch directories (twice the helper limit), which no
+  helper outlives; the 10 s connection limit of API calls and the 5 s the host
+  keeps in hand before the hook's wait ends.
+
 - The sandbox flags (`--read-only`, `--cap-drop=all`, `no-new-privileges`, no host
   mounts, the internal network): they are the security model, so a setting would
   only be a way to switch it off.
@@ -213,6 +242,80 @@ Deliberately fixed:
 - The proxy port (3128) and the allowed ports (80, 443), which live in `squid.conf`.
 - The x86_64 runner build and the base image, pinned for measurement
   comparability.
+
+## Pull request cache
+
+Opt in with `SOOTHFAST_RUNNER_PR_CACHE=1`. A `pr` job then gets a private
+`/overlay` volume and, when the host agrees, `SOOTHFAST_LOCAL_CACHE_OVERLAY=/overlay`:
+the job's local cache restores from, and saves to, that pull request's own earlier
+build (the overlay semantics are in `docs/ci.md`). The `trusted` pool and the shared
+`/cache` are unchanged, and `/cache` stays read-only for `pr`. Whenever anything
+below cannot be established, the job simply runs without a pull request cache.
+
+How it works:
+
+1. `launch.sh` probes once per launch that a reflink copy works between two
+   volumes. If not (for example on ext4), the cache is off for that launch with one
+   log line; the store never falls back to full copies.
+2. When the job starts, the hook writes `/overlay/.handoff/request.<run id>` and
+   waits up to `SOOTHFAST_RUNNER_PR_CACHE_WAIT` seconds for `ready`. Only after
+   `ready` does it export the overlay path through `GITHUB_ENV`. It exits 0 either
+   way.
+3. The host never trusts the job. It knows the runner id from the JIT registration
+   and asks the GitHub API: the run must have exactly one job in progress on this
+   runner, be a `pull_request` run of this repository from a branch of this
+   repository, started and triggered by a user (not a bot), name exactly one pull
+   request, and that pull request must be open with the run's head commit. Only
+   then does it seed the overlay from the store of that pull request.
+4. Seeding, saving, measuring and deleting job-written trees happen in a helper
+   container (`prcache-helper.sh`: no network, read-only root, no capabilities,
+   `nosuid,nodev` mounts, only the volumes the step needs, killed at its time
+   limit). A step refuses a volume that is missing or lacks the kit's label, and
+   `sweep`, `drop` and `report` refuse a store volume that is not labelled for the
+   cache or that clashes with a trusted cache. The host
+   reads only its output, and accepts only lines matching fixed patterns. The helper
+   copies with reflinks, never follows or keeps links, refuses special files,
+   `registry`, names outside the pattern, a `current` that is not digits naming a real
+   directory, and anything over `MAX_STORE`, `MAX_FILES` or `MAX_NAMES`.
+5. After the container exits normally the host asks the API again. If the pull
+   request is closed, its store is dropped; if its head moved or the API fails,
+   nothing is saved; otherwise the overlay replaces the pull request's store.
+6. `prcache.sh sweep` (hourly with the example timer) drops stores of closed or
+   merged pull requests, then stores unused for `MAX_AGE_DAYS`, then the least
+   recently used until the volume fits `MAX_TOTAL`, and removes orphans. An API
+   error removes nothing for that pull request. `prcache.sh drop <pr>` removes one
+   pull request's store by hand, `prcache.sh report` lists sizes (also shown by
+   `usage.sh`). The sweep and `drop` touch only the store volume.
+
+`SOOTHFAST_RUNNER_PR_CACHE_ON_REWRITE` decides what happens to a store when its
+pull request is force-pushed. `discard` (default) compares the stored head and the
+stored tip of the base branch with the current ones (two compare calls, skipped
+when unchanged) and drops the store unless both only moved forward; a failing
+compare drops it too. `keep` skips the calls and keeps the store whatever happened
+to the history. That gives up the protection against a build that a pull request
+removed from its history: after `keep`, a cache produced from a commit that was
+force-pushed away (a bad build script, a planted file) still seeds later runs of
+that pull request. In both modes a store keeps whatever earlier commits of the pull request
+built: output from an earlier commit that is still in the history keeps seeding
+later runs of that pull request, so a build step that a later commit removes can
+leave its artifacts behind. `discard` only catches history that was rewritten.
+Whoever can push to the branch influences their own pull request's cache, and
+nobody else's: a store only ever seeds the pull request it came from.
+
+What a pull request cache does not give you: the store is not a trust boundary
+against the pull request's own authors, the overlay can grow until the host
+filesystem is full while a job runs (as `/opt/runner` can; the kit cannot cap a
+volume here), and seeding from another pull request's or the default branch's
+build is not done. One generation per name is kept.
+
+A host compromise exposes the token, which can change the repository's settings
+and runners. The new permissions only read. The token never enters a container.
+
+Three behaviours can only be confirmed on a live runner, and the cache stays off
+(the job runs without it) if any is wrong: the job's `runner_id` appears in the API
+within the wait after the hook starts, a `GITHUB_ENV` write from the job-started
+hook reaches later steps, and `pull_requests` of a run holds the pull request for a
+branch that heads one (a branch heading two is refused on purpose).
 
 ## Heartbeat and systemd
 
@@ -234,7 +337,8 @@ exits non-zero at the end and names the repositories that failed.
 `systemd/` holds example user units: `soothfast-runner@.service` (instance
 `<pool>-<mode>-<slot>`, for example `soothfast-runner@default-pr-1`), the heartbeat service
 and timer, and a stop unit whose `ExecStop` writes the `stop` heartbeat on
-shutdown. Replace `/path/to/soothfast` with the checkout path and create the env file
+shutdown. `soothfast-prcache-sweep.timer` runs `prcache.sh sweep` hourly (enable it when
+the pull request cache is on). Replace `/path/to/soothfast` with the checkout path and create the env file
 (at least `SOOTHFAST_RUNNER_TOKEN_FILE` and `SOOTHFAST_RUNNER_IMAGE`).
 
 ## Disk use and cleanup
@@ -258,6 +362,10 @@ nothing and works rootless (it reads volumes through `podman unshare`).
   toolchain's lifetime; a bump starts a new name and the old one ages out. Cargo's
   own registry cleanup (automatic since Rust 1.78) bounds the `registry` name;
   this has not been checked against a long-running host.
+- Pull request caches: one store per open pull request in
+  `SOOTHFAST_RUNNER_PR_CACHE_VOLUME`, bounded by the caps above and swept hourly;
+  a job's `<container name>-overlay` volume is labelled like the others, so the
+  same cleanup removes it. `usage.sh` lists sizes.
 - Images: rebuilding the image leaves untagged layers. List them with
   `podman images -f dangling=true` and reclaim them with `podman image prune`.
   Pruning is host-wide, so it also removes dangling images that belong to
@@ -288,6 +396,10 @@ nothing and works rootless (it reads volumes through `podman unshare`).
 - The token lives on the host only. The launcher exchanges it for a
   single-use JIT config, and only that config enters the container. A leaked
   config registers one runner for one job.
+- The pull request cache never lets a job reach another pull request's store, the
+  trusted cache or the token: the store volume is not mounted in any job
+  container, the host reads no job-written tree, and every answer the host acts on
+  comes from the GitHub API or from a helper whose output is pattern-matched.
 - The job-started hook is the pool gate: `pr` refuses fork pull requests and
   unexpected events, `trusted` refuses anything but a push to the default branch.
 - Not covered: the container shares the host kernel, so a kernel escape
