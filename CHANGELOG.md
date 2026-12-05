@@ -25,11 +25,18 @@ use a pool, pass `runners: ${{ toJSON(vars) }}` to the reusable workflow and
 give `[runner] image`, when set, by digest. A wall-time measurement now stops
 at 30 seconds per item once it has three samples, and re-derives its iteration
 count when samples land far over target; the runner names any item it cut back.
-Set `walltime-budget = 0` under `[gate]`, or `--walltime-budget 0`, for the
-previous behaviour. Items whose code key could not be computed before are
+Set `walltime-budget = 0` under `[gate]`, or `--walltime-budget 0`, to remove
+the cut-off; an item whose samples run far over target is still re-derived, up
+to three times. Items whose code key could not be computed before are
 measured once more and then reused. `soothfast_measure::walltime::WallMeasurement`
 gained two public fields, so code that builds one with a struct literal needs
-them. The runner image is published as `ghcr.io/OWNER/soothfast-runner:0.15.0`.
+them. A `[runner.NAME]` table other than `[runner.pools.NAME]` and
+`[runner.jobs]` is now a configuration error; 0.14.3 skipped it. On a private
+repository the plan job cannot read the run's start time, so a pool's heartbeat
+is aged from the clock at placement and a class can fall back to hosted runners
+sooner than its `heartbeat_ttl`. The runner image is published as
+`ghcr.io/verdenroz/soothfast-runner:0.15.0`; `[runner] image` takes a digest, so
+read it with `podman image inspect --format '{{.Digest}}'` after pulling.
 <!-- /soothfast:notes -->
 
 ### ✨ Features
