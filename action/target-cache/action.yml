@@ -8,6 +8,11 @@ outputs:
   prefix:
     description: Key prefix of the bench target cache; a save appends the commit.
     value: ${{ steps.key.outputs.prefix }}
+  overlay:
+    description: >-
+      `true` when this job restores from and saves to a local overlay cache
+      root, so a pull request job may save the target too.
+    value: ${{ steps.local.outputs.overlay }}
 
 runs:
   using: composite
@@ -27,7 +32,11 @@ runs:
     - name: Read the local cache directory
       id: local
       shell: bash
-      run: echo "dir=${SOOTHFAST_LOCAL_CACHE:-}" >>"$GITHUB_OUTPUT"
+      run: |
+        echo "dir=${SOOTHFAST_LOCAL_CACHE:-}" >>"$GITHUB_OUTPUT"
+        if [ -n "${SOOTHFAST_LOCAL_CACHE:-}" ] && [ -d "${SOOTHFAST_LOCAL_CACHE_OVERLAY:-}" ]; then
+          echo "overlay=true" >>"$GITHUB_OUTPUT"
+        fi
     - name: Restore the bench target
       if: steps.local.outputs.dir == ''
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -47,6 +56,6 @@ runs:
     - name: Restore source mtimes
       shell: bash
       run: |
-        BASE=$(cat target/release/.soothfast-base 2>/dev/null || true) "$GITHUB_ACTION_PATH/../restore-mtimes.sh"
+        MANIFEST=target/release/.soothfast-manifest BASE=$(cat target/release/.soothfast-base 2>/dev/null || true) "$GITHUB_ACTION_PATH/../restore-mtimes.sh"
         if [ -d target/release ]; then DIR=target/release "$GITHUB_ACTION_PATH/../reset-atimes.sh"; fi
         touch "$RUNNER_TEMP/build-start"

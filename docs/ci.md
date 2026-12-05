@@ -701,6 +701,32 @@ recompiled, so only a name nothing has saved for that long is removed, even if i
 toolchain is still current; the next default-branch run rebuilds it. A name is
 skipped when another process holds its lock or a save into it is in progress.
 
+#### Overlay root
+
+`SOOTHFAST_LOCAL_CACHE_OVERLAY` is an optional second root with the same
+layout, for a host that gives a pull request job a writable directory holding
+that pull request's own earlier build. Unset, nothing changes. A value that is
+not a readable directory is ignored with a notice.
+
+- A restore uses the overlay when it has a `current` for the name, else the
+  base root, and the output line says which.
+- A save goes to the overlay when it is writable, else to the base, never to
+  both. The overlay keeps one generation whatever `SOOTHFAST_LOCAL_CACHE_KEEP`
+  says, and a save there does not age out other names.
+- `registry` never takes the overlay: cargo trusts extracted registry sources
+  without re-checking them. It restores from the base, and a pull request job
+  with an overlay does not save it.
+- The bench job saves its target on a pull request too when an overlay is in
+  use, and only when a build recompiled something.
+
+A saved bench target carries `.soothfast-manifest`, the output of
+`git ls-tree -r -z HEAD`, next to `.soothfast-base`. On restore the files whose
+blob differs from the manifest, plus added and removed paths, get the current
+time and everything else its last commit time. A pull request is checked out as
+a temporary merge commit that the next run does not have, so the commit in
+`.soothfast-base` cannot be diffed there; the manifest needs no history. A
+target saved without a manifest is stamped from the commit as before.
+
 ## One build
 
 Every job that gates, checks docs or runs `spec` commands used to compile for
