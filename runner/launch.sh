@@ -26,11 +26,22 @@ load_pool "$pool"
 check_labels
 check_caches
 labels=$(labels_json "$mode")
+name=$NAME_PREFIX-$pool-$mode-$slot
+VOLUME_PREFIX=$name
 
 flag_lines=$(sandbox_args "$mode" "$slot") || exit 1
 mapfile -t flags <<<"$flag_lines"
 ensure_proxy
-podman volume exists "$CACHE_VOLUME" || podman volume create "$CACHE_VOLUME" >/dev/null
+podman volume exists "$CACHE_VOLUME" || podman volume create --label soothfast-runner.cache=1 "$CACHE_VOLUME" >/dev/null
+
+# A crash or kill -9 skips --rm, so reclaim what an earlier run of this slot left; only volumes
+# labelled for this container name are touched.
+if podman container exists "$name"; then
+  [ "$(podman inspect --format '{{.State.Running}}' "$name")" != true ] || { echo "container $name is already running" >&2; exit 1; }
+  podman rm "$name" >/dev/null
+fi
+podman volume ls -q --filter label=soothfast-runner=1 --filter "label=soothfast-runner.container=$name" |
+  xargs -r podman volume rm >/dev/null
 
 fail_api() {
   echo "GitHub API error for $REPO: $(jq -r '.message // empty' <<<"$1" 2>/dev/null || true)" >&2
@@ -38,7 +49,6 @@ fail_api() {
 }
 
 IMAGE=${SOOTHFAST_RUNNER_IMAGE:-soothfast-runner:latest}
-name=$NAME_PREFIX-$pool-$mode-$slot
 command=()
 if [ -n "${SOOTHFAST_RUNNER_DRY_RUN:-}" ]; then
   jitconfig=dry-run
@@ -58,7 +68,19 @@ else
   jitconfig=$(jq -r .encoded_jit_config <<<"$registration")
 fi
 
+for volume in "$name-runner" "$name-home"; do
+  podman volume create --label soothfast-runner=1 --label "soothfast-runner.container=$name" "$volume" >/dev/null
+done
+
 export JITCONFIG=$jitconfig
-exec podman run --name "$name" "${flags[@]}" \
+trap 'podman stop --time 10 "$name" >/dev/null 2>&1 || true' TERM INT
+podman run --name "$name" "${flags[@]}" \
   -e JITCONFIG -e "DEFAULT_BRANCH=$default_branch" \
-  "${command[@]}" "$IMAGE"
+  "${command[@]}" "$IMAGE" &
+pid=$!
+status=0
+while kill -0 "$pid" 2>/dev/null; do
+  wait "$pid" || status=$?
+done
+podman volume rm "$name-runner" "$name-home" >/dev/null
+exit "$status"

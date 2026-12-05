@@ -142,13 +142,30 @@ SOOTHFAST_RUNNER_LABELS_PR=self-hosted,soothfast
 SOOTHFAST_RUNNER_LABELS_TRUSTED=self-hosted,clash-trusted
 POOL
 
+# shellcheck disable=SC2329,SC2317
+reclaims_leftovers() {
+  local slot_name=$smoke_prefix-small-pr-7 gone
+  podman volume create --label soothfast-runner=1 --label "soothfast-runner.container=$slot_name" "$slot_name-runner" >/dev/null
+  podman volume create --label soothfast-runner=1 --label "soothfast-runner.container=$smoke_prefix-other-pr-7" "$smoke_prefix-other-pr-7-runner" >/dev/null
+  podman volume create "$slot_name-unlabelled" >/dev/null
+  launch_dry "$config" 7 pr small >/dev/null
+  gone=$(podman volume exists "$slot_name-runner" || echo gone)
+  [ "$gone" = gone ] &&
+    podman volume exists "$smoke_prefix-other-pr-7-runner" &&
+    podman volume exists "$slot_name-unlabelled" &&
+    ! podman volume exists "$slot_name-home"
+  local status=$?
+  podman volume rm "$smoke_prefix-other-pr-7-runner" "$slot_name-unlabelled" >/dev/null
+  return "$status"
+}
+
 launch_env=(SOOTHFAST_RUNNER_DRY_RUN=1)
 launch_dry() {
   local dir=$1
   shift
   env -i HOME="$HOME" PATH="$PATH" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$UID}" \
     SOOTHFAST_RUNNER_CONFIG_DIR="$dir" SOOTHFAST_RUNNER_IMAGE="$IMAGE" \
-    SOOTHFAST_RUNNER_NETWORK="$smoke_network" SOOTHFAST_RUNNER_PROXY="$smoke_proxy" \
+    SOOTHFAST_RUNNER_NAME_PREFIX="$smoke_prefix" SOOTHFAST_RUNNER_NETWORK="$smoke_network" SOOTHFAST_RUNNER_PROXY="$smoke_proxy" \
     SOOTHFAST_RUNNER_PROXY_CONF="$shipped_conf" \
     "${launch_env[@]}" "$RUNNER_DIR/launch.sh" "$@" 2>&1
 }
@@ -179,6 +196,7 @@ launch_stubbed() {
   check "a failed registration reports the API's message" test "$(launch_stubbed "$config" 1 pr small | grep -c 'GitHub API error for o/small: Validation Failed')" = 1
   check "the cache volume defaults to one per repository" test "$(launch_dry "$config" 1 pr twin | grep -c 'cache soothfast-cache-o-twin$')" = 1
   check "pools of different repositories sharing a cache volume are refused" test "$(launch_dry "$config/shared" 1 pr x | grep -c 'use the cache volume')" = 1
+  check "a launch reclaims only its own slot's leftover volumes" reclaims_leftovers
   check "two pools sharing labels are refused" test "$(launch_dry "$config/clash" 1 pr clash | grep -c 'share the labels')" = 1
   box_pool=small
   for mode in "${modes[@]}"; do

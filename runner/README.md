@@ -159,6 +159,7 @@ override the process environment, and a pool file overrides the shared one.
 | `SOOTHFAST_RUNNER_DIAG_SIZE` | `256m` | Runner diagnostics tmpfs size (counts against memory) |
 | `SOOTHFAST_RUNNER_CACHE` | `soothfast-cache-<owner>-<repo>` (lowercase, other characters become `-`; `soothfast-cache` when no repository is set) | Podman volume mounted at `/cache`, exported to the job as `SOOTHFAST_LOCAL_CACHE`. Set it to keep an existing volume. Pools of different repositories must not share one: `launch.sh` refuses, naming both pools |
 | `SOOTHFAST_LOCAL_CACHE_KEEP` | unset | Passed to the job when set (generations the local cache keeps) |
+| `SOOTHFAST_LOCAL_CACHE_MAX_AGE_DAYS` | unset (the cache script defaults to 30) | Passed to the job when set: cache names whose newest generation is older than this are removed after a save; `0` disables |
 | `SOOTHFAST_RUNNER_NETWORK` | `soothfast-runner-net` | Internal Podman network the jobs attach to |
 | `SOOTHFAST_RUNNER_PROXY` | `soothfast-runner-proxy` | Proxy container name, also the proxy host jobs use |
 | `SOOTHFAST_RUNNER_PROXY_IMAGE` | Squid image pinned by digest | Proxy image |
@@ -174,7 +175,7 @@ host itself. For example, on a 32-thread, 60 GB machine, four slots at the defau
 
 `/tmp` and the runner's diagnostics are tmpfs and count against the memory
 limit. The runner directory (`/opt/runner`, where the job's work folder lives)
-and the home are anonymous volumes on disk, removed with the container, and the cache is a named volume. None of them has a size
+and the home are named volumes on disk, removed when the job ends, and the cache is a named volume. None of them has a size
 limit: Podman's volume `size` option needs project quotas on the storage
 filesystem (XFS), so it is not enforceable on most setups (it failed on btrfs).
 The limit is the host filesystem, so watch it, for example with
@@ -234,6 +235,39 @@ exits non-zero at the end and names the repositories that failed.
 and timer, and a stop unit whose `ExecStop` writes the `stop` heartbeat on
 shutdown. Replace `/path/to/soothfast` with the checkout path and create the env file
 (at least `SOOTHFAST_RUNNER_TOKEN_FILE` and `SOOTHFAST_RUNNER_IMAGE`).
+
+## Disk use and cleanup
+
+Nothing the kit creates should grow without bound; `runner/usage.sh` reports
+free space, the kit's containers, job volumes (leftovers marked), each
+repository's cache with per-name sizes and ages, and images. It changes
+nothing and works rootless (it reads volumes through `podman unshare`).
+
+- Per-job volumes: each container's `/opt/runner` and `/home/runner` are named
+  volumes (`<container name>-runner` and `-home`) labelled `soothfast-runner=1`
+  and `soothfast-runner.container=<container name>`. `launch.sh` removes them when
+  the job ends. After a crash or `kill -9` they stay, and the next `launch.sh` of the
+  same slot removes exactly the volumes carrying that slot's label and name, once no
+  container of that name is running. A slot that is never launched again keeps
+  its leftover until you remove it by name (`usage.sh` lists them).
+- Caches: a cache name keeps `SOOTHFAST_LOCAL_CACHE_KEEP` generations, and names
+  untouched for `SOOTHFAST_LOCAL_CACHE_MAX_AGE_DAYS` days (30 by default) are
+  removed after the next save in that repository (see `docs/ci.md`, Local compile
+  cache). A name in continuous use is never aged out, so its size follows the
+  toolchain's lifetime; a bump starts a new name and the old one ages out. Cargo's
+  own registry cleanup (automatic since Rust 1.78) bounds the `registry` name;
+  this has not been checked against a long-running host.
+- Images: rebuilding the image leaves untagged layers. List them with
+  `podman images -f dangling=true` and reclaim them with `podman image prune`.
+  Pruning is host-wide, so it also removes dangling images that belong to
+  anything else on the host: that is the host owner's call, and no script here does it.
+- The proxy keeps no cache or access log, writes its diagnostic log to
+  `/dev/null`, and runs with a memory limit and small tmpfs sizes. Runner
+  containers have tmpfs limits for `/tmp` and `_diag`.
+- Not bounded by the kit: the host's journal (container output goes to it) and
+  the size of one job's volumes, which the storage driver cannot cap here (see
+  Settings). A registered runner that never receives a job is GitHub's to remove,
+  not ours.
 
 ## Security model
 
