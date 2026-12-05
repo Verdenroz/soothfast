@@ -21,7 +21,8 @@ RUN curl -fsSL -o /tmp/runner.tar.gz \
     && rm -rf /var/lib/apt/lists/*
 
 RUN userdel -r ubuntu \
-    && useradd -m -u 1000 -s /bin/bash runner
+    && useradd -m -u 1000 -s /bin/bash runner \
+    && install -d -o runner -g runner /opt/runner/_work
 
 COPY entrypoint.sh job-started.sh /opt/runner/
 RUN chmod 0755 /opt/runner/entrypoint.sh /opt/runner/job-started.sh

@@ -38,8 +38,8 @@ sandbox_args() {
     --network "$NETWORK" \
     --cpus "$CPUS" --memory "$MEMORY" --memory-swap "$MEMORY" --pids-limit "$PIDS" \
     --tmpfs /tmp:rw,exec,nosuid,size=4g \
-    --mount type=tmpfs,destination=/home/runner,tmpfs-size=8g,U=true \
-    --mount type=tmpfs,destination=/opt/runner/_work,tmpfs-size=24g,U=true \
+    --mount type=volume,destination=/home/runner \
+    --mount type=volume,destination=/opt/runner/_work \
     --mount type=tmpfs,destination=/opt/runner/_diag,tmpfs-size=256m,U=true \
     -v "$CACHE_VOLUME:/cache:$cache_mode" \
     -e SOOTHFAST_LOCAL_CACHE=/cache \

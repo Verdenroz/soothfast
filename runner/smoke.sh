@@ -54,6 +54,9 @@ for mode in "${modes[@]}"; do
   else
     check "cache is read-only" box "$mode" "! touch /cache/.smoke"
   fi
+  check "work and home are disk-backed and owned by the runner user" box "$mode" \
+    "for d in /opt/runner/_work /home/runner; do [ \"\$(stat -f -c %T \$d)\" != tmpfs ] && [ \"\$(stat -c %U \$d)\" = runner ] && touch \$d/.smoke && rm \$d/.smoke || exit 1; done"
+  check "tmp is tmpfs" box "$mode" "[ \"\$(stat -f -c %T /tmp)\" = tmpfs ]"
   check "cache path is exported" box "$mode" "[ \"\$SOOTHFAST_LOCAL_CACHE\" = /cache ]"
   check "cpu limit is $CPUS" box "$mode" "[ \"\$(cut -d' ' -f1 /sys/fs/cgroup/cpu.max)\" = $((CPUS * 100000)) ]"
   check "memory limit is $MEMORY" box "$mode" "[ \"\$(cat /sys/fs/cgroup/memory.max)\" = $(numfmt --from=iec "${MEMORY^^}") ]"
@@ -70,5 +73,6 @@ for mode in "${modes[@]}"; do
   check "loopback-resolving name refused by the proxy" box "$mode" "[ \"\$(curl -s -o /dev/null -w '%{http_code}' -m 10 http://localtest.me)\" = 403 ]"
 done
 
+check "no anonymous volumes left behind" test -z "$(podman volume ls -q --filter dangling=true | grep -E '^[0-9a-f]{64}$' || true)"
 [ -z "$created_cache" ] || podman volume rm "$CACHE_VOLUME" >/dev/null
 exit "$failed"
