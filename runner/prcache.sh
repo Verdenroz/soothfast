@@ -40,6 +40,8 @@ setup() {
     numfmt --from=iec "${!value^^}" >/dev/null 2>&1 || { echo "SOOTHFAST_RUNNER_PR_CACHE_$setting must be a size such as 8g, got ${!value}" >&2; return 1; }
   done
   [ "$PR_CACHE_WAIT" -ge 10 ] || { echo "SOOTHFAST_RUNNER_PR_CACHE_WAIT must be at least 10, got $PR_CACHE_WAIT" >&2; return 1; }
+  [ "$PR_CACHE_PHASE_TIMEOUT" -ge $((2 * PR_CACHE_HELPER_TIMEOUT + PR_CACHE_WAIT + 60)) ] ||
+    { echo "SOOTHFAST_RUNNER_PR_CACHE_PHASE_TIMEOUT ($PR_CACHE_PHASE_TIMEOUT) must be at least 2 * SOOTHFAST_RUNNER_PR_CACHE_HELPER_TIMEOUT + SOOTHFAST_RUNNER_PR_CACHE_WAIT + 60 ($((2 * PR_CACHE_HELPER_TIMEOUT + PR_CACHE_WAIT + 60)))" >&2; return 1; }
   max_store=$(numfmt --from=iec "${PR_CACHE_MAX_STORE^^}")
   max_total=$(numfmt --from=iec "${PR_CACHE_MAX_TOTAL^^}")
 }
@@ -75,7 +77,7 @@ helper() {
 }
 
 reap_helpers() {
-  podman ps -aq --filter "label=soothfast-runner.helper=$helper_owner" | xargs -r podman rm -f >/dev/null 2>&1 || true
+  podman ps -aq --filter "label=soothfast-runner.helper=$helper_owner" | xargs -r podman rm -f --time 0 >/dev/null 2>&1 || true
 }
 
 # locked PR COMMAND...: runs the command holding the pull request's lock; fails when the lock stays busy.
@@ -259,14 +261,14 @@ attach() {
   setup "$1"
   launch_names "$2" "$4" || return 0
   runner_id=$3
-  rm -f "$STATE_DIR/prcache-run/$container"-*.json
+  rm -f "$STATE_DIR/prcache-run/$container"-????????????????.json
   [[ $runner_id =~ ^[0-9]{1,20}$ ]] || { log "no runner id"; return 0; }
   request=$(HELPER_LIMIT=0 helper ro - watch | head -n 1) || true
   [[ $request =~ ^request\.([0-9]{1,20})$ ]] || return 0
   run_id=${BASH_REMATCH[1]}
   timeout -k 3 "$((PR_CACHE_WAIT - 5))" "$0" serve "$1" "$container" "$runner_id" "$nonce" "$run_id" &
   serve_pid=$!
-  trap 'kill -- "-$serve_pid" 2>/dev/null; exit 143' TERM
+  trap 'kill -- "-$serve_pid" 2>/dev/null; reap_helpers; exit 143' TERM
   if ! wait "$serve_pid"; then
     reap_helpers
     helper rw - signal denied >/dev/null 2>&1 || true
@@ -363,7 +365,11 @@ evict_to_total() {
 # sweep_pr PR: with the pull request's lock held, removes what is closed, too old or orphaned. An
 # API error removes nothing.
 sweep_pr() {
-  local pr=$1 in_store=$2 facts state used cutoff
+  local pr=$1 in_store=$2 facts state used cutoff listed
+  if [ "$in_store" = 0 ]; then
+    listed=$(store_listing) || { log "unexpected store listing; keeping pull request $pr"; return 0; }
+    ! grep -qx "$pr" <<<"$listed" || in_store=1
+  fi
   if [ -z "$(meta_names "$pr")" ]; then
     [ "$in_store" = 0 ] || { log "dropping a store with no metadata for pull request $pr"; drop_pr "$pr" || true; }
     rm -rf "${meta_root:?}/$pr"
@@ -457,9 +463,10 @@ each_store() {
   status=0
   for pool in $(stores "$1"); do
     rc=0
-    ( setup "$pool" && require_store ) || rc=$?
+    ( setup "$pool" ) || { status=1; continue; }
+    ( setup "$pool"; require_store ) || rc=$?
     case $rc in
-      0) ( setup "$pool"; timeout -k 5 "$PR_CACHE_PHASE_TIMEOUT" "$0" "run-$command" "$pool" "${@:2}" ) || status=1 ;;
+      0) ( setup "$pool"; timeout -k 30 "$PR_CACHE_PHASE_TIMEOUT" "$0" "run-$command" "$pool" "${@:2}" ) || status=1 ;;
       1) ;;
       *) status=1 ;;
     esac
@@ -480,7 +487,7 @@ case $command in
     ;;
   harvest)
     setup "$1"
-    timeout -k 5 "$PR_CACHE_PHASE_TIMEOUT" "$0" run-harvest "$@"
+    timeout -k 30 "$PR_CACHE_PHASE_TIMEOUT" "$0" run-harvest "$@"
     ;;
   run-harvest) harvest "$@" ;;
   helper)

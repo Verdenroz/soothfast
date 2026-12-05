@@ -60,7 +60,7 @@ load_pool() {
   # shellcheck disable=SC2034 # read by prcache.sh
   PR_CACHE_HELPER_TIMEOUT=${SOOTHFAST_RUNNER_PR_CACHE_HELPER_TIMEOUT:-900}
   # shellcheck disable=SC2034 # read by prcache.sh
-  PR_CACHE_PHASE_TIMEOUT=${SOOTHFAST_RUNNER_PR_CACHE_PHASE_TIMEOUT:-1800}
+  PR_CACHE_PHASE_TIMEOUT=${SOOTHFAST_RUNNER_PR_CACHE_PHASE_TIMEOUT:-2400}
   # shellcheck disable=SC2034 # read by prcache.sh
   STATE_DIR=${SOOTHFAST_RUNNER_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/soothfast-runner}
   PR_CACHE_ACTIVE=

@@ -108,7 +108,8 @@ case $1 in
       rm) shift 2; for v in "$@"; do rm -rf "$PV/v/$v" "$PV/l/$v"; done ;;
     esac ;;
   container) [ "$3" = "${PROXY_NAME:-soothfast-runner-proxy}" ] ;;
-  network | start | rm | ps | stop) ;;
+  ps) [ -z "${PS_IDS:-}" ] || echo "$PS_IDS" ;;
+  network | start | rm | stop) ;;
   run)
     shift
     mounts=()
@@ -404,6 +405,24 @@ probe_reports_a_missing_reflink() {
   [ "$out" = ok ] || ! grep -q '^ok$' <<<"$out"
 }
 
+helper_reports_sizes_over_four_gib() {
+  fresh_helper_dirs
+  overlay_name bench
+  truncate -s 5G "$work/h/overlay/o/r/bench/1700000000000000000/sparse"
+  helper harvest o/r 7 10000000000 100 8 | grep -Eq '^saved bench 53687[0-9]{5} '
+}
+
+concurrent_probes_do_not_collide() {
+  fresh_helper_dirs
+  local i pids=()
+  for i in 1 2 3 4 5 6 7 8; do
+    helper probe >"$work/probe.$i" 2>&1 &
+    pids+=($!)
+  done
+  for i in "${pids[@]}"; do wait "$i" || true; done
+  [ "$(cat "$work"/probe.? | sort -u | tr '\n' ' ')" = "ok " ] && ! compgen -G "$work/h/*/.probe.*" >/dev/null
+}
+
 check "harvest saves the names the job wrote" harvest_saves_what_the_job_wrote
 check "harvest skips registry, bad names, bad current links, linked names and special files" harvest_skips_unsafe_names
 check "harvest copies symlinks as links and does not keep hard links" harvest_does_not_follow_symlinks_or_keep_hard_links
@@ -453,7 +472,7 @@ api_compare() {
 }
 
 requests_to() {
-  grep -c "$1" "$work/pc/api/requests" || true
+  grep -c "$@" "$work/pc/api/requests" || true
 }
 
 # attach_job: the hook's side of the handoff against a running attach; prints ready, denied or timeout.
@@ -927,16 +946,69 @@ launch_clears_stale_state_and_kills_the_attach_group() {
   echo '{"encoded_jit_config":"abc","runner":{"id":4242}}' >"$work/pc/api/_actions_runners_generate-jitconfig"
   mkdir -p "$work/pc/state/prcache-run"
   echo '{}' >"$work/pc/state/prcache-run/sf-h-default-pr-1-deadbeefdeadbeef.json"
+  echo '{}' >"$work/pc/state/prcache-run/sf-h-default-pr-1-b-pr-1-deadbeefdeadbeef.json"
   cp "$dir/prcache-helper.sh" "$work/pc/helper-copy.sh"
   printf '#!/usr/bin/env bash\nsleep 3\n' >"$work/pc/job.sh"
   chmod +x "$work/pc/job.sh"
-  JOB_SCRIPT=$work/pc/job.sh HELPER=$work/pc/helper-copy.sh launch 1 pr >/dev/null 2>&1 || return 1
+  PS_IDS=fakehelper JOB_SCRIPT=$work/pc/job.sh HELPER=$work/pc/helper-copy.sh launch 1 pr >/dev/null 2>&1 || return 1
   [ ! -e "$work/pc/state/prcache-run/sf-h-default-pr-1-deadbeefdeadbeef.json" ] || return 1
+  [ -e "$work/pc/state/prcache-run/sf-h-default-pr-1-b-pr-1-deadbeefdeadbeef.json" ] || return 1
+  [ "$(grep -c 'rm -f --time 0 fakehelper' "$work/pc/pv/log")" -ge 2 ] || return 1
   for _ in $(seq 30); do
     pgrep -f "$work/pc/helper-copy.sh watch" >/dev/null || return 0
     sleep 0.1
   done
   return 1
+}
+
+attach_killed_while_serving_reaps_its_helpers() {
+  fresh_pc
+  first_job || return 1
+  rm -rf "$work/pc/pv/v/c1-overlay-$nonce"
+  pc enable default c1 >/dev/null 2>&1 || return 1
+  podman_volume "c1-overlay-$nonce"
+  mkdir -p "$work/pc/pv/v/c1-overlay-$nonce/.handoff"
+  local apid
+  set -m
+  PS_IDS=fakehelper HELPER_HANG_CMD=seed pc attach default c1 4242 "$nonce" >"$work/pc/attach.log" 2>&1 &
+  apid=$!
+  set +m
+  : >"$work/pc/pv/v/c1-overlay-$nonce/.handoff/request.100"
+  for _ in $(seq 50); do
+    pgrep -f "$work/hang.sh" >/dev/null && break
+    sleep 0.1
+  done
+  pgrep -f "$work/hang.sh" >/dev/null || return 1
+  kill -TERM -- "-$apid"
+  wait "$apid" 2>/dev/null || true
+  for _ in $(seq 30); do
+    if grep -q 'rm -f --time 0 fakehelper' "$work/pc/pv/log" && ! pgrep -f "$work/hang.sh" >/dev/null; then return 0; fi
+    sleep 0.1
+  done
+  return 1
+}
+
+phase_timeout_must_cover_the_helper_limits() {
+  fresh_pc 'SOOTHFAST_RUNNER_PR_CACHE_PHASE_TIMEOUT=1000
+'
+  local rc=0 out
+  out=$(pc enable default c1 2>&1) || rc=$?
+  [ "$rc" = 2 ] && grep -q PHASE_TIMEOUT <<<"$out" && grep -q HELPER_TIMEOUT <<<"$out" || return 1
+  ! pc sweep >/dev/null 2>&1 && ! pc harvest default c1 "$nonce" 4242 >/dev/null 2>&1 &&
+    ! pc report >/dev/null 2>&1 &&
+    { echo 'SOOTHFAST_RUNNER_PR_CACHE_PHASE_TIMEOUT=1920' >>"$work/pcfg/env"; pc enable default c1 >/dev/null 2>&1; }
+}
+
+sweep_rechecks_the_store_inside_the_lock() {
+  fresh_pc
+  first_job || return 1
+  local root=$work/pc/pv/v/soothfast-prcache-o-a lock=$work/pc/state/prcache/soothfast-prcache-o-a/7.lock
+  cp -a "$root/data/7" "$work/stash" && rm -rf "$root/data/7"
+  flock "$lock" bash -c "sleep 1; cp -a '$work/stash' '$root/data/7'" &
+  sleep 0.3
+  pc sweep >/dev/null 2>&1
+  wait
+  [ -e "$work/pc/state/prcache/soothfast-prcache-o-a/7/bench.json" ] && [ -e "$root/data/7/bench/artifact" ]
 }
 
 helpers_refuse_missing_or_unlabelled_volumes() {
@@ -1114,6 +1186,9 @@ helper_handles_awkward_file_names() {
 check "a stale run state from a dead launch is never harvested into another pull request" stale_state_is_never_harvested
 check "run state for another launch nonce or runner is refused" foreign_state_is_refused
 check "launch clears stale state and kills the whole attach group" launch_clears_stale_state_and_kills_the_attach_group
+check "an attach killed while serving reaps the helper it started" attach_killed_while_serving_reaps_its_helpers
+check "a phase limit below the helper limits plus the wait is refused everywhere" phase_timeout_must_cover_the_helper_limits
+check "sweep re-reads the store under the lock before dropping metadata" sweep_rechecks_the_store_inside_the_lock
 check "helpers refuse a missing or unlabelled volume without creating it" helpers_refuse_missing_or_unlabelled_volumes
 check "drop, sweep and report before the store exists create nothing" drop_before_enable_creates_nothing
 check "sweep and drop refuse an unlabelled store volume" an_unlabelled_store_is_never_swept_or_dropped
@@ -1129,5 +1204,7 @@ check "the helper rejects a tree far over the file cap and keeps the old store" 
 check "a helper killed mid-harvest does not block the next harvest" helper_harvest_recovers_after_a_killed_helper
 check "the size cap counts every hard link" helper_counts_every_hard_link
 check "names with newlines and leading dashes are handled" helper_handles_awkward_file_names
+check "sizes over 4 GiB are reported whole" helper_reports_sizes_over_four_gib
+check "concurrent probes do not collide" concurrent_probes_do_not_collide
 
 exit "$failed"

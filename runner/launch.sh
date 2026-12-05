@@ -33,7 +33,7 @@ VOLUME_PREFIX=$name
 rc=0
 if [ "$mode" = pr ] && [ "$PR_CACHE" = 1 ]; then
   nonce=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
-  rm -f "$STATE_DIR/prcache-run/$name"-*.json
+  rm -f "$STATE_DIR/prcache-run/$name"-????????????????.json
   "$RUNNER_DIR/prcache.sh" enable "$pool" "$name" || rc=$?
   case $rc in
     0) PR_CACHE_ACTIVE=1 PR_CACHE_OVERLAY=$name-overlay-$nonce ;;
@@ -53,7 +53,7 @@ if podman container exists "$name"; then
   [ "$(podman inspect --format '{{.State.Running}}' "$name")" != true ] || { echo "container $name is already running" >&2; exit 1; }
   podman rm "$name" >/dev/null
 fi
-podman ps -aq --filter "label=soothfast-runner.helper=$name" | xargs -r podman rm -f >/dev/null
+podman ps -aq --filter "label=soothfast-runner.helper=$name" | xargs -r podman rm -f --time 0 >/dev/null
 podman volume ls -q --filter label=soothfast-runner=1 --filter "label=soothfast-runner.container=$name" |
   xargs -r podman volume rm >/dev/null
 
@@ -109,7 +109,7 @@ done
 if [ -n "$attach_pid" ]; then
   kill -- "-$attach_pid" 2>/dev/null || kill "$attach_pid" 2>/dev/null || true
   wait "$attach_pid" 2>/dev/null || true
-  podman ps -aq --filter "label=soothfast-runner.helper=$name" | xargs -r podman rm -f >/dev/null
+  podman ps -aq --filter "label=soothfast-runner.helper=$name" | xargs -r podman rm -f --time 0 >/dev/null
   if [ "$status" = 0 ] && [ -z "$stopped" ]; then
     "$RUNNER_DIR/prcache.sh" harvest "$pool" "$name" "$nonce" "$runner_id" || true
   fi

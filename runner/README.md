@@ -173,7 +173,7 @@ override the process environment, and a pool file overrides the shared one.
 | `SOOTHFAST_RUNNER_PR_CACHE_MAX_NAMES` | `8` | Most cache names kept per pull request |
 | `SOOTHFAST_RUNNER_PR_CACHE_MAX_AGE_DAYS` | `14` | A store not used for this long is dropped by the sweep |
 | `SOOTHFAST_RUNNER_PR_CACHE_HELPER_TIMEOUT` | `900` | Seconds one helper container (seed, save, delete, list) may run; the container is killed at the limit and the step counts as failed |
-| `SOOTHFAST_RUNNER_PR_CACHE_PHASE_TIMEOUT` | `1800` | Seconds the save after a job, or one store's sweep or drop, may take in all |
+| `SOOTHFAST_RUNNER_PR_CACHE_PHASE_TIMEOUT` | `2400` | Seconds the save after a job, or one store's sweep or drop, may take in all; at least twice the helper timeout plus the wait plus 60, or the launch fails |
 | `SOOTHFAST_RUNNER_API_TIMEOUT` | `30` | Seconds any GitHub API call may take (the connection gets 10) |
 | `SOOTHFAST_RUNNER_STATE_DIR` | `${XDG_STATE_HOME:-~/.local/state}/soothfast-runner` | Where the host keeps pull request cache metadata and locks |
 | `SOOTHFAST_RUNNER_NETWORK` | `soothfast-runner-net` | Internal Podman network the jobs attach to |

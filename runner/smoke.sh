@@ -332,6 +332,12 @@ prc_launch_dry_mounts_and_removes_the_overlay() {
     podman volume exists "$prc_store" && [ -z "$(podman ps -aq --filter "label=soothfast-runner.helper=$smoke_prefix-prc-pr-4")" ]
 }
 
+# shellcheck disable=SC2329,SC2317
+prc_sizes_over_four_gib_are_reported_whole() {
+  plant 'truncate -s 5G /overlay/o/prc/bench/$(readlink /overlay/o/prc/bench/current)/sparse' &&
+    prc_helper ro rw harvest o/prc 6 10000000000 1000 8 | grep -Eq '^saved bench 53687[0-9]{5} '
+}
+
 prc_helper_is_killed_at_its_limit() {
   local start=$SECONDS
   env -i HOME="$HOME" PATH="$PATH" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$UID}" HELPER_LIMIT=3 \
@@ -358,6 +364,7 @@ prc_helper_refuses_a_missing_volume() {
   check "an oversize save is rejected and the store keeps its last content" prc_oversize_is_rejected
   check "seed then harvest round trip preserves content" prc_seed_after_harvest
   check "the hook leaves GITHUB_ENV alone on timeout and sets it after ready" prc_hook_times_out_cleanly
+  check "the image's awk reports sizes over 4 GiB whole" prc_sizes_over_four_gib_are_reported_whole
   check "a helper that outlives its limit is killed, not just signalled" prc_helper_is_killed_at_its_limit
   check "a helper refuses a missing volume and does not create it" prc_helper_refuses_a_missing_volume
   check "a dry run with the cache on mounts, removes the overlay and leaves no helper behind" prc_launch_dry_mounts_and_removes_the_overlay

@@ -42,7 +42,7 @@ walk() {
   { find -P "$1" -printf '%y %s\n' || true; } | awk -v max_files="$2" -v max_bytes="$3" '
     { files++; if ($1 == "f") bytes += $2; else if ($1 != "d" && $1 != "l") special = 1
       if (files > max_files || bytes > max_bytes || special) { over = 1; exit } }
-    END { printf "%d %d %s\n", files, bytes, (special ? "special" : over ? "over" : "ok") }'
+    END { printf "%.0f %.0f %s\n", files, bytes, (special ? "special" : over ? "over" : "ok") }'
 }
 
 # clean DIR: removes a tree the job may have made read-only.
