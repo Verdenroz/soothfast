@@ -12,6 +12,7 @@
 
 ### ✨ Features
 
+- runner: Keep proxy access, diagnostics and failed-job volumes (#634)
 - runner: Opt-in per-pull-request compile cache (#629)
 - Add a local cache overlay root (#625)
 - runner: Bound disk use on long-lived hosts (#623)
@@ -23,9 +24,25 @@
 
 ### 🐛 Fixes
 
+- Bound a wall-time measurement past its pilot (#632)
+- Resolve a stop marker beside empty sections (#631)
 - runner: Stop the runner tests hanging and bound every test case (#633)
 - Age pool heartbeats from the run start (#622)
 - runner: Bypass the proxy for loopback (#626)
+
+---
+
+### 🔍 API surface
+
+```
+# soothfast-measure
+ADDED    soothfast_measure::walltime::DEFAULT_BUDGET_SECS
+ADDED    soothfast_measure::walltime::set_budget_secs
+CHANGED  soothfast_measure::main (body)
+CHANGED  soothfast_measure::runner::main (body)
+CHANGED  soothfast_measure::walltime::WallMeasurement (signature)
+CHANGED  soothfast_measure::walltime::measure (body)
+```
 
 
 ## 0.14.3 - 2026-12-03
