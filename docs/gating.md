@@ -52,6 +52,36 @@ what `make gate` runs against `origin/master` for
 every crate in `BENCH_CRATES`, and it is why merge-base gating has no
 baseline file that can go stale in version control.
 
+A file the gate cannot prove harmless, such as a Python lockfile or a
+`Makefile` that no build reads, still forces the merge-base build on a pull
+request's first push, before HEAD has a stored build. `ignore` under `[gate]`
+names paths that can never change a bench binary, and `[package.NAME.gate]
+ignore` adds paths for one package:
+
+```toml ignore
+[gate]
+ignore = ["v1/**", "Makefile"]
+
+[package.server.gate]
+ignore = ["server/docs/**"]
+```
+
+The entries are the globs `[test] ignore` takes. A touched file they match
+does not force the merge-base build, whether or not HEAD has a stored build.
+These always win over the list: build-wide files (`Cargo.lock`, the root
+`Cargo.toml`, `soothfast.toml`, the toolchain and `.cargo/` files), files that
+configure the build, `[ci] inputs` matches, and, once HEAD has a stored build,
+any file that build read. For the last case the gate prints `[gate] ignore
+entry for FILE overridden, the build read it`, so a wrong entry shows. When
+the list skips files the gate would otherwise have counted, it prints how many
+and the first few names. An empty list, the default, changes nothing. An
+entry that is not a workspace-relative glob, or that matches every file (`**`,
+`*`), is an error.
+
+A wrong entry skips the base build for a change that does affect the binary,
+and the gate then measures HEAD alone and can miss the regression. List only
+paths no build or bench reads.
+
 The merge-base builds into its own target dir, `soothfast-worktree` inside
 yours, because a workspace member compiles to the same artifact names from
 either checkout. Before that build the gate copies in every dependency HEAD
