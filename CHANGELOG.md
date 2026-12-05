@@ -12,6 +12,7 @@
 
 ### ✨ Features
 
+- runner: Serve several repositories from one host (#620)
 - Let [gate] ignore name paths that never reach a bench (#618)
 - runner: Add sandboxed self-hosted runner kit (#615)
 - Place job classes on named self-hosted pools (#614)
