@@ -62,8 +62,8 @@ runner/launch.sh 2 pr big      # slot 2 of the pool named big
 SOOTHFAST_RUNNER_DRY_RUN=1 runner/launch.sh 1 pr   # no GitHub call; runs `true`
 ```
 
-`launch.sh` creates the internal network and the proxy if missing, mints a
-JIT config for the repository, and runs one container. Keep a loop around it
+`launch.sh` creates the internal network, checks that the proxy answers (and replaces it when it
+does not), mints a JIT config for the repository, and runs one container. Keep a loop around it
 (systemd `Restart=always`) to keep a pool populated.
 
 ## Pools
@@ -148,6 +148,8 @@ override the process environment, and a pool file overrides the shared one.
 | `SOOTHFAST_RUNNER_LABELS_PR` | `self-hosted,soothfast` | Comma-separated labels of the pool's `pr` runners; registered and advertised by the heartbeat. Match the workflow's `heavy` labels for that pool |
 | `SOOTHFAST_RUNNER_LABELS_TRUSTED` | `self-hosted,soothfast-trusted` | Same for the pool's `trusted` runners. Every pool and mode on a host needs a label set no other one uses; `launch.sh` refuses to start otherwise |
 | `SOOTHFAST_RUNNER_NAME_PREFIX` | `sf-<short hostname>` | Runner names are `<prefix>-<pool>-<mode>-<slot>-<random>`, so pool names must be unique on the host, which keeps names unique within each repository; the heartbeat counts runners with this prefix as this host's. Per-host identity: two hosts serving one repository must set different values |
+| `SOOTHFAST_RUNNER_PROXY_START_WAIT` | `30` | Seconds a launch, `proxy.sh wait` or the unit's start waits for a starting or just created proxy to answer a request |
+| `SOOTHFAST_RUNNER_LOCK_FILE` | `$XDG_RUNTIME_DIR/soothfast-runner.lock` | The lock launches and `proxy.sh` take while they create the network or the proxy; only tests need another |
 | `SOOTHFAST_RUNNER_TIDY` | `1` | `1` makes each launch delete this host's offline, idle runners of its own slot from GitHub before registering a new one; `0` leaves them to GitHub. See Heartbeat and systemd |
 | `SOOTHFAST_RUNNER_HEARTBEAT_START_GRACE` | `300` | Seconds after the host boots during which a heartbeat that finds no runner online exits 0 with a line saying so, because the runners are still starting; after it, no runner online is an error. `0` always fails |
 | `SOOTHFAST_RUNNER_HEARTBEAT_VAR` | `SOOTHFAST_RUNNERS` | Repository variable the heartbeat writes; must start with `SOOTHFAST_RUNNERS` (the workflow reads every variable with that prefix as one host's heartbeat). Per-host identity: two hosts serving one repository must set different values, or they overwrite each other |
@@ -453,7 +455,61 @@ stop GitHub may still list the runner as online, so the next launch is what reli
 `SOOTHFAST_RUNNER_TIDY=0` turns it off. The job container's output goes to the unit's journal once: it
 runs with `--log-driver none`, because the default journald driver would print each line a second time.
 
-`systemd/` holds example user units: `soothfast-runner@.service` (instance
+### The proxy is a service of its own
+
+The proxy is shared by every slot, so no runner unit may own it. A container's conmon (the process
+that supervises it and holds its log pipe) lives in the cgroup of whatever started it, and systemd
+kills that cgroup when the unit stops, restarts or crashes. Started from a runner unit, the proxy
+stayed listed as `Up` while its conmon was gone, and with the access log on it died on its next log
+write: every runner then logged `Connection refused (soothfast-runner-proxy:3128)` and went offline.
+
+- `systemd/soothfast-proxy.service` runs `proxy.sh up` (a foreground `podman run`), restarts always,
+  and `proxy.sh wait` holds the unit in "starting" until the proxy answers. The runner unit has
+  `Wants=` and `After=` it, not `Requires=`, so restarting the proxy never stops a runner.
+- Without that unit (no systemd, or before you install it), `launch.sh` still creates the proxy, but
+  inside `systemd-run --user --scope` when that works, which gives the container's conmon a cgroup
+  of its own. I tested that on Podman 6.2.1 with cgroup v2: the scope survives the unit stopping, and
+  `--cgroup-parent` does not.
+- Every launch sends the proxy a real request from inside it, bounded, and replaces the container
+  under the lock when it is missing, stopped, orphaned or silent. The heartbeat makes the same check
+  and, when the proxy fails it, writes `t` as 0 for its repository (so no workflow is sent here),
+  logs why and exits non-zero.
+- Nothing else a launch starts is shared: job containers, helper containers, the capture and the
+  attach watcher belong to one launch and are reaped by the next launch of the slot; volumes and the
+  network are objects, not processes.
+
+`runner/systemd-test.sh` checks this with transient user units and a real proxy (test-only names; it
+skips itself without podman, the proxy image or a user systemd): the old way of starting the proxy
+breaks when its unit stops, and the new way survives a stop, a restart and `kill -9` of any unit and
+is replaced after its conmon is killed.
+
+Install, once per host: copy `systemd/*.service` and `*.timer` to `~/.config/systemd/user/` with
+`/path/to/soothfast` replaced, `systemctl --user daemon-reload`, then
+`systemctl --user enable --now soothfast-proxy.service` before the runner units and the heartbeat timer.
+
+Upgrading a host that already runs the old units: the proxy container the old runner units made
+belongs to one of those units, so remove it once and let the new unit create its own:
+
+```bash
+# 1. copy the new unit files over the old ones, then
+systemctl --user daemon-reload
+# 2. remove the old proxy container, once
+podman rm -f soothfast-runner-proxy
+# 3. start the proxy unit, then restart the runners so they pick up Wants= and After=
+systemctl --user enable --now soothfast-proxy.service
+systemctl --user restart soothfast-runner@default-pr-1 soothfast-runner@default-pr-2
+```
+
+Runners that stay up while the proxy is replaced lose their connection for a few seconds and reconnect.
+
+Troubleshooting "runners offline on GitHub, proxy listed as Up": `podman ps` trusts the container's
+state file, which a dead conmon never updates. Run `runner/proxy.sh wait` (it names the failure:
+no conmon, not running, or not answering) or `podman exec soothfast-runner-proxy true`, which says
+`cannot exec in a stopped container`. The next launch replaces a proxy that fails the check; to
+do it now, `systemctl --user restart soothfast-proxy.service`. If the heartbeat variable reads `t: 0`,
+the heartbeat saw the proxy fail and publishes again on its own once the proxy answers.
+
+`systemd/` holds example user units: `soothfast-proxy.service`, `soothfast-runner@.service` (instance
 `<pool>-<mode>-<slot>`, for example `soothfast-runner@default-pr-1`), the heartbeat service
 and timer, and a stop unit whose `ExecStop` writes the `stop` heartbeat on
 shutdown. `soothfast-prcache-sweep.timer` runs `prcache.sh sweep` hourly (enable it when

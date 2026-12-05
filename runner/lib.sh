@@ -84,6 +84,8 @@ load_pool() {
   API_URL=${SOOTHFAST_RUNNER_API_URL:-https://api.github.com}
   API_TIMEOUT=${SOOTHFAST_RUNNER_API_TIMEOUT:-30}
   TIDY=${SOOTHFAST_RUNNER_TIDY:-1}
+  PROXY_START_WAIT=${SOOTHFAST_RUNNER_PROXY_START_WAIT:-30}
+  LOCK_FILE=${SOOTHFAST_RUNNER_LOCK_FILE:-${XDG_RUNTIME_DIR:-/run/user/$UID}/soothfast-runner.lock}
   PROXY_LOG=${SOOTHFAST_RUNNER_PROXY_LOG:-0}
   PROXY_LOG_MAX_SIZE=${SOOTHFAST_RUNNER_PROXY_LOG_MAX_SIZE:-20m}
   DIAG_DIR=${SOOTHFAST_RUNNER_DIAG_DIR:-}
@@ -123,7 +125,7 @@ check_keep() {
   esac
   [ -z "$DIAG_DIR" ] || [[ $DIAG_DIR =~ ^/[^[:space:]]+$ && $DIAG_DIR != / ]] ||
     { echo "SOOTHFAST_RUNNER_DIAG_DIR must be an absolute path without spaces, got $DIAG_DIR" >&2; return 1; }
-  for setting in DIAG_MAX_AGE_DAYS DIAG_MAX_FILES DIAG_TIMEOUT HOLD_MAX HOLD_MAX_AGE_DAYS; do
+  for setting in DIAG_MAX_AGE_DAYS DIAG_MAX_FILES DIAG_TIMEOUT HOLD_MAX HOLD_MAX_AGE_DAYS PROXY_START_WAIT; do
     value=$setting
     [[ ${!value} =~ ^[1-9][0-9]{0,8}$ ]] || { echo "SOOTHFAST_RUNNER_$setting must be a positive integer, got ${!value}" >&2; return 1; }
   done
@@ -223,31 +225,84 @@ proxy_conf() {
   echo "$conf"
 }
 
-ensure_proxy() {
-  local conf log_args=() have want=
-  conf=$(proxy_conf)
+# proxy_healthy: succeeds when the proxy container runs, its conmon is alive and squid answers a
+# real request. Prints why on stderr when not; returns 2 when it merely does not answer yet. A proxy
+# whose conmon died (it lived in the cgroup of a unit that was stopped) still shows as Up in podman
+# and dies on its next access log write.
+proxy_healthy() {
+  local running conmon reply
+  podman container exists "$PROXY" || { echo "the proxy $PROXY does not exist" >&2; return 1; }
+  running=$(podman container inspect --format '{{.State.Running}}' "$PROXY" 2>/dev/null) || running=
+  [ "$running" = true ] || { echo "the proxy $PROXY is not running" >&2; return 1; }
+  conmon=$(podman container inspect --format '{{.State.ConmonPid}}' "$PROXY" 2>/dev/null) || conmon=
+  if ! [[ $conmon =~ ^[1-9][0-9]*$ ]] || ! kill -0 "$conmon" 2>/dev/null; then
+    echo "the proxy $PROXY lost its conmon process (the unit that started it was stopped)" >&2
+    return 1
+  fi
+  reply=$(timeout 10 podman exec "$PROXY" bash -c 'exec 3<>/dev/tcp/127.0.0.1/3128 && printf "GET http://127.0.0.1/ HTTP/1.0\r\n\r\n" >&3 && head -n 1 <&3' 2>/dev/null) || reply=
+  [[ $reply == HTTP/1.*\ 403* ]] || { echo "the proxy $PROXY does not answer requests" >&2; return 2; }
+}
+
+# proxy_wait SECONDS: waits for the proxy to become healthy, then reports why it is not.
+proxy_wait() {
+  local i
+  for ((i = 0; i < $1; i++)); do
+    proxy_healthy 2>/dev/null && return 0
+    sleep 1
+  done
+  proxy_healthy
+}
+
+# proxy_run_args: fills proxy_args with the flags that create the proxy container.
+proxy_run_args() {
+  local conf log_args=()
+  conf=$(proxy_conf) || return 1
   if [ "$PROXY_LOG" = 1 ]; then
-    want=1
     log_args=(--log-driver k8s-file --log-opt "max-size=$PROXY_LOG_MAX_SIZE" --label soothfast-runner.proxy-log=1)
   fi
+  proxy_args=(--name "$PROXY" --network "$NETWORK" --network podman
+    --read-only --cap-drop=all --cap-add=setuid --cap-add=setgid
+    --security-opt no-new-privileges
+    --memory 512m --memory-swap 512m --pids-limit 256
+    --tmpfs /var/spool/squid:size=16m --tmpfs /var/log/squid:size=16m --tmpfs /run:size=4m --tmpfs /tmp:size=16m
+    "${log_args[@]}"
+    -v "$conf:/etc/squid/squid.conf:ro"
+    "$PROXY_IMAGE")
+}
+
+# proxy_lock_file: the lock every launch and proxy.sh take while they create the network or the proxy.
+proxy_lock_file() {
+  echo "$LOCK_FILE"
+}
+
+# ensure_proxy: leaves a healthy proxy running, creating or replacing it under the lock. The shared
+# proxy must outlive whichever runner unit starts it, and a container's conmon lands in the cgroup of
+# the caller, which systemd kills with the unit; so it is started in a scope of its own.
+ensure_proxy() {
+  local have want="" scope=() proxy_args=() rc
+  [ "$PROXY_LOG" != 1 ] || want=1
+  if systemd-run --user --scope --quiet --collect true 2>/dev/null; then
+    scope=(systemd-run --user --scope --quiet --collect)
+  fi
+  proxy_run_args || return 1
   (
     flock 9
     podman network exists "$NETWORK" || podman network create --internal "$NETWORK" >/dev/null
-    if ! podman container exists "$PROXY"; then
-      podman run -d --name "$PROXY" --network "$NETWORK" --network podman \
-        --read-only --cap-drop=all --cap-add=setuid --cap-add=setgid \
-        --security-opt no-new-privileges \
-        --memory 512m --memory-swap 512m --pids-limit 256 \
-        --tmpfs /var/spool/squid:size=16m --tmpfs /var/log/squid:size=16m --tmpfs /run:size=4m --tmpfs /tmp:size=16m \
-        "${log_args[@]}" \
-        -v "$conf:/etc/squid/squid.conf:ro" \
-        "$PROXY_IMAGE" >/dev/null 9>&-
-    else
-      have=$(podman container inspect --format '{{index .Config.Labels "soothfast-runner.proxy-log"}}' "$PROXY" 2>/dev/null || true)
-      [ "$have" = "$want" ] || echo "the proxy $PROXY was created with the log ${have:-off}; run podman rm -f $PROXY so the next launch applies SOOTHFAST_RUNNER_PROXY_LOG=$PROXY_LOG" >&2
-      podman start "$PROXY" >/dev/null 9>&-
+    if podman container exists "$PROXY"; then
+      rc=0
+      proxy_healthy || rc=$?
+      [ "$rc" != 2 ] || { proxy_wait "$PROXY_START_WAIT" 2>/dev/null && rc=0 || rc=1; }
+      if [ "$rc" = 0 ]; then
+        have=$(podman container inspect --format '{{index .Config.Labels "soothfast-runner.proxy-log"}}' "$PROXY" 2>/dev/null || true)
+        [ "$have" = "$want" ] || echo "the proxy $PROXY was created with the log ${have:-off}; run podman rm -f $PROXY so the next launch applies SOOTHFAST_RUNNER_PROXY_LOG=$PROXY_LOG" >&2
+        exit 0
+      fi
+      echo "replacing the proxy $PROXY" >&2
+      podman rm -f --time 0 "$PROXY" >/dev/null
     fi
-  ) 9>"${XDG_RUNTIME_DIR:-/run/user/$UID}/soothfast-runner.lock"
+    "${scope[@]}" podman run -d "${proxy_args[@]}" >/dev/null 9>&-
+    proxy_wait "$PROXY_START_WAIT"
+  ) 9>"$(proxy_lock_file)"
 }
 
 # Prints the flags shared by every sandboxed container of the loaded pool: mode is pr or trusted.

@@ -20,7 +20,7 @@ online() {
 
 # heartbeat_repo MODE REPO POOL...: one repository's heartbeat; the caller treats a non-zero exit as that repository failing.
 heartbeat_repo() {
-  local mode=$1 repo=$2 variable runners labels
+  local mode=$1 repo=$2 variable runners labels reason
   shift 2
   (
     load_pool "$1" || exit 1
@@ -56,6 +56,11 @@ heartbeat_repo() {
         exit 0
       fi
       echo "no runner of this host is online for $repo" >&2
+      exit 1
+    fi
+    if ! reason=$(proxy_healthy 2>&1); then
+      echo "heartbeat: $repo: $reason; not advertising its pools" >&2
+      write '{"t":0,"labels":[]}' || true
       exit 1
     fi
     write "$(jq -cn --argjson t "$(date +%s)" --argjson labels "$labels" '{t: $t, labels: $labels}')" || exit 1
