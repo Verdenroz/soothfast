@@ -100,6 +100,10 @@ fn parse_args_from(mut it: impl Iterator<Item = String>) -> Args {
                 Some(n) if n > 0 => args.samples = n,
                 _ => die("--samples needs a positive integer"),
             },
+            "--walltime-budget" => match it.next().and_then(|s| s.parse().ok()) {
+                Some(secs) => walltime::set_budget_secs(secs),
+                None => die("--walltime-budget needs a number of seconds, 0 for none"),
+            },
             "--callgrind-exec" => match it.next() {
                 Some(id) => args.callgrind_exec = Some(id),
                 None => die("--callgrind-exec needs an item id"),
@@ -472,6 +476,7 @@ pub fn main() {
 
         if use_wall {
             let m = walltime::measure(item.runner, args.samples);
+            report_cut(&e.id, &m);
             emit_result(
                 e,
                 "walltime",
@@ -697,6 +702,14 @@ fn emit_assertion(id: &str, kind: &str, ok: bool, detail: &str, json: bool) {
     }
 }
 
+fn report_cut(id: &str, m: &walltime::WallMeasurement) {
+    if let Some(note) = m.cut_note() {
+        eprintln!(
+            "walltime: {id} was cut back: {note}; it may measure something other than its own code"
+        );
+    }
+}
+
 fn evaluate_assertions(
     e: &Entry,
     wall: Option<&walltime::WallMeasurement>,
@@ -715,7 +728,11 @@ fn evaluate_assertions(
     };
     let allocs = allocs.or(alloc_on_demand.as_ref());
     let wall_on_demand = match (a.p99_ns, wall) {
-        (Some(_), None) => Some(walltime::measure(item.runner, args.samples)),
+        (Some(_), None) => {
+            let m = walltime::measure(item.runner, args.samples);
+            report_cut(&e.id, &m);
+            Some(m)
+        }
         _ => None,
     };
     let wall = wall.or(wall_on_demand.as_ref());
@@ -744,7 +761,7 @@ fn evaluate_assertions(
             None => item
                 .sizes
                 .iter()
-                .map(|&n| sweep_value(sized, n, use_perf, args.samples))
+                .map(|&n| sweep_value(&e.id, sized, n, use_perf, args.samples))
                 .collect(),
         };
         let outcome = sweep::evaluate(class, item.sizes, &values);
@@ -830,21 +847,35 @@ fn callgrind_items(entries: &[Entry]) -> Vec<Result<CallgrindItem, String>> {
 }
 
 #[cfg(target_os = "linux")]
-fn sweep_value(sized: fn(&mut Bencher, usize), n: usize, use_perf: bool, samples: u32) -> f64 {
+fn sweep_value(
+    id: &str,
+    sized: fn(&mut Bencher, usize),
+    n: usize,
+    use_perf: bool,
+    samples: u32,
+) -> f64 {
     if use_perf {
         crate::perfcnt::measure_instructions(move |b| sized(b, n)) as f64
     } else {
-        walltime::measure(move |b| sized(b, n), samples)
-            .summary
-            .median
+        sweep_walltime(id, sized, n, samples)
     }
 }
 
 #[cfg(not(target_os = "linux"))]
-fn sweep_value(sized: fn(&mut Bencher, usize), n: usize, _use_perf: bool, samples: u32) -> f64 {
-    walltime::measure(move |b| sized(b, n), samples)
-        .summary
-        .median
+fn sweep_value(
+    id: &str,
+    sized: fn(&mut Bencher, usize),
+    n: usize,
+    _use_perf: bool,
+    samples: u32,
+) -> f64 {
+    sweep_walltime(id, sized, n, samples)
+}
+
+fn sweep_walltime(id: &str, sized: fn(&mut Bencher, usize), n: usize, samples: u32) -> f64 {
+    let m = walltime::measure(move |b| sized(b, n), samples);
+    report_cut(&format!("{id} at size {n}"), &m);
+    m.summary.median
 }
 
 /// One `--list-routes --json` record.

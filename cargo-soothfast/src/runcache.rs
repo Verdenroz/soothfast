@@ -259,7 +259,7 @@ fn key_with(
 
 /// What decides a measurement besides the code and the item filter.
 fn conditions(stamp: &BuildStamp, common: &CommonArgs, env: &HostEnv) -> Vec<String> {
-    [
+    let mut parts: Vec<String> = [
         &stamp.rustc,
         &stamp.codegen_units,
         &stamp.rustflags,
@@ -273,7 +273,11 @@ fn conditions(stamp: &BuildStamp, common: &CommonArgs, env: &HostEnv) -> Vec<Str
         common.samples.as_deref().unwrap_or(""),
     ]
     .map(String::from)
-    .to_vec()
+    .to_vec();
+    if let Some(budget) = &common.walltime_budget {
+        parts.push(format!("walltime budget {budget}"));
+    }
+    parts
 }
 
 /// `parts` joined and hashed, as sixteen hex digits.

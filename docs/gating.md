@@ -596,6 +596,10 @@ build time, which is the price of a comparison that means something;
 codegen-units = "inherit"
 ```
 
+`[gate] walltime-budget = 30` bounds the seconds one item's walltime
+measurement may take (`0` for no limit); see
+[measuring](measuring.md#how-long-a-walltime-measurement-runs).
+
 The mask of hidden CPU features is part of the build stamp too, but only
 when it is not the default. A reference saved under another `cpu` setting
 than the run has reads as `build settings differ: cpu (default -> AVX,...)`

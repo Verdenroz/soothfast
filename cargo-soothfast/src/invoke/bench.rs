@@ -282,6 +282,9 @@ fn bench_command(
     if let Some(s) = &common.samples {
         cmd.args(["--samples", s]);
     }
+    if let Some(s) = &common.walltime_budget {
+        cmd.args(["--walltime-budget", s]);
+    }
     cpu_args(&mut cmd, common).map_err(io::Error::other)?;
     cmd.args(extra);
     Ok(cmd)

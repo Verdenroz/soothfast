@@ -25,6 +25,9 @@ pub struct CommonArgs {
     pub filter: Option<String>,
     pub backend: Option<String>,
     pub samples: Option<String>,
+    /// `--walltime-budget SECS`: the longest one item's wall-time measurement
+    /// may take, 0 for no limit.
+    pub walltime_budget: Option<String>,
     pub features: Option<String>,
     /// `[[bench]]` target to link the registry from (default `"soothfast"`).
     pub target: Option<String>,
@@ -100,6 +103,7 @@ impl CommonArgs {
             "--filter" => &mut self.filter,
             "--backend" => &mut self.backend,
             "--samples" => &mut self.samples,
+            "--walltime-budget" => &mut self.walltime_budget,
             "--features" => &mut self.features,
             // `--bench` is the unambiguous spelling and works everywhere.
             // `--target` means the same thing here for compatibility, but
