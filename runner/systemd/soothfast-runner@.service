@@ -1,5 +1,7 @@
 [Unit]
 Description=soothfast ephemeral runner, instance <pool>-<pr|trusted>-<slot>
+Wants=soothfast-proxy.service
+After=soothfast-proxy.service
 
 [Service]
 EnvironmentFile=-%h/.config/soothfast-runner/env

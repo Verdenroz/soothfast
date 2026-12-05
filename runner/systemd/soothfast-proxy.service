@@ -1,0 +1,13 @@
+[Unit]
+Description=soothfast runner egress proxy
+
+[Service]
+EnvironmentFile=-%h/.config/soothfast-runner/env
+ExecStart=/path/to/soothfast/runner/proxy.sh up
+ExecStartPost=/path/to/soothfast/runner/proxy.sh wait
+ExecStop=/path/to/soothfast/runner/proxy.sh down
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

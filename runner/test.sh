@@ -126,10 +126,22 @@ case $1 in
           [ "$ok" = 0 ] || echo "${v##*/}"
         done ;;
     esac ;;
-  container) [ "$3" = "${PROXY_NAME:-soothfast-runner-proxy}" ] ;;
+  container)
+    state=$(cat "$PV/proxy-state" 2>/dev/null || echo "${PROXY_STATE:-healthy}")
+    case $2 in
+      exists) [ "$3" = "${PROXY_NAME:-soothfast-runner-proxy}" ] && [ "$state" != missing ] ;;
+      inspect)
+        case $4 in
+          *Running*) if [ "$state" = dead ]; then echo false; else echo true; fi ;;
+          *ConmonPid*) if [ "$state" = nopid ]; then echo 99999999; else echo "$TEST_PID"; fi ;;
+        esac ;;
+    esac ;;
+  exec) [ "$(cat "$PV/proxy-state" 2>/dev/null || echo "${PROXY_STATE:-healthy}")" != silent ] && echo 'HTTP/1.1 403 Forbidden' || exit 1 ;;
   ps) [ -z "${PS_IDS:-}" ] || echo "$PS_IDS" ;;
-  network | start | rm | stop) ;;
+  rm) case " $* " in *" ${PROXY_NAME:-soothfast-runner-proxy} "*) echo missing >"$PV/proxy-state" ;; esac ;;
+  network | start | stop) ;;
   run)
+    case " $* " in *" -d --name ${PROXY_NAME:-soothfast-runner-proxy} "* | *" --replace --name ${PROXY_NAME:-soothfast-runner-proxy} "*) echo healthy >"$PV/proxy-state"; exit 0 ;; esac
     shift
     mounts=()
     entrypoint=
@@ -178,12 +190,23 @@ case $1 in
 esac
 EOF
 chmod +x "$work/bin/podman"
+cat >"$work/bin/systemd-run" <<'EOF'
+#!/usr/bin/env bash
+[ -z "${NO_SCOPE:-}" ] || exit 1
+echo "$*" >>"$PV/scope.log"
+while [ "${1:-}" != "" ] && [[ $1 == --* ]]; do shift; done
+exec "$@"
+EOF
+chmod +x "$work/bin/systemd-run"
+export TEST_PID=$$
 printf '#!/usr/bin/env bash\nexec sleep 30\n' >"$work/hang.sh"
 chmod +x "$work/hang.sh"
 
 heartbeat() {
   : >"$work/log"
-  PATH=$work/bin:$PATH HEARTBEAT_LOG=$work/log SOOTHFAST_RUNNER_CONFIG_DIR=$work/cfg "$dir/heartbeat.sh" "$@"
+  mkdir -p "$work/hbpv"
+  : >"$work/hbpv/log"
+  PATH=$work/bin:$PATH PV=$work/hbpv HEARTBEAT_LOG=$work/log SOOTHFAST_RUNNER_CONFIG_DIR=$work/cfg "$dir/heartbeat.sh" "$@"
 }
 
 publishes_each_repository() {
@@ -1892,6 +1915,95 @@ check "tidy fails when the runner list cannot be read" tidy_listing_failure_is_r
 check "a launch tidies its slot and a failure does not block it" launch_tidies_its_slot_and_a_failure_never_blocks_it
 check "a launch with tidy off deletes nothing" launch_without_tidy_makes_no_delete_call
 check "the job container does not also log through the journal driver" job_container_output_is_not_also_sent_to_the_journal_driver
+
+# proxy_run STATE CODE: runs lib.sh code against the stub with the proxy in the given state.
+proxy_run() {
+  local state=$1
+  shift
+  fresh_pc
+  echo "$state" >"$work/pc/pv/proxy-state"
+  : >"$work/pc/pv/log"
+  PATH=$work/bin:$PATH PV=$work/pc/pv XDG_RUNTIME_DIR=$work/pc SOOTHFAST_RUNNER_CONFIG_DIR=$work/pcfg SOOTHFAST_RUNNER_STATE_DIR=$work/pc/state \
+    SOOTHFAST_RUNNER_PROXY_START_WAIT=2 SOOTHFAST_RUNNER_LOCK_FILE=$work/pc/lock bash -c "source $dir/lib.sh; load_pool default; $*"
+}
+
+proxy_health_names_what_is_wrong() {
+  local out
+  proxy_run healthy proxy_healthy &&
+    ! out=$(proxy_run missing proxy_healthy 2>&1) && grep -q 'does not exist' <<<"$out" &&
+    ! out=$(proxy_run dead proxy_healthy 2>&1) && grep -q 'not running' <<<"$out" &&
+    ! out=$(proxy_run nopid proxy_healthy 2>&1) && grep -q 'lost its conmon' <<<"$out" &&
+    ! out=$(proxy_run silent proxy_healthy 2>&1) && grep -q 'does not answer' <<<"$out"
+}
+
+proxy_is_left_alone_when_healthy_and_replaced_otherwise() {
+  local state
+  proxy_run healthy ensure_proxy 2>/dev/null || return 1
+  ! grep -q -e 'run -d' -e 'rm -f' "$work/pc/pv/log" || return 1
+  for state in missing dead nopid silent; do
+    proxy_run "$state" ensure_proxy 2>/dev/null || return 1
+    grep -q 'run -d --name soothfast-runner-proxy ' "$work/pc/pv/log" || { echo "$state: no new proxy" >&2; return 1; }
+    [ "$state" = missing ] || grep -q 'rm -f --time 0 soothfast-runner-proxy' "$work/pc/pv/log" || { echo "$state: not removed first" >&2; return 1; }
+    [ "$(cat "$work/pc/pv/proxy-state")" = healthy ] || return 1
+  done
+}
+
+proxy_is_started_in_a_scope_of_its_own_when_systemd_is_there() {
+  proxy_run missing ensure_proxy 2>/dev/null &&
+    grep -q -e '--user --scope .* podman run -d --name soothfast-runner-proxy' "$work/pc/pv/scope.log" || return 1
+  NO_SCOPE=1 proxy_run missing ensure_proxy 2>/dev/null && grep -q 'run -d --name soothfast-runner-proxy ' "$work/pc/pv/log"
+}
+
+slots_starting_together_create_one_proxy() {
+  fresh_pc
+  echo missing >"$work/pc/pv/proxy-state"
+  : >"$work/pc/pv/log"
+  local i
+  for i in 1 2 3 4 5 6; do
+    ( PATH=$work/bin:$PATH PV=$work/pc/pv XDG_RUNTIME_DIR=$work/pc SOOTHFAST_RUNNER_CONFIG_DIR=$work/pcfg SOOTHFAST_RUNNER_STATE_DIR=$work/pc/state \
+        SOOTHFAST_RUNNER_LOCK_FILE=$work/pc/lock bash -c "source $dir/lib.sh; load_pool default; ensure_proxy" >/dev/null 2>&1; echo $? >"$work/px.$i" ) &
+  done
+  wait
+  for i in 1 2 3 4 5 6; do [ "$(cat "$work/px.$i")" = 0 ] || return 1; done
+  [ "$(grep -c 'run -d --name soothfast-runner-proxy ' "$work/pc/pv/log")" = 1 ]
+}
+
+proxy_service_entry_point_runs_in_the_foreground() {
+  fresh_pc
+  : >"$work/pc/pv/log"
+  echo missing >"$work/pc/pv/proxy-state"
+  local env=("PATH=$work/bin:$PATH" "PV=$work/pc/pv" "XDG_RUNTIME_DIR=$work/pc" "SOOTHFAST_RUNNER_CONFIG_DIR=$work/pcfg" "SOOTHFAST_RUNNER_STATE_DIR=$work/pc/state" "SOOTHFAST_RUNNER_LOCK_FILE=$work/pc/lock" SOOTHFAST_RUNNER_PROXY_START_WAIT=2)
+  env "${env[@]}" "$dir/proxy.sh" up >/dev/null 2>&1 &&
+    grep -q '^run --replace --name soothfast-runner-proxy ' "$work/pc/pv/log" && ! grep -q 'run --replace.* -d ' "$work/pc/pv/log" &&
+    env "${env[@]}" "$dir/proxy.sh" wait &&
+    env "${env[@]}" "$dir/proxy.sh" down && grep -q 'rm -f --time 10 soothfast-runner-proxy' "$work/pc/pv/log" &&
+    ! env "${env[@]}" "$dir/proxy.sh" bogus 2>/dev/null
+}
+
+heartbeat_stops_advertising_when_the_proxy_is_down() {
+  local out
+  rm -f "$work/cfg/pools/third.env"
+  out=$(PROXY_STATE=silent heartbeat 2>&1) && return 1
+  grep -q 'does not answer' <<<"$out" && grep -q 'not advertising' <<<"$out" && grep -q '^o/a SOOTHFAST_RUNNERS {"t":0,"labels":\[\]}$' "$work/log" &&
+    ! grep -q '"labels":\[\["' "$work/log"
+}
+
+unit_files_tie_the_runners_to_a_proxy_service_of_its_own() {
+  grep -q '^Wants=soothfast-proxy.service$' "$dir/systemd/soothfast-runner@.service" &&
+    grep -q '^After=soothfast-proxy.service$' "$dir/systemd/soothfast-runner@.service" &&
+    ! grep -q '^Requires=' "$dir/systemd/soothfast-runner@.service" &&
+    grep -q '^Restart=always$' "$dir/systemd/soothfast-proxy.service" &&
+    grep -q 'proxy.sh up$' "$dir/systemd/soothfast-proxy.service" && grep -q 'proxy.sh wait$' "$dir/systemd/soothfast-proxy.service" &&
+    grep -q 'proxy.sh down$' "$dir/systemd/soothfast-proxy.service"
+}
+
+check "proxy health says which of missing, stopped, orphaned or silent it is" proxy_health_names_what_is_wrong
+check "a healthy proxy is left alone and any other is replaced under the lock" proxy_is_left_alone_when_healthy_and_replaced_otherwise
+check "the proxy is created in a scope of its own, and still created without systemd-run" proxy_is_started_in_a_scope_of_its_own_when_systemd_is_there
+check "six slots starting together create the proxy once" slots_starting_together_create_one_proxy
+check "proxy.sh runs the proxy in the foreground, waits for it and takes it down" proxy_service_entry_point_runs_in_the_foreground
+check "the heartbeat stops advertising when the proxy does not answer" heartbeat_stops_advertising_when_the_proxy_is_down
+check "the runner unit wants the proxy unit and the proxy unit restarts always" unit_files_tie_the_runners_to_a_proxy_service_of_its_own
 
 guard_finish || failed=1
 exit "$failed"
