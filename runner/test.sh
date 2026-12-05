@@ -159,6 +159,16 @@ shared_cache_across_repositories_is_refused() {
     grep -q 'pool default (o/a) and pool second (o/b) use the cache volume shared' <<<"$out"
 }
 
+no_proxy_includes_loopback() {
+  local flags
+  flags=$(bash -c "SOOTHFAST_RUNNER_CONFIG_DIR=$work/none; export SOOTHFAST_RUNNER_CONFIG_DIR; source $dir/lib.sh; load_pool default; sandbox_args pr") &&
+    grep -qx 'NO_PROXY=soothfast-runner-proxy,localhost,127.0.0.1,::1' <<<"$flags" &&
+    grep -qx 'no_proxy=soothfast-runner-proxy,localhost,127.0.0.1,::1' <<<"$flags" &&
+    flags=$(SOOTHFAST_RUNNER_NO_PROXY=a.example,b.example bash -c "SOOTHFAST_RUNNER_CONFIG_DIR=$work/none; export SOOTHFAST_RUNNER_CONFIG_DIR; source $dir/lib.sh; load_pool default; sandbox_args pr") &&
+    grep -qx 'NO_PROXY=soothfast-runner-proxy,localhost,127.0.0.1,::1,a.example,b.example' <<<"$flags"
+}
+
+check "the proxy bypass list has loopback and the extra hosts" no_proxy_includes_loopback
 check "api sends the token header and a body piped on stdin" api_sends_header_and_stdin_body
 check "heartbeat publishes each repository's own label sets" publishes_each_repository
 check "a failing repository does not stop the others and is named" failing_repository_is_named

@@ -113,6 +113,10 @@ for mode in "${modes[@]}"; do
     check "LAN address unreachable directly" box "$mode" "! curl -sS --noproxy '*' -m 5 -o /dev/null http://$lan"
     check "LAN address refused by the proxy" box "$mode" "[ \"\$(curl -s -o /dev/null -w '%{http_code}' -m 10 http://$lan)\" = 403 ]"
   fi
+  check "a listener on 127.0.0.1 is reachable with the proxy variables set" box "$mode" \
+    "python3 -m http.server 8765 --bind 127.0.0.1 >/dev/null 2>&1 & sleep 1; curl -fsS -o /dev/null http://127.0.0.1:8765/"
+  check "a listener is reachable as localhost" box "$mode" \
+    "python3 -m http.server 8766 --bind 127.0.0.1 >/dev/null 2>&1 & sleep 1; curl -fsS -o /dev/null http://localhost:8766/"
   check "loopback-resolving name refused by the proxy" box "$mode" "[ \"\$(curl -s -o /dev/null -w '%{http_code}' -m 10 http://localtest.me)\" = 403 ]"
 done
 
@@ -128,6 +132,7 @@ SOOTHFAST_RUNNER_CPUS=2
 SOOTHFAST_RUNNER_MEMORY=2g
 SOOTHFAST_RUNNER_PIDS=512
 SOOTHFAST_RUNNER_CPUSET_smoke=0-1
+SOOTHFAST_RUNNER_NO_PROXY=github.com,$gateway,${lan:-192.0.2.1}
 POOL
 cat >"$config/pools/twin.env" <<'POOL'
 SOOTHFAST_RUNNER_REPO=o/twin
@@ -202,6 +207,9 @@ launch_stubbed() {
   for mode in "${modes[@]}"; do
     echo "== small $mode"
     limits "$mode"
+    check "bypassed outside host has no direct route" box "$mode" "[ \"\$(curl -s -o /dev/null -w '%{http_code}' -m 5 https://github.com)\" = 000 ]"
+    check "bypassed gateway has no direct route" box "$mode" "[ \"\$(curl -s -o /dev/null -w '%{http_code}' -m 5 http://$gateway)\" = 000 ]"
+    check "bypassed LAN address has no direct route" box "$mode" "[ \"\$(curl -s -o /dev/null -w '%{http_code}' -m 5 http://${lan:-192.0.2.1})\" = 000 ]"
   done
   if grep -qw cpuset "/sys/fs/cgroup/user.slice/user-$UID.slice/user@$UID.service/cgroup.controllers" 2>/dev/null; then
     slot=smoke
