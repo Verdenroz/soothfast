@@ -22,11 +22,11 @@ RUN curl -fsSL -o /tmp/runner.tar.gz \
 
 RUN userdel -r ubuntu \
     && useradd -m -u 1000 -s /bin/bash runner \
-    && install -d -o runner -g runner /opt/runner/_work
+    && chown runner:runner /opt/runner \
+    && install -d -o runner -g runner /opt/runner/_diag
 
-COPY entrypoint.sh job-started.sh /opt/runner/
-RUN chmod 0755 /opt/runner/entrypoint.sh /opt/runner/job-started.sh
+COPY --chmod=0755 entrypoint.sh job-started.sh /usr/local/libexec/soothfast-runner/
 
 USER runner
 WORKDIR /opt/runner
-ENTRYPOINT ["/opt/runner/entrypoint.sh"]
+ENTRYPOINT ["/usr/local/libexec/soothfast-runner/entrypoint.sh"]

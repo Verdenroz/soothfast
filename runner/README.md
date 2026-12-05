@@ -97,9 +97,10 @@ container name, which is how names stay readable and unique per repository
 a repository, so the same labels can be used in every repository.
 
 Worked example: repositories `acme/api` and `acme/web` on a 32-thread, 60 GB host.
-The shared `env` holds the token file; each pool file names its repository and its
-own cache volume (a shared cache would let the trusted runs of one repository
-influence the other's jobs):
+The shared `env` holds the token file; each pool file names its repository. Each
+repository gets its own cache volume by default (`soothfast-cache-acme-api`,
+`soothfast-cache-acme-web`), because a shared cache would let the trusted runs of
+one repository influence the other's jobs:
 
 ```bash
 # ~/.config/soothfast-runner/env
@@ -109,10 +110,8 @@ SOOTHFAST_RUNNER_CPUS=8
 SOOTHFAST_RUNNER_MEMORY=13g
 # pools/api.env
 SOOTHFAST_RUNNER_REPO=acme/api
-SOOTHFAST_RUNNER_CACHE=soothfast-cache-api
 # pools/web.env
 SOOTHFAST_RUNNER_REPO=acme/web
-SOOTHFAST_RUNNER_CACHE=soothfast-cache-web
 ```
 
 Both pools keep the default labels, which is allowed across repositories. Enable
@@ -158,7 +157,7 @@ override the process environment, and a pool file overrides the shared one.
 | `SOOTHFAST_RUNNER_IO_WEIGHT` | unset | `--blkio-weight` (10 to 1000); the kernel applies it only on disks using the BFQ I/O scheduler |
 | `SOOTHFAST_RUNNER_TMP_SIZE` | `4g` | `/tmp` tmpfs size (counts against memory) |
 | `SOOTHFAST_RUNNER_DIAG_SIZE` | `256m` | Runner diagnostics tmpfs size (counts against memory) |
-| `SOOTHFAST_RUNNER_CACHE` | `soothfast-cache` | Podman volume mounted at `/cache`, exported to the job as `SOOTHFAST_LOCAL_CACHE` |
+| `SOOTHFAST_RUNNER_CACHE` | `soothfast-cache-<owner>-<repo>` (lowercase, other characters become `-`; `soothfast-cache` when no repository is set) | Podman volume mounted at `/cache`, exported to the job as `SOOTHFAST_LOCAL_CACHE`. Set it to keep an existing volume. Pools of different repositories must not share one: `launch.sh` refuses, naming both pools |
 | `SOOTHFAST_LOCAL_CACHE_KEEP` | unset | Passed to the job when set (generations the local cache keeps) |
 | `SOOTHFAST_RUNNER_NETWORK` | `soothfast-runner-net` | Internal Podman network the jobs attach to |
 | `SOOTHFAST_RUNNER_PROXY` | `soothfast-runner-proxy` | Proxy container name, also the proxy host jobs use |
@@ -174,8 +173,8 @@ host itself. For example, on a 32-thread, 60 GB machine, four slots at the defau
 8 CPUs and 13g use 32 threads and 52 GB; three slots leave 8 threads for the host.
 
 `/tmp` and the runner's diagnostics are tmpfs and count against the memory
-limit. The job's work directory and home are anonymous volumes on disk, removed
-with the container, and the cache is a named volume. None of them has a size
+limit. The runner directory (`/opt/runner`, where the job's work folder lives)
+and the home are anonymous volumes on disk, removed with the container, and the cache is a named volume. None of them has a size
 limit: Podman's volume `size` option needs project quotas on the storage
 filesystem (XFS), so it is not enforceable on most setups (it failed on btrfs).
 The limit is the host filesystem, so watch it, for example with
@@ -206,7 +205,7 @@ Deliberately fixed:
   reason.
 - The cache mounted read-only for `pr`, so a pull request cannot poison what
   default-branch runs trust.
-- The cache path `/cache`, the `runner` user and the `_work` folder: the image and
+- The cache path `/cache`, the `runner` user and the `_work` folder under `/opt/runner`: the image and
   the workflow side depend on them.
 - The `SOOTHFAST_RUNNERS` variable name and its format: the workflow reads them.
 - The proxy port (3128) and the allowed ports (80, 443), which live in `squid.conf`.
@@ -240,7 +239,7 @@ shutdown. Replace `/path/to/soothfast` with the checkout path and create the env
 
 - A job runs in a rootless container: `--rm --read-only`, all capabilities
   dropped, `no-new-privileges`, no host mounts, CPU, memory and pid limits.
-  Writable paths are tmpfs or per-container volumes. The only mount is the cache volume, read-only for
+  Writable paths are tmpfs or per-container volumes, and the entrypoint and hook live on the read-only root under `/usr/local/libexec/soothfast-runner`, so a job cannot rewrite them. The only mount is the cache volume, read-only for
   `pr` and read-write for `trusted`, so a pull request cannot poison the cache
   that default-branch runs trust.
 - There is no LAN access. Runner containers sit on an `--internal` Podman

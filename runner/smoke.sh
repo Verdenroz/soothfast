@@ -53,6 +53,8 @@ smoke_names() {
   CACHE_VOLUME=$smoke_cache
 }
 
+fake_jit=$(printf '{".runner":"e30=",".credentials":"e30=",".credentials_rsaparams":"e30="}' | base64 -w0)
+
 load_pool "$pool"
 smoke_names
 
@@ -93,8 +95,12 @@ for mode in "${modes[@]}"; do
   else
     check "cache is read-only" box "$mode" "! touch /cache/.smoke"
   fi
-  check "work and home are disk-backed and owned by the runner user" box "$mode" \
-    "for d in /opt/runner/_work /home/runner; do [ \"\$(stat -f -c %T \$d)\" != tmpfs ] && [ \"\$(stat -c %U \$d)\" = runner ] && touch \$d/.smoke && rm \$d/.smoke || exit 1; done"
+  check "runner directory and home are disk-backed and writable by the runner user" box "$mode" \
+    "for d in /opt/runner /home/runner; do [ \"\$(stat -f -c %T \$d)\" != tmpfs ] && [ \"\$(stat -c %U \$d)\" = runner ] && touch \$d/.smoke && rm \$d/.smoke || exit 1; done"
+  check "entrypoint and hook cannot be rewritten by the runner user" box "$mode" \
+    "for p in /usr/local/libexec/soothfast-runner /usr/local/libexec/soothfast-runner/entrypoint.sh /usr/local/libexec/soothfast-runner/job-started.sh; do [ ! -w \$p ] || exit 1; done"
+  check "the listener starts under the sandbox and does not hit a read-only filesystem" box "$mode" \
+    "out=\$(JITCONFIG=$fake_jit DEFAULT_BRANCH=master timeout 60 /usr/local/libexec/soothfast-runner/entrypoint.sh 2>&1 || true); [ -n \"\$out\" ] && ! grep -qi 'read-only file system' <<<\"\$out\""
   check "tmp is tmpfs" box "$mode" "[ \"\$(stat -f -c %T /tmp)\" = tmpfs ]"
   check "cache path is exported" box "$mode" "[ \"\$SOOTHFAST_LOCAL_CACHE\" = /cache ]"
   limits "$mode"
@@ -113,8 +119,9 @@ done
 config=$(mktemp -d)
 trap 'rm -rf -- "$config"' EXIT
 mkdir "$config/pools"
-cat >"$config/pools/small.env" <<'POOL'
+cat >"$config/pools/small.env" <<POOL
 SOOTHFAST_RUNNER_REPO=o/small
+SOOTHFAST_RUNNER_CACHE=$smoke_prefix-cache-small
 SOOTHFAST_RUNNER_LABELS_PR=self-hosted,smoke-small
 SOOTHFAST_RUNNER_LABELS_TRUSTED=self-hosted,smoke-small-trusted
 SOOTHFAST_RUNNER_CPUS=2
@@ -127,7 +134,9 @@ SOOTHFAST_RUNNER_REPO=o/twin
 SOOTHFAST_RUNNER_LABELS_PR=self-hosted,smoke-small
 SOOTHFAST_RUNNER_LABELS_TRUSTED=self-hosted,smoke-small-trusted
 POOL
-mkdir -p "$config/clash/pools"
+mkdir -p "$config/clash/pools" "$config/shared/pools"
+printf 'SOOTHFAST_RUNNER_REPO=o/x\nSOOTHFAST_RUNNER_CACHE=%s-cache-shared\n' "$smoke_prefix" >"$config/shared/pools/x.env"
+printf 'SOOTHFAST_RUNNER_REPO=o/y\nSOOTHFAST_RUNNER_CACHE=%s-cache-shared\n' "$smoke_prefix" >"$config/shared/pools/y.env"
 cat >"$config/clash/pools/clash.env" <<'POOL'
 SOOTHFAST_RUNNER_LABELS_PR=self-hosted,soothfast
 SOOTHFAST_RUNNER_LABELS_TRUSTED=self-hosted,clash-trusted
@@ -140,7 +149,7 @@ launch_dry() {
   env -i HOME="$HOME" PATH="$PATH" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$UID}" \
     SOOTHFAST_RUNNER_CONFIG_DIR="$dir" SOOTHFAST_RUNNER_IMAGE="$IMAGE" \
     SOOTHFAST_RUNNER_NETWORK="$smoke_network" SOOTHFAST_RUNNER_PROXY="$smoke_proxy" \
-    SOOTHFAST_RUNNER_CACHE="$smoke_cache" SOOTHFAST_RUNNER_PROXY_CONF="$shipped_conf" \
+    SOOTHFAST_RUNNER_PROXY_CONF="$shipped_conf" \
     "${launch_env[@]}" "$RUNNER_DIR/launch.sh" "$@" 2>&1
 }
 
@@ -168,6 +177,8 @@ launch_stubbed() {
   check "dry run registers a pool to its own repository" test "$(launch_dry "$config" 1 pr small | grep -c 'small-pr-1 in o/small, ')" = 1
   check "a pool of another repository may reuse the labels" test "$(launch_dry "$config" 1 pr twin | grep -c 'twin-pr-1 in o/twin, group 1, labels \["self-hosted","smoke-small"\]')" = 1
   check "a failed registration reports the API's message" test "$(launch_stubbed "$config" 1 pr small | grep -c 'GitHub API error for o/small: Validation Failed')" = 1
+  check "the cache volume defaults to one per repository" test "$(launch_dry "$config" 1 pr twin | grep -c 'cache soothfast-cache-o-twin$')" = 1
+  check "pools of different repositories sharing a cache volume are refused" test "$(launch_dry "$config/shared" 1 pr x | grep -c 'use the cache volume')" = 1
   check "two pools sharing labels are refused" test "$(launch_dry "$config/clash" 1 pr clash | grep -c 'share the labels')" = 1
   box_pool=small
   for mode in "${modes[@]}"; do
@@ -183,6 +194,9 @@ launch_stubbed() {
   exit "$failed"
 ) || failed=1
 
+for volume in "$smoke_prefix-cache-small" soothfast-cache-o-twin; do
+  podman volume rm "$volume" >/dev/null 2>&1 || true
+done
 podman rm -f "$PROXY" >/dev/null
 [ -z "$created_cache" ] || podman volume rm "$CACHE_VOLUME" >/dev/null
 [ -z "$created_net" ] || podman network rm "$NETWORK" >/dev/null

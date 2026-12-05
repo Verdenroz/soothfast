@@ -33,11 +33,12 @@ heartbeat_repo() {
     write() {
       local body
       body=$(jq -cn --arg name "$variable" --arg value "$1" '{name: $name, value: $value}') || return 1
-      api PATCH "/actions/variables/$variable" -H 'Content-Type: application/json' -d "$body" >/dev/null ||
+      api PATCH "/actions/variables/$variable" -H 'Content-Type: application/json' -d "$body" >/dev/null 2>&1 ||
         api POST /actions/variables -H 'Content-Type: application/json' -d "$body" >/dev/null
     }
     if [ "$mode" = stop ]; then
       write '{"t":0,"labels":[]}' || exit 1
+      echo "heartbeat: $repo $variable stopped"
       exit 0
     fi
     runners=$(api GET "/actions/runners?per_page=100") || exit 1
@@ -54,6 +55,7 @@ heartbeat_repo() {
       exit 1
     fi
     write "$(jq -cn --argjson t "$(date +%s)" --argjson labels "$labels" '{t: $t, labels: $labels}')" || exit 1
+    echo "heartbeat: $repo $variable $labels"
   )
 }
 

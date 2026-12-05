@@ -3,6 +3,6 @@
 # Inputs: JITCONFIG, RUNNER_POOL (pr|trusted), DEFAULT_BRANCH.
 set -euo pipefail
 
-# run.sh rewrites run-helper.sh in the runner directory, which is read-only
-export ACTIONS_RUNNER_HOOK_JOB_STARTED=/opt/runner/job-started.sh
+# The listener is started directly: run.sh rewrites run-helper.sh in the runner directory.
+export ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/libexec/soothfast-runner/job-started.sh
 exec ./bin/Runner.Listener run --jitconfig "$JITCONFIG"

@@ -43,6 +43,11 @@ if grep -qE -- '-X (POST|PATCH)' <<<"$*" && [ -z "$body" ]; then
   echo '{"message":"Problems parsing JSON"}'
   exit 22
 fi
+if [ -n "${PATCH_404:-}" ] && grep -q -- '-X PATCH' <<<"$*"; then
+  echo '{"message":"Not Found"}'
+  echo "curl: (22) The requested URL returned error: 404" >&2
+  exit 22
+fi
 repo=$(sed -E 's|.*/repos/([^/]+/[^/]+)/.*|\1|' <<<"$url")
 case $url in
   */generate-jitconfig) echo '{"encoded_jit_config":"abc"}' ;;
@@ -124,11 +129,44 @@ api_sends_header_and_stdin_body() {
     grep -q 'Problems parsing JSON' <<<"$out"
 }
 
+creates_a_missing_variable_quietly() {
+  local out
+  out=$(PATCH_404=1 heartbeat 2>&1) &&
+    ! grep -q 'curl:' <<<"$out" &&
+    grep -q '^heartbeat: o/a SOOTHFAST_RUNNERS \[\["self-hosted","soothfast-trusted"\]\]$' <<<"$out" &&
+    grep -q '^o/a SOOTHFAST_RUNNERS ' "$work/log"
+}
+
+cache_defaults_per_repository() {
+  SOOTHFAST_RUNNER_CONFIG_DIR=$work/cfg
+  export SOOTHFAST_RUNNER_CONFIG_DIR
+  [ "$(bash -c "source $dir/lib.sh; load_pool default; echo \$CACHE_VOLUME")" = soothfast-cache-o-a ] &&
+    [ "$(bash -c "source $dir/lib.sh; load_pool second; echo \$CACHE_VOLUME")" = soothfast-cache-o-b ] &&
+    [ "$(SOOTHFAST_RUNNER_CONFIG_DIR=$work/none SOOTHFAST_RUNNER_REPO=Acme/Web.App bash -c "source $dir/lib.sh; load_pool default; echo \$CACHE_VOLUME")" = soothfast-cache-acme-web.app ] &&
+    [ "$(SOOTHFAST_RUNNER_CONFIG_DIR=$work/none SOOTHFAST_RUNNER_REPO=a/b SOOTHFAST_RUNNER_CACHE=mine bash -c "source $dir/lib.sh; load_pool default; echo \$CACHE_VOLUME")" = mine ] &&
+    bash -c "source $dir/lib.sh; check_caches"
+}
+
+shared_cache_across_repositories_is_refused() {
+  local out
+  SOOTHFAST_RUNNER_CONFIG_DIR=$work/cfg
+  export SOOTHFAST_RUNNER_CONFIG_DIR
+  printf 'SOOTHFAST_RUNNER_CACHE=shared\n' >>"$work/cfg/pools/second.env"
+  printf 'SOOTHFAST_RUNNER_CACHE=shared\n' >>"$work/cfg/env"
+  # shellcheck source=runner/lib.sh
+  source "$dir/lib.sh" &&
+    ! out=$(check_caches 2>&1) &&
+    grep -q 'pool default (o/a) and pool second (o/b) use the cache volume shared' <<<"$out"
+}
+
 check "api sends the token header and a body piped on stdin" api_sends_header_and_stdin_body
 check "heartbeat publishes each repository's own label sets" publishes_each_repository
 check "a failing repository does not stop the others and is named" failing_repository_is_named
 check "a repository with no runner online is named and the others still publish" empty_repository_is_named
 check "stop writes the stop value to every repository" stop_writes_every_repository
+check "a missing variable is created without an error line" creates_a_missing_variable_quietly
+check "the cache volume defaults to one per repository" cache_defaults_per_repository
+check "pools of different repositories sharing a cache volume are refused" shared_cache_across_repositories_is_refused
 check "pools of different repositories may share labels" labels_across_repositories
 check "pools of one repository sharing labels are refused" labels_within_repository
 

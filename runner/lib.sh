@@ -39,7 +39,8 @@ load_pool() {
   # shellcheck disable=SC1090,SC1091
   [ ! -f "$dir/pools/$POOL.env" ] || source "$dir/pools/$POOL.env"
   set +a
-  CACHE_VOLUME=${SOOTHFAST_RUNNER_CACHE:-soothfast-cache}
+  REPO=${SOOTHFAST_RUNNER_REPO:-}
+  CACHE_VOLUME=${SOOTHFAST_RUNNER_CACHE:-soothfast-cache${REPO:+-$(printf '%s' "${REPO,,}" | tr -c 'a-z0-9_.' '-')}}
   NETWORK=${SOOTHFAST_RUNNER_NETWORK:-soothfast-runner-net}
   PROXY=${SOOTHFAST_RUNNER_PROXY:-soothfast-runner-proxy}
   PROXY_IMAGE=${SOOTHFAST_RUNNER_PROXY_IMAGE:-docker.io/ubuntu/squid@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029}
@@ -57,7 +58,6 @@ load_pool() {
   # shellcheck disable=SC2034 # read by launch.sh and heartbeat.sh
   NAME_PREFIX=${SOOTHFAST_RUNNER_NAME_PREFIX:-sf-$(hostname -s)}
   API_URL=${SOOTHFAST_RUNNER_API_URL:-https://api.github.com}
-  REPO=${SOOTHFAST_RUNNER_REPO:-}
 }
 
 # cpuset SLOT: the slot's cpuset, else the shared one, else nothing.
@@ -95,6 +95,17 @@ check_labels() {
     END { exit bad }'
 }
 
+# check_caches: fail when pools of different repositories use the same cache volume.
+check_caches() {
+  local pool
+  for pool in $(pool_names); do
+    ( load_pool "$pool"; [ -z "$REPO" ] || printf '%s\t%s\t%s\n' "$CACHE_VOLUME" "$REPO" "$pool" )
+  done | sort | awk -F'\t' '
+    $1 == prevvolume && $2 != prevrepo { printf "pool %s (%s) and pool %s (%s) use the cache volume %s; a cache must belong to one repository\n", prevpool, prevrepo, $3, $2, $1 > "/dev/stderr"; bad = 1 }
+    { prevvolume = $1; prevrepo = $2; prevpool = $3 }
+    END { exit bad }'
+}
+
 ensure_proxy() {
   (
     flock 9
@@ -129,7 +140,7 @@ sandbox_args() {
     ${SOOTHFAST_RUNNER_IO_WEIGHT:+--blkio-weight "$SOOTHFAST_RUNNER_IO_WEIGHT"} \
     --tmpfs /tmp:rw,exec,nosuid,size="$TMP_SIZE" \
     --mount type=volume,destination=/home/runner \
-    --mount type=volume,destination=/opt/runner/_work \
+    --mount type=volume,destination=/opt/runner \
     --mount type=tmpfs,destination=/opt/runner/_diag,tmpfs-size="$DIAG_SIZE",U=true \
     -v "$CACHE_VOLUME:/cache:$cache_mode" \
     -e SOOTHFAST_LOCAL_CACHE=/cache \
