@@ -23,9 +23,9 @@ RUN curl -fsSL -o /tmp/runner.tar.gz \
 RUN userdel -r ubuntu \
     && useradd -m -u 1000 -s /bin/bash runner \
     && chown runner:runner /opt/runner \
-    && install -d -o runner -g runner /opt/runner/_diag
+    && install -d -o runner -g runner /opt/runner/_diag /overlay /store
 
-COPY --chmod=0755 entrypoint.sh job-started.sh /usr/local/libexec/soothfast-runner/
+COPY --chmod=0755 entrypoint.sh job-started.sh prcache-helper.sh /usr/local/libexec/soothfast-runner/
 
 USER runner
 WORKDIR /opt/runner
