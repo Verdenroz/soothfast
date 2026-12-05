@@ -237,8 +237,98 @@ to read `soothfast.toml`, then runs a test job, a gate for the cargo
 workspace, one gate job per other project and a docs check when tracked
 markdown carries `<!-- soothfast:` markers. The plan job runs on the labels
 the caller passes as `runs_on` (written when `[runner]` sets them); every
-other job runs on the labels `[runner]` names. `init --check` compares the whole set,
+other job runs on the labels `[runner]` names, except the pooled classes below. `init --check` compares the whole set,
 so a flagless check after a flagged init is clean.
+
+`[runner]` can also send job classes to named self-hosted pools, each with its
+own labels, so classes can go to pools of different sizes. Every table and key:
+
+| Table | Key | Type | Default | What it does |
+|---|---|---|---|---|
+| `[runner]` | `labels` | non-empty list of strings | `["ubuntu-latest"]` | Runner labels of the light jobs, and of every class with no pool or whose pool is unavailable. |
+| `[runner]` | `image` | string pinned by digest | unset | The container a pooled class runs in when it falls back to `labels`; the default for every pool. It must be one reference without whitespace that ends in `@sha256:` and exactly 64 lowercase hex digits, and init rejects it otherwise. |
+| `[runner]` | `events` | list of `pull_request`, `push`, `workflow_dispatch`, `merge_group` | `["pull_request", "push"]` | The events that use a pool; any other event runs on `labels`. The default for every pool. |
+| `[runner]` | `heartbeat_ttl` | integer seconds, 60 to 3600 | `180` | How old a heartbeat may be before the class falls back. The default for every pool. |
+| `[runner.pools.NAME]` | `labels` | non-empty list of strings | required | The pool's runner labels. `NAME` is lowercase letters, digits and `-`. |
+| `[runner.pools.NAME]` | `trusted` | non-empty list of strings | `labels` | The labels for a push to the default branch only, so that run can use a more trusted pool. |
+| `[runner.pools.NAME]` | `image`, `events`, `heartbeat_ttl` | as in `[runner]` | the `[runner]` value | Overrides for this pool. |
+| `[runner.jobs]` | `bench`, `test`, `check`, `docs`, `site` | pool name | unset | The pool a class runs on. A class left out runs on `labels`. `bench` is the bench build and the gate shards, which move together; `check` is the check matrix and `docs` the docs check. |
+
+A class naming an undefined pool, an unknown class, a pool without `labels`,
+a bad pool name, a pool no class uses, an unknown `[runner.*]` table, a
+repeated table or key, and a bad value are config errors. The reader takes
+the plain forms only: write the pools and jobs as `[runner.pools.NAME]` and
+`[runner.jobs]` tables, not as dotted keys or inline tables, and write the
+class names unquoted. The `schedule` event is not selectable because none of
+the placed jobs run on it. One pool:
+
+```toml
+[runner.pools.big]
+labels = ["self-hosted", "big"]
+
+[runner.jobs]
+bench = "big"
+test = "big"
+```
+
+Two pools of different sizes, with a default image and a longer heartbeat for
+the small one:
+
+```toml
+[runner]
+image = "ghcr.io/o/runner@sha256:<64 hex digits>"
+
+[runner.pools.big]
+labels = ["self-hosted", "big"]
+trusted = ["self-hosted", "big-trusted"]
+
+[runner.pools.small]
+labels = ["self-hosted", "small"]
+heartbeat_ttl = 300
+
+[runner.jobs]
+bench = "big"
+test = "big"
+check = "small"
+docs = "small"
+```
+
+Some rules are fixed on purpose. A pull request from a fork never uses a
+pool, even when `pull_request` is listed, because its code is untrusted and a
+pool keeps state between runs. `merge_group` is the exception to rely on
+with care: a merge-queue run can carry an approved fork pull request's
+commits and has no head repository to test, so it uses a pool whenever
+`merge_group` is listed in `events`; leave it out unless the queue only takes
+reviewed changes. A `push` uses a pool only on the default branch, and only
+that push uses `trusted`; every other listed event uses `labels`. The regen
+job holds the bot's token, so it always runs on `labels`, in the image of the
+pool `bench` runs on. The 60 second tolerance for a heartbeat dated ahead of
+the runner's clock, the class names, the image digest rule and the
+`SOOTHFAST_RUNNERS` variable prefix are fixed too.
+
+A fork pull request also cannot choose its own runners: for one, the plan
+reads `[runner]`, the pools and the jobs from `soothfast.toml` at the base
+branch instead of the checkout, and uses `ubuntu-latest` with no pools, with a
+notice, when the base file cannot be read. This is defence in depth only. The
+workflow file itself still comes from the fork, so the enforcement that holds
+is the runner host's job hook and the repository's approval setting for fork
+workflows. Pull requests from the repository itself read the checkout.
+
+Each runner host writes its own repository variable, named `SOOTHFAST_RUNNERS`
+or `SOOTHFAST_RUNNERS_<SUFFIX>`, holding a heartbeat `{"t": <unix seconds>,
+"labels": [[...]]}`. When pools are set, the generated caller passes all the
+repository variables (`toJSON(vars)`) as the `runners` input. The plan prints
+each class's wanted labels, image and ttl as `placement_want`, and a script
+resolves them into the `placement` map the jobs read: a class uses its pool
+only while some `SOOTHFAST_RUNNERS*` heartbeat is within the class's ttl and
+advertises a label set holding every wanted label, else it falls back to
+`labels`. Variables with other names and malformed values are skipped.
+
+A heartbeat is checked when the plan runs, so "Re-run failed jobs" reuses the
+earlier placement, and jobs placed on a pool that has died since stay queued
+until GitHub times them out. Use "Re-run all jobs" instead, which plans again.
+The caller's `soothfast_ref` must be the same commit as the pinned workflow:
+an older commit of the same version lacks the picker script.
 
 Init warns about any other workflow in `.github/workflows` that calls
 soothfast, since its jobs run twice next to the generated ones. A plain init

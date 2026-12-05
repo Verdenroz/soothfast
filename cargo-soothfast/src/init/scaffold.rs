@@ -104,7 +104,7 @@ impl Scaffold {
             }
             Kind::Section => State::Differs,
             Kind::Bot if bot_enabled(text) => State::Current,
-            Kind::Runner if labels(text) == labels(&self.content) => State::Current,
+            Kind::Runner if runner(text) == runner(&self.content) => State::Current,
             Kind::TestCi if test_ci(text) == test_ci(&self.content) => State::Current,
             Kind::Docs if docs(text) == docs(&self.content) => State::Current,
             Kind::Runner | Kind::TestCi | Kind::Docs | Kind::Bot => State::Differs,
@@ -208,8 +208,12 @@ pub(super) fn path_diff(scaffolds: &[&Scaffold], current: &str) -> String {
     format!("--- {path} (current)\n+++ {path} ({by} would write)\n{hunks}")
 }
 
-fn labels(text: &str) -> Result<Option<Vec<String>>, String> {
-    Ci::parse(text).map(|ci| ci.labels)
+fn runner(text: &str) -> Result<Ci, String> {
+    Ci::parse(text).map(|ci| Ci {
+        test: None,
+        docs: None,
+        ..ci
+    })
 }
 
 fn test_ci(text: &str) -> Result<bool, String> {
@@ -255,7 +259,14 @@ fn without_tables(text: &str, names: &[&str]) -> String {
     let mut kept = String::new();
     for line in text.split_inclusive('\n') {
         if line.trim_start().starts_with('[') {
-            skipping = ecosystem::table_name(line).is_some_and(|name| names.contains(&name));
+            skipping = ecosystem::table_name(line).is_some_and(|name| {
+                names.iter().any(|n| {
+                    name == *n
+                        || name
+                            .strip_prefix(n)
+                            .is_some_and(|rest| rest.starts_with('.'))
+                })
+            });
         }
         if !skipping {
             kept.push_str(line);
@@ -307,7 +318,7 @@ pub(super) fn scaffold(ws: &Workspace) -> Vec<Scaffold> {
             content: ecosystem::section(&ws.projects),
         });
     }
-    if ws.ci.labels.is_some() {
+    if ws.ci.has_runner() {
         files.push(Scaffold {
             path: "soothfast.toml".into(),
             kind: Kind::Runner,
@@ -455,5 +466,23 @@ mod tests {
         assert_eq!(diff.matches("--- soothfast.toml").count(), 1);
         assert!(diff.contains("+[runner]") && diff.contains("+[[project]]"));
         assert!(diff.contains("+labels = [\"big\"]") && diff.contains("+dir = \".\""));
+    }
+
+    #[test]
+    fn a_runner_rewrite_replaces_the_pool_and_job_tables_too() {
+        let pools = "[runner]\nlabels = [\"a\"]\n\n[runner.pools.big]\nlabels = [\"x\"]\n\n[runner.jobs]\nbench = \"big\"\n";
+        let ws = Workspace {
+            ci: Ci::parse(pools).unwrap(),
+            ..ws(&["a"], None)
+        };
+        let files = scaffold(&ws);
+        let runner = files.iter().find(|f| f.kind == Kind::Runner).unwrap();
+        let held = "[gate]\nwalltime = \"hard\"\n\n[runner.pools.old]\nlabels = [\"y\"]\n\n[runner.jobs]\ntest = \"old\"\n\n[site]\nname = \"s\"\n";
+        assert_eq!(runner.state(Some(held)), State::Differs);
+        let text = runner.updated(held);
+        assert!(
+            !text.contains("old") && text.contains("[site]") && text.contains("[runner.pools.big]")
+        );
+        assert_eq!(runner.state(Some(&text)), State::Current);
     }
 }

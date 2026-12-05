@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::ci::checks::{self, Check};
 use crate::ci::env::{CiEnv, Flags};
 use crate::config::Config;
-use crate::init::ci::Ci;
+use crate::init::ci::{CLASSES, Ci, Pool};
 use crate::init::ecosystem::{Project, Suite, slug};
 use crate::init::{self, RustPlan};
 use crate::landing::{self, PullRequest};
@@ -37,6 +37,7 @@ struct Args {
     /// Run only the first shard, which records every item for the others.
     first_shard_only: bool,
     pr: PullRequest,
+    trigger: Trigger,
     /// The revision of the soothfast checkout the jobs run.
     rev: String,
     /// An identifier of the stable channel the jobs install.
@@ -45,6 +46,41 @@ struct Args {
     lanes: Option<PathBuf>,
     /// Where to write the baselines of the gates a run carries for the docs job.
     baselines: Option<PathBuf>,
+}
+
+/// The event that started the run.
+#[derive(Default, Clone)]
+struct Trigger {
+    /// `github.event_name`.
+    event: Option<String>,
+    /// Whether the ref is the repository's default branch.
+    default_branch: bool,
+    /// Whether a pull request's head is in the repository it targets.
+    own_repo: bool,
+}
+
+impl Trigger {
+    /// Whether this is a pull request from outside the repository, whose
+    /// checkout is not trusted to say where its jobs run.
+    fn is_fork_pr(&self) -> bool {
+        self.event.as_deref() == Some("pull_request") && !self.own_repo
+    }
+
+    /// The labels a job on `pool` tries: none for an event the pool leaves
+    /// out, a fork pull request or a push off the default branch; `trusted`
+    /// for a default-branch push; else `labels`.
+    fn want(&self, ci: &Ci, pool: &Pool) -> Option<Vec<String>> {
+        let event = self.event.as_deref()?;
+        if !ci.pool_event(pool, event) {
+            return None;
+        }
+        match event {
+            "pull_request" if !self.own_repo => None,
+            "push" if !self.default_branch => None,
+            "push" => Some(pool.trusted.as_ref().unwrap_or(&pool.labels).clone()),
+            _ => Some(pool.labels.clone()),
+        }
+    }
 }
 
 fn parse_args(args: &[String]) -> Result<Args, String> {
@@ -93,6 +129,8 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
             "--head-repo" => out.pr.head_repo = given(value),
             "--repo" => out.pr.repo = given(value),
             "--verified-commits" => out.pr.verified_commits = value == "true",
+            "--event" => out.trigger.event = given(value),
+            "--default-branch" => out.trigger.default_branch = value == "true",
             "--java" => out.pins.java = Some(value),
             "--node" => out.pins.node = Some(value),
             other => return Err(format!("unknown plan arg {other:?}")),
@@ -121,6 +159,7 @@ pub fn run(args: &[String]) -> i32 {
         args.shards,
         args.first_shard_only,
         &args.pr,
+        &args.trigger,
         CiEnv::from_process(&Flags::default()).bot_regenerates(),
     ) {
         Ok(plan) => plan,
@@ -159,6 +198,7 @@ struct Plan {
     rust: Option<RustPlan>,
     projects: Vec<Project>,
     ci: Ci,
+    trigger: Trigger,
     docs: bool,
     /// Whether `docs check` builds rustdoc, so needs a nightly at all.
     docs_binds_rust: bool,
@@ -212,6 +252,7 @@ fn build(
     shards: u64,
     first_shard_only: bool,
     pr: &PullRequest,
+    trigger: &Trigger,
     capture_regenerated: bool,
 ) -> Result<Plan, String> {
     let mut rust = root
@@ -239,7 +280,14 @@ fn build(
         Some(base) => changed_since(root, Some(base)).map_err(|e| e.to_string())?,
         None => None,
     };
-    let ci = init::ci(root)?;
+    let trigger = Trigger {
+        own_repo: pr.head_repo.is_some() && pr.head_repo == pr.repo,
+        ..trigger.clone()
+    };
+    let mut ci = init::ci(root)?;
+    if trigger.is_fork_pr() {
+        ci = base_runner(root, base, ci);
+    }
     let config = Config::load(root)?;
     let mut skip = config.ci()?;
     // Regeneration runs in the gate job, which needs a package to gate.
@@ -270,6 +318,7 @@ fn build(
         rust,
         projects,
         ci,
+        trigger,
         docs,
         docs_binds_rust,
         suites,
@@ -294,6 +343,30 @@ fn build(
     plan.check_names()?;
     plan.reused = plan.stored_passes(root)?;
     Ok(plan)
+}
+
+/// `ci` with the `[runner]` settings, pools and jobs a fork pull request's
+/// checkout names replaced by the base branch's, so the fork cannot pick its
+/// own runners. Settings the base cannot supply fall back to the defaults.
+fn base_runner(root: &Path, base: Option<&str>, ci: Ci) -> Ci {
+    let from_base = base
+        .and_then(|b| invoke::git_in(root, &["show", &format!("{b}:soothfast.toml")]).ok())
+        .and_then(|text| Ci::parse(&text).ok());
+    if from_base.is_none() {
+        eprintln!(
+            "plan: could not read soothfast.toml at the base; a fork pull request runs on ubuntu-latest"
+        );
+    }
+    let trusted = from_base.unwrap_or_default();
+    Ci {
+        labels: trusted.labels,
+        image: trusted.image,
+        events: trusted.events,
+        heartbeat_ttl: trusted.heartbeat_ttl,
+        pools: trusted.pools,
+        jobs: trusted.jobs,
+        ..ci
+    }
 }
 
 /// Whether `docs check` would build rustdoc JSON for the `[docs] package`s.
@@ -570,6 +643,30 @@ impl Plan {
         json!({ "include": legs })
     }
 
+    /// What each job class asks of the picker, from the pool it runs on: the
+    /// labels to try, none when it stays hosted, the image for the hosted
+    /// fallback and the heartbeat ttl. `regen` holds the image of the pool
+    /// `bench` runs on, which it reads the bench jobs' output in.
+    fn placement_want(&self) -> Value {
+        let entry = |class: &str| match self.ci.pool_for(class) {
+            Some(pool) => json!({
+                "want": self.trigger.want(&self.ci, pool),
+                "image": self.ci.pool_image(pool).unwrap_or(""),
+                "ttl": self.ci.pool_ttl(pool),
+            }),
+            None => json!({ "want": null, "image": "", "ttl": self.ci.default_ttl() }),
+        };
+        let mut map: serde_json::Map<String, Value> = CLASSES
+            .iter()
+            .map(|class| (class.to_string(), entry(class)))
+            .collect();
+        map.insert(
+            "regen".into(),
+            json!({ "want": null, "image": map["bench"]["image"], "ttl": map["bench"]["ttl"] }),
+        );
+        Value::Object(map)
+    }
+
     /// `key=value` lines for `$GITHUB_OUTPUT`. The matrix holds only the
     /// non-Rust projects: the cargo workspace gates through its own job.
     fn outputs(&self) -> String {
@@ -581,7 +678,7 @@ impl Plan {
         let packages = self.packages().join(" ");
         let tests = self.test_matrix();
         format!(
-            "matrix={}\nprojects={}\nrust={}\ntest={}\npackages={packages}\ndocs={}\ndocs_package={docs_package}\ndocs_binds_rust={}\ntest_matrix={}\ntest_projects={}\ntest_all={}\ntest_expect={}\nshards={}\nruns_on={}\nlanding={}\nchecks={}\nchecks_any={}\nchecks_docs={}\nchecks_docs_any={}\nchecks_expect={}\nsite_in_docs={}\nsite_job={}\nsite_deploy={}\ntrend_url={}\n",
+            "matrix={}\nprojects={}\nrust={}\ntest={}\npackages={packages}\ndocs={}\ndocs_package={docs_package}\ndocs_binds_rust={}\ntest_matrix={}\ntest_projects={}\ntest_all={}\ntest_expect={}\nshards={}\nruns_on={}\nplacement_want={}\nlanding={}\nchecks={}\nchecks_any={}\nchecks_docs={}\nchecks_docs_any={}\nchecks_expect={}\nsite_in_docs={}\nsite_job={}\nsite_deploy={}\ntrend_url={}\n",
             self.matrix(false),
             !self.matrix(false)["include"]
                 .as_array()
@@ -596,6 +693,7 @@ impl Plan {
             self.test_expect(),
             self.shard_legs(),
             self.ci.runs_on_json(),
+            self.placement_want(),
             self.landing,
             self.check_matrix(self.matrix_checks()),
             self.matrix_checks().next().is_some(),
@@ -678,6 +776,7 @@ pub(in crate::plan) mod tests {
             }),
             projects,
             ci: Ci::default(),
+            trigger: Trigger::default(),
             docs: false,
             docs_binds_rust: false,
             suites: Vec::new(),
@@ -902,6 +1001,234 @@ pub(in crate::plan) mod tests {
             out.contains("runs_on=[\"self-hosted\",\"linux\"]\n"),
             "{out}"
         );
+    }
+
+    const IMAGE: &str =
+        "ghcr.io/o/runner@sha256:0000000000000000000000000000000000000000000000000000000000000000";
+    const SMALL_IMAGE: &str =
+        "ghcr.io/o/small@sha256:1111111111111111111111111111111111111111111111111111111111111111";
+
+    fn ci_of(text: &str) -> Ci {
+        Ci::parse(&format!("[runner]\nimage = \"{IMAGE}\"\n{text}")).unwrap()
+    }
+
+    /// One pool, `big`, for the bench and test classes.
+    fn one_pool() -> Ci {
+        ci_of(
+            "[runner.pools.big]\nlabels = [\"self-hosted\", \"big\"]\ntrusted = [\"self-hosted\", \"big-trusted\"]\n\n[runner.jobs]\nbench = \"big\"\ntest = \"big\"\n",
+        )
+    }
+
+    /// `big` for bench and test, `small` for docs.
+    fn two_pools() -> Ci {
+        ci_of(&format!(
+            "[runner.pools.big]\nlabels = [\"self-hosted\", \"big\"]\ntrusted = [\"self-hosted\", \"big-trusted\"]\n\n[runner.pools.small]\nlabels = [\"self-hosted\", \"small\"]\nimage = \"{SMALL_IMAGE}\"\nheartbeat_ttl = 90\n\n[runner.jobs]\nbench = \"big\"\ntest = \"big\"\ndocs = \"small\"\n"
+        ))
+    }
+
+    fn trigger(event: &str, default_branch: bool, own_repo: bool) -> Trigger {
+        Trigger {
+            event: Some(event.into()),
+            default_branch,
+            own_repo,
+        }
+    }
+
+    fn want_of(t: &Trigger, ci: &Ci, class: &str) -> Option<Vec<String>> {
+        t.want(ci, ci.pool_for(class)?)
+    }
+
+    #[test]
+    fn pools_serve_the_repos_own_changes_and_default_branch_pushes() {
+        let ci = one_pool();
+        let own = trigger("pull_request", false, true);
+        assert_eq!(want_of(&own, &ci, "bench").unwrap(), ["self-hosted", "big"]);
+        let fork = trigger("pull_request", false, false);
+        assert!(want_of(&fork, &ci, "bench").is_none());
+        let push = trigger("push", true, false);
+        assert_eq!(
+            want_of(&push, &ci, "bench").unwrap(),
+            ["self-hosted", "big-trusted"]
+        );
+        assert!(want_of(&trigger("push", false, false), &ci, "bench").is_none());
+        assert!(want_of(&Trigger::default(), &ci, "bench").is_none());
+        assert!(want_of(&own, &ci, "site").is_none());
+        let no_trusted =
+            ci_of("[runner.pools.p]\nlabels = [\"h\"]\n[runner.jobs]\nbench = \"p\"\n");
+        assert_eq!(want_of(&push, &no_trusted, "bench").unwrap(), ["h"]);
+    }
+
+    #[test]
+    fn events_choose_which_events_use_a_pool() {
+        let jobs = "[runner.jobs]\nbench = \"p\"\n";
+        let with = |events: &str| {
+            ci_of(&format!(
+                "events = {events}\n[runner.pools.p]\nlabels = [\"h\"]\n{jobs}"
+            ))
+        };
+        let dispatch = trigger("workflow_dispatch", false, false);
+        assert!(want_of(&dispatch, &one_pool(), "bench").is_none());
+        let allowed = with("[\"workflow_dispatch\", \"merge_group\"]");
+        for event in ["workflow_dispatch", "merge_group"] {
+            let t = trigger(event, false, false);
+            assert_eq!(want_of(&t, &allowed, "bench").unwrap(), ["h"], "{event}");
+        }
+        assert!(want_of(&trigger("pull_request", false, true), &allowed, "bench").is_none());
+        assert!(want_of(&trigger("push", true, false), &allowed, "bench").is_none());
+        let listed = with("[\"pull_request\", \"push\"]");
+        assert!(want_of(&trigger("pull_request", false, false), &listed, "bench").is_none());
+        assert!(want_of(&trigger("push", false, false), &listed, "bench").is_none());
+        let own = trigger("pull_request", false, true);
+        assert!(want_of(&own, &with("[\"push\"]"), "bench").is_none());
+    }
+
+    #[test]
+    fn a_pool_overrides_the_events_of_the_runner_table() {
+        let ci = ci_of(
+            "events = [\"push\"]\n[runner.pools.p]\nlabels = [\"h\"]\nevents = [\"pull_request\"]\n[runner.jobs]\nbench = \"p\"\n",
+        );
+        assert!(want_of(&trigger("pull_request", false, true), &ci, "bench").is_some());
+        assert!(want_of(&trigger("push", true, false), &ci, "bench").is_none());
+    }
+
+    fn placement(p: &Plan) -> Value {
+        let out = p.outputs();
+        let line = out
+            .lines()
+            .find_map(|l| l.strip_prefix("placement_want="))
+            .unwrap();
+        serde_json::from_str(line).unwrap()
+    }
+
+    #[test]
+    fn one_pool_places_its_classes_and_leaves_the_rest_hosted() {
+        let mut p = plan(Some(&["a"]), vec![]);
+        p.ci = one_pool();
+        p.trigger = trigger("pull_request", false, true);
+        let map = placement(&p);
+        for class in ["bench", "test"] {
+            let entry = json!({ "want": ["self-hosted", "big"], "image": IMAGE, "ttl": 180 });
+            assert_eq!(map[class], entry, "{class}");
+        }
+        for class in ["check", "docs", "site"] {
+            let hosted = json!({ "want": null, "image": "", "ttl": 180 });
+            assert_eq!(map[class], hosted, "{class}");
+        }
+        assert_eq!(
+            map["regen"],
+            json!({ "want": null, "image": IMAGE, "ttl": 180 })
+        );
+        assert!(p.outputs().contains("runs_on=\"ubuntu-latest\"\n"));
+    }
+
+    #[test]
+    fn two_pools_split_the_classes_with_their_own_image_and_ttl() {
+        let mut p = plan(Some(&["a"]), vec![]);
+        p.ci = two_pools();
+        p.trigger = trigger("pull_request", false, true);
+        let map = placement(&p);
+        assert_eq!(map["bench"]["want"], json!(["self-hosted", "big"]));
+        assert_eq!(map["test"]["want"], json!(["self-hosted", "big"]));
+        assert_eq!(
+            map["docs"],
+            json!({ "want": ["self-hosted", "small"], "image": SMALL_IMAGE, "ttl": 90 })
+        );
+        assert_eq!(map["bench"]["image"], IMAGE);
+        assert_eq!(map["regen"]["image"], IMAGE);
+        p.ci.jobs.remove("bench");
+        assert_eq!(placement(&p)["regen"]["image"], "");
+    }
+
+    #[test]
+    fn a_hosted_event_keeps_the_images_and_drops_every_want() {
+        let mut p = plan(Some(&["a"]), vec![]);
+        p.ci = two_pools();
+        for t in [
+            Trigger::default(),
+            trigger("pull_request", false, false),
+            trigger("push", false, false),
+            trigger("workflow_dispatch", false, false),
+            trigger("schedule", false, false),
+        ] {
+            p.trigger = t;
+            let map = placement(&p);
+            for class in ["bench", "test", "docs"] {
+                assert!(map[class]["want"].is_null(), "{class}");
+            }
+            assert_eq!(map["bench"]["image"], IMAGE);
+            assert_eq!(map["docs"]["image"], SMALL_IMAGE);
+        }
+    }
+
+    #[test]
+    fn without_pools_no_class_is_placed() {
+        let mut p = plan(Some(&["a"]), vec![]);
+        p.ci = ci_of("heartbeat_ttl = 90\n");
+        p.trigger = trigger("push", true, false);
+        let map = placement(&p);
+        for class in CLASSES {
+            assert_eq!(
+                map[class],
+                json!({ "want": null, "image": "", "ttl": 90 }),
+                "{class}"
+            );
+        }
+    }
+
+    fn base_repo(tag: &str, toml: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("soothfast-base-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            let mut all = vec!["-c", "user.name=t", "-c", "user.email=t@t"];
+            all.extend(args);
+            invoke::git_in(&dir, &all).unwrap()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::write(dir.join("soothfast.toml"), toml).unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "base"]);
+        dir
+    }
+
+    #[test]
+    fn a_fork_takes_its_runner_settings_from_the_base() {
+        let base = "[runner]\nlabels = [\"ubuntu-24.04\"]\n";
+        let root = base_repo("fork", base);
+        let fork = "[runner]\nlabels = [\"self-hosted\", \"mine\"]\n\n[runner.pools.p]\nlabels = [\"self-hosted\", \"mine\"]\n\n[runner.jobs]\nbench = \"p\"\n\n[test]\nci = false\n";
+        let checkout = Ci::parse(fork).unwrap();
+        let ci = base_runner(&root, Some("main"), checkout.clone());
+        assert_eq!(ci.runs_on_json(), "\"ubuntu-24.04\"");
+        assert!(ci.pools.is_empty() && ci.jobs.is_empty());
+        assert!(
+            !ci.runs_test(),
+            "settings outside [runner] stay the checkout's"
+        );
+        let unreadable = base_runner(&root, Some("nope"), checkout.clone());
+        assert_eq!(unreadable.runs_on_json(), "\"ubuntu-latest\"");
+        assert!(unreadable.pools.is_empty());
+        let none = base_runner(&root, None, checkout);
+        assert_eq!(none.runs_on_json(), "\"ubuntu-latest\"");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn only_a_pull_request_from_outside_is_a_fork() {
+        assert!(trigger("pull_request", false, false).is_fork_pr());
+        assert!(!trigger("pull_request", false, true).is_fork_pr());
+        assert!(!trigger("push", true, false).is_fork_pr());
+        assert!(!Trigger::default().is_fork_pr());
+    }
+
+    #[test]
+    fn the_trigger_flags_are_parsed() {
+        let argv = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let args = parse_args(&argv(&["--event", "push", "--default-branch", "true"])).unwrap();
+        assert_eq!(args.trigger.event.as_deref(), Some("push"));
+        assert!(args.trigger.default_branch);
+        let none = parse_args(&argv(&["--event", "", "--default-branch", ""])).unwrap();
+        assert!(none.trigger.event.is_none() && !none.trigger.default_branch);
+        assert!(!args.trigger.own_repo);
     }
 
     fn testable(ecosystem: Ecosystem, dir: &str, watch: &[&str]) -> Project {

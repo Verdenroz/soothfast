@@ -121,6 +121,10 @@ fn caller_job(ws: &Workspace) -> String {
                 .map(|_| format!("'{}'", ws.ci.runs_on_json())),
         ),
         (
+            "runners",
+            (!ws.ci.pools.is_empty()).then(|| "${{ toJSON(vars) }}".to_string()),
+        ),
+        (
             "java",
             (ws.java != "21").then(|| format!("\"{}\"", ws.java)),
         ),
@@ -414,5 +418,39 @@ mod tests {
         assert!(text.contains("run.yml@"), "{text}");
         assert!(text.contains("      runs_on: '[\"self-hosted\",\"linux\"]'\n"));
         assert!(!text.contains("\n  test:\n") && !text.contains("@@"));
+    }
+
+    #[test]
+    fn runners_is_passed_only_when_pools_are_set() {
+        let heavy = Workspace {
+            ci: Ci::parse(
+                "[runner.pools.big]\nlabels = [\"self-hosted\"]\n[runner.jobs]\ntest = \"big\"\n",
+            )
+            .unwrap(),
+            ..ws(&["a"], None)
+        };
+        let text = workflow(&heavy);
+        assert!(text.contains("run.yml@"), "{text}");
+        assert!(text.contains("      runners: ${{ toJSON(vars) }}\n"));
+        assert!(!text.contains("runs_on"), "{text}");
+        let light = Workspace {
+            ci: Ci::parse("[runner]\nlabels = [\"self-hosted\"]\n").unwrap(),
+            ..ws(&["a"], None)
+        };
+        assert!(!workflow(&light).contains("runners"));
+    }
+
+    #[test]
+    fn a_runner_key_other_than_labels_or_pools_keeps_the_inline_workflow() {
+        let w = Workspace {
+            ci: Ci::parse("[runner]\nheartbeat_ttl = 90\nevents = [\"push\"]\n").unwrap(),
+            ..ws(&["a"], None)
+        };
+        let text = workflow(&w);
+        assert!(
+            !text.contains("run.yml@") && !text.contains("runners"),
+            "{text}"
+        );
+        assert!(w.inline());
     }
 }
