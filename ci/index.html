@@ -1132,7 +1132,13 @@ the root <code>Cargo.toml</code>, <code>soothfast.toml</code>, the toolchain and
 workflows and actions it uses. A change to a dependency alone leaves the
 package out of the gate: no bench build, no measurement, and the verdict shows
 it as <code>nothing-to-compare</code> with the reason. The default, <code>&quot;closure&quot;</code>, gates a
-change anywhere in the dependency closure.</p>
+change anywhere in the dependency closure. Paths named by <code>ignore</code> under
+<code>[gate]</code> or <code>[package.NAME.gate]</code> do not count as the package's own files,
+with the same exceptions as the merge-base decision (build-wide files, <code>[ci]
+inputs</code> and <code>[test] inputs</code>, the calling workflow and what it uses, and a file
+the package's stored build read); see
+<a href="../gating/">gating</a>. A wrong entry leaves the package out of a gate its change
+affects.</p>
 <figure class="code"><figcaption class="code-bar"><span class="code-lang">toml · ignore</span><button class="code-copy" type="button" data-copy>Copy</button></figcaption><pre><code><span class="tok-kw">[package.server.gate]</span>
 <span class="tok-ty">pull_requests </span>=<span class="tok-str"> &quot;own&quot;</span></code></pre></figure>
 <p>The setting applies to pull requests only. A default-branch push gates every
