@@ -23,17 +23,21 @@ external contributors".
 - Linux with rootless Podman (cgroup v2 with the systemd manager, overlay
   storage), `curl`, `jq`, `flock` and `systemd --user` for the example units.
 - `x86_64`: the pinned Actions runner tarball is the linux-x64 build.
-- A fine-grained personal access token for the repository with
-  **Administration: read and write** (to mint just-in-time runner configs) and
-  **Variables: read and write** (for the heartbeat). Store it in a file with
-  mode `0600`; scripts read the path from `SOOTHFAST_RUNNER_TOKEN_FILE`. It is
-  never passed to a container.
+- A fine-grained personal access token limited to the selected repositories
+  that use these runners, with **Administration: read and write** (to mint
+  just-in-time runner configs) and **Variables: read and write** (for the
+  heartbeat). Administration is a powerful permission: it can change the
+  repository's settings and runners, which is why the token stays on the host
+  in a file with mode `0600` (scripts read the path from
+  `SOOTHFAST_RUNNER_TOKEN_FILE`), is never passed into a container, and should
+  not cover repositories that do not use the runners.
 
 ## Build and check
 
 ```bash
 podman build -t soothfast-runner:dev runner/
 runner/smoke.sh soothfast-runner:dev          # both modes; or add pr / trusted, then a pool name
+# it uses its own network, proxy and cache volume (soothfast-smoke-*), so it can run next to live runners
 ```
 
 `smoke.sh` runs the image with the same flags as `launch.sh` and checks the
@@ -82,6 +86,48 @@ systemctl --user enable --now soothfast-runner@big-pr-1 \
   soothfast-runner@default-pr-1 soothfast-runner@default-pr-2
 ```
 
+## Serving several repositories
+
+Runners register per repository, so each pool belongs to one repository: set
+`SOOTHFAST_RUNNER_REPO` in the pool file (the shared `env` gives the default).
+One checkout, one config directory and one set of units serve all of them.
+Pool names must be unique on the host: they are part of every runner and
+container name, which is how names stay readable and unique per repository
+(`sf-<host>-<pool>-<mode>-<slot>-<random>`). Label sets only have to differ within
+a repository, so the same labels can be used in every repository.
+
+Worked example: repositories `acme/api` and `acme/web` on a 32-thread, 60 GB host.
+The shared `env` holds the token file; each pool file names its repository. Each
+repository gets its own cache volume by default (`soothfast-cache-acme-api`,
+`soothfast-cache-acme-web`), because a shared cache would let the trusted runs of
+one repository influence the other's jobs:
+
+```bash
+# ~/.config/soothfast-runner/env
+SOOTHFAST_RUNNER_TOKEN_FILE=/home/you/.config/soothfast-runner/token
+SOOTHFAST_RUNNER_IMAGE=ghcr.io/acme/soothfast-runner:1.2.3
+SOOTHFAST_RUNNER_CPUS=8
+SOOTHFAST_RUNNER_MEMORY=13g
+# pools/api.env
+SOOTHFAST_RUNNER_REPO=acme/api
+# pools/web.env
+SOOTHFAST_RUNNER_REPO=acme/web
+```
+
+Both pools keep the default labels, which is allowed across repositories. Enable
+one instance per slot, then the heartbeat timer, which publishes one variable per
+repository:
+
+```bash
+systemctl --user enable --now soothfast-runner@api-pr-1 soothfast-runner@api-trusted-1 \
+  soothfast-runner@web-pr-1 soothfast-runner@web-trusted-1 soothfast-heartbeat.timer
+```
+
+Four slots at 8 CPUs and 13g use 32 threads and 52 GB, so every repository's
+slots count against the same host: size the total, not each repository.
+`SOOTHFAST_RUNNER_HEARTBEAT_VAR` (and the name prefix) only has to differ between
+hosts serving the same repository.
+
 ## Settings
 
 `launch.sh`, `heartbeat.sh` and `smoke.sh` read one optional env file,
@@ -92,13 +138,13 @@ override the process environment, and a pool file overrides the shared one.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `SOOTHFAST_RUNNER_TOKEN_FILE` | none, required | File holding the token; never passed to a container |
-| `SOOTHFAST_RUNNER_REPO` | none, required by `launch.sh` and `heartbeat.sh` | `owner/repo` the runners register to; repository level is the only supported scope, organisation-level runners are not supported yet |
+| `SOOTHFAST_RUNNER_TOKEN_FILE` | none, required | File holding the token; never passed to a container. One file can serve every repository; a pool file may point at another |
+| `SOOTHFAST_RUNNER_REPO` | none, required by `launch.sh` and `heartbeat.sh` | `owner/repo` the pool's runners register to; set it in the shared `env` for the default, or per pool in a pool file to serve several repositories. Repository level is the only supported scope, organisation-level runners are not supported yet |
 | `SOOTHFAST_RUNNER_API_URL` | `https://api.github.com` | API base, for GitHub Enterprise Server |
 | `SOOTHFAST_RUNNER_GROUP_ID` | `1` | Runner group the JIT runners join |
 | `SOOTHFAST_RUNNER_LABELS_PR` | `self-hosted,soothfast` | Comma-separated labels of the pool's `pr` runners; registered and advertised by the heartbeat. Match the workflow's `heavy` labels for that pool |
 | `SOOTHFAST_RUNNER_LABELS_TRUSTED` | `self-hosted,soothfast-trusted` | Same for the pool's `trusted` runners. Every pool and mode on a host needs a label set no other one uses; `launch.sh` refuses to start otherwise |
-| `SOOTHFAST_RUNNER_NAME_PREFIX` | `sf-<short hostname>` | Runner names are `<prefix>-<pool>-<mode>-<slot>-<random>`; the heartbeat counts runners with this prefix as this host's. Per-host identity: two hosts serving one repository must set different values |
+| `SOOTHFAST_RUNNER_NAME_PREFIX` | `sf-<short hostname>` | Runner names are `<prefix>-<pool>-<mode>-<slot>-<random>`, so pool names must be unique on the host, which keeps names unique within each repository; the heartbeat counts runners with this prefix as this host's. Per-host identity: two hosts serving one repository must set different values |
 | `SOOTHFAST_RUNNER_HEARTBEAT_VAR` | `SOOTHFAST_RUNNERS` | Repository variable the heartbeat writes; must start with `SOOTHFAST_RUNNERS` (the workflow reads every variable with that prefix as one host's heartbeat). Per-host identity: two hosts serving one repository must set different values, or they overwrite each other |
 | `SOOTHFAST_RUNNER_IMAGE` | `soothfast-runner:latest` | Image to run |
 | `SOOTHFAST_RUNNER_CPUS` | `8` | Container CPU limit |
@@ -111,7 +157,7 @@ override the process environment, and a pool file overrides the shared one.
 | `SOOTHFAST_RUNNER_IO_WEIGHT` | unset | `--blkio-weight` (10 to 1000); the kernel applies it only on disks using the BFQ I/O scheduler |
 | `SOOTHFAST_RUNNER_TMP_SIZE` | `4g` | `/tmp` tmpfs size (counts against memory) |
 | `SOOTHFAST_RUNNER_DIAG_SIZE` | `256m` | Runner diagnostics tmpfs size (counts against memory) |
-| `SOOTHFAST_RUNNER_CACHE` | `soothfast-cache` | Podman volume mounted at `/cache`, exported to the job as `SOOTHFAST_LOCAL_CACHE` |
+| `SOOTHFAST_RUNNER_CACHE` | `soothfast-cache-<owner>-<repo>` (lowercase, other characters become `-`; `soothfast-cache` when no repository is set) | Podman volume mounted at `/cache`, exported to the job as `SOOTHFAST_LOCAL_CACHE`. Set it to keep an existing volume. Pools of different repositories must not share one: `launch.sh` refuses, naming both pools |
 | `SOOTHFAST_LOCAL_CACHE_KEEP` | unset | Passed to the job when set (generations the local cache keeps) |
 | `SOOTHFAST_RUNNER_NETWORK` | `soothfast-runner-net` | Internal Podman network the jobs attach to |
 | `SOOTHFAST_RUNNER_PROXY` | `soothfast-runner-proxy` | Proxy container name, also the proxy host jobs use |
@@ -127,8 +173,8 @@ host itself. For example, on a 32-thread, 60 GB machine, four slots at the defau
 8 CPUs and 13g use 32 threads and 52 GB; three slots leave 8 threads for the host.
 
 `/tmp` and the runner's diagnostics are tmpfs and count against the memory
-limit. The job's work directory and home are anonymous volumes on disk, removed
-with the container, and the cache is a named volume. None of them has a size
+limit. The runner directory (`/opt/runner`, where the job's work folder lives)
+and the home are anonymous volumes on disk, removed with the container, and the cache is a named volume. None of them has a size
 limit: Podman's volume `size` option needs project quotas on the storage
 filesystem (XFS), so it is not enforceable on most setups (it failed on btrfs).
 The limit is the host filesystem, so watch it, for example with
@@ -159,7 +205,7 @@ Deliberately fixed:
   reason.
 - The cache mounted read-only for `pr`, so a pull request cannot poison what
   default-branch runs trust.
-- The cache path `/cache`, the `runner` user and the `_work` folder: the image and
+- The cache path `/cache`, the `runner` user and the `_work` folder under `/opt/runner`: the image and
   the workflow side depend on them.
 - The `SOOTHFAST_RUNNERS` variable name and its format: the workflow reads them.
 - The proxy port (3128) and the allowed ports (80, 443), which live in `squid.conf`.
@@ -168,20 +214,23 @@ Deliberately fixed:
 
 ## Heartbeat and systemd
 
-`heartbeat.sh` checks the runners API for online runners of this host (names
-starting with `SOOTHFAST_RUNNER_NAME_PREFIX`), across the default pool and every
-pool with a file, then writes the repository Actions variable
-`SOOTHFAST_RUNNER_HEARTBEAT_VAR` (default `SOOTHFAST_RUNNERS`):
+`heartbeat.sh` groups the default pool and every pool with a file by repository.
+For each repository it checks the runners API for online runners of this host
+(names starting with `SOOTHFAST_RUNNER_NAME_PREFIX`), then writes that
+repository's Actions variable `SOOTHFAST_RUNNER_HEARTBEAT_VAR` (default
+`SOOTHFAST_RUNNERS`) with only that repository's label sets:
 
 ```json
 {"t":1760000000,"labels":[["self-hosted","soothfast"],["self-hosted","soothfast-trusted"]]}
 ```
 
 Only label sets with an online runner are listed, each as configured. Consumers treat it as valid for 180
-seconds, so run it every 60. `heartbeat.sh stop` writes `t` as `0`.
+seconds, so run it every 60. `heartbeat.sh stop` writes `t` as `0` to every repository. A failure for one
+repository (API error, no runner online) does not stop the others; the script
+exits non-zero at the end and names the repositories that failed.
 
 `systemd/` holds example user units: `soothfast-runner@.service` (instance
-`<slot>-<pool>`, for example `soothfast-runner@1-pr`), the heartbeat service
+`<pool>-<mode>-<slot>`, for example `soothfast-runner@default-pr-1`), the heartbeat service
 and timer, and a stop unit whose `ExecStop` writes the `stop` heartbeat on
 shutdown. Replace `/path/to/soothfast` with the checkout path and create the env file
 (at least `SOOTHFAST_RUNNER_TOKEN_FILE` and `SOOTHFAST_RUNNER_IMAGE`).
@@ -190,7 +239,7 @@ shutdown. Replace `/path/to/soothfast` with the checkout path and create the env
 
 - A job runs in a rootless container: `--rm --read-only`, all capabilities
   dropped, `no-new-privileges`, no host mounts, CPU, memory and pid limits.
-  Writable paths are tmpfs or per-container volumes. The only mount is the cache volume, read-only for
+  Writable paths are tmpfs or per-container volumes, and the entrypoint and hook live on the read-only root under `/usr/local/libexec/soothfast-runner`, so a job cannot rewrite them. The only mount is the cache volume, read-only for
   `pr` and read-write for `trusted`, so a pull request cannot poison the cache
   that default-branch runs trust.
 - There is no LAN access. Runner containers sit on an `--internal` Podman

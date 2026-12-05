@@ -24,6 +24,7 @@ esac
 
 load_pool "$pool"
 check_labels
+check_caches
 labels=$(labels_json "$mode")
 
 flag_lines=$(sandbox_args "$mode" "$slot") || exit 1
@@ -31,24 +32,30 @@ mapfile -t flags <<<"$flag_lines"
 ensure_proxy
 podman volume exists "$CACHE_VOLUME" || podman volume create "$CACHE_VOLUME" >/dev/null
 
+fail_api() {
+  echo "GitHub API error for $REPO: $(jq -r '.message // empty' <<<"$1" 2>/dev/null || true)" >&2
+  exit 1
+}
+
 IMAGE=${SOOTHFAST_RUNNER_IMAGE:-soothfast-runner:latest}
 name=$NAME_PREFIX-$pool-$mode-$slot
 command=()
 if [ -n "${SOOTHFAST_RUNNER_DRY_RUN:-}" ]; then
   jitconfig=dry-run
-  echo "dry run: would register $name in group $GROUP_ID with labels $labels" >&2
+  echo "dry run: would register $name in ${REPO:-<no repository set>}, group $GROUP_ID, labels $labels, cache $CACHE_VOLUME" >&2
   default_branch=${DEFAULT_BRANCH:-master}
   command=(--entrypoint true)
 else
   : "${SOOTHFAST_RUNNER_REPO:?owner/repo the runners register to}"
   : "${SOOTHFAST_RUNNER_TOKEN_FILE:?path to the token file}"
-  default_branch=$(api GET "" | jq -r .default_branch)
-  jitconfig=$(
+  repository=$(api GET "") || fail_api "$repository"
+  default_branch=$(jq -r .default_branch <<<"$repository")
+  registration=$(
     jq -n --arg name "$name-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')" --argjson labels "$labels" --argjson group "$GROUP_ID" \
       '{name: $name, runner_group_id: $group, labels: $labels, work_folder: "_work"}' |
-      api POST /actions/runners/generate-jitconfig -H 'Content-Type: application/json' -d @- |
-      jq -r .encoded_jit_config
-  )
+      api POST /actions/runners/generate-jitconfig -H 'Content-Type: application/json' -d @-
+  ) || fail_api "$registration"
+  jitconfig=$(jq -r .encoded_jit_config <<<"$registration")
 fi
 
 export JITCONFIG=$jitconfig

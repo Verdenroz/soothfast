@@ -41,6 +41,7 @@ bot-check: ## Type-check + test the soothfast-bot Worker, shellcheck and test th
 	npm --prefix bot run check
 	npm --prefix bot test
 	shellcheck -x action/*.sh runner/*.sh runner/proxy/*.sh
+	runner/test.sh
 	action/test-target-cache.sh
 	action/test-pick-runner.sh
 	action/test-local-cache.sh
