@@ -689,8 +689,17 @@ generation it reads.
 A read-only mount restores without saving, which is how to keep pull request
 jobs from writing. Both targets save only on a push to the default branch, and the bench target
 only when a build recompiled something.
-Nothing deletes the names an older toolchain left behind, so clear them from
-the host.
+
+Names embed the rustc commit, so every toolchain bump strands the old set. After
+a successful save, `local-cache.sh` removes the other names in the same repository
+directory whose newest generation is older than `SOOTHFAST_LOCAL_CACHE_MAX_AGE_DAYS`
+days (an integer, default 30; `0` keeps everything; anything else is ignored with
+a notice). Age is the newest generation's creation time, read from its name, not
+an access time, so a restore on a read-only mount does not keep a name alive. A
+name still in use gets a new generation on every default-branch build that
+recompiled, so only a name nothing has saved for that long is removed, even if its
+toolchain is still current; the next default-branch run rebuilds it. A name is
+skipped when another process holds its lock or a save into it is in progress.
 
 ## One build
 
