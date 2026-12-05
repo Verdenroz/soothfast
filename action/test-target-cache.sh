@@ -129,6 +129,7 @@ checkout "$later"
 built >/dev/null
 git -C "$src" ls-tree -r -z HEAD >"$work/manifest"
 cp -a "$CARGO_TARGET_DIR" "$work/target-at-later"
+sleep 1
 GIT_AUTHOR_DATE=2020-01-04T00:00:00 GIT_COMMITTER_DATE=2020-01-04T00:00:00 git -C "$origin" commit -q --allow-empty -m "merge one"
 echo "pub fn leaf() -> u32 { 3 }" >"$origin/leaf/src/lib.rs"
 commit "merge two" 2020-01-05T00:00:00
