@@ -353,7 +353,7 @@ own labels, so classes can go to pools of different sizes. Every table and key:<
 <tr><td><code>[runner]</code></td><td><code>labels</code></td><td>non-empty list of strings</td><td><code>[&quot;ubuntu-latest&quot;]</code></td><td>Runner labels of the light jobs, and of every class with no pool or whose pool is unavailable.</td></tr>
 <tr><td><code>[runner]</code></td><td><code>image</code></td><td>string pinned by digest</td><td>unset</td><td>The container a pooled class runs in when it falls back to <code>labels</code>; the default for every pool. It must be one reference without whitespace that ends in <code>@sha256:</code> and exactly 64 lowercase hex digits, and init rejects it otherwise.</td></tr>
 <tr><td><code>[runner]</code></td><td><code>events</code></td><td>list of <code>pull_request</code>, <code>push</code>, <code>workflow_dispatch</code>, <code>merge_group</code></td><td><code>[&quot;pull_request&quot;, &quot;push&quot;]</code></td><td>The events that use a pool; any other event runs on <code>labels</code>. The default for every pool.</td></tr>
-<tr><td><code>[runner]</code></td><td><code>heartbeat_ttl</code></td><td>integer seconds, 60 to 3600</td><td><code>180</code></td><td>How old a heartbeat may be before the class falls back. The default for every pool.</td></tr>
+<tr><td><code>[runner]</code></td><td><code>heartbeat_ttl</code></td><td>integer seconds, 60 to 3600</td><td><code>180</code></td><td>How old a heartbeat may be before the class falls back, measured at the moment the run attempt started, not when the job runs, so a long wait for a hosted runner does not age it. The default for every pool.</td></tr>
 <tr><td><code>[runner.pools.NAME]</code></td><td><code>labels</code></td><td>non-empty list of strings</td><td>required</td><td>The pool's runner labels. <code>NAME</code> is lowercase letters, digits and <code>-</code>.</td></tr>
 <tr><td><code>[runner.pools.NAME]</code></td><td><code>trusted</code></td><td>non-empty list of strings</td><td><code>labels</code></td><td>The labels for a push to the default branch only, so that run can use a more trusted pool.</td></tr>
 <tr><td><code>[runner.pools.NAME]</code></td><td><code>image</code>, <code>events</code>, <code>heartbeat_ttl</code></td><td>as in <code>[runner]</code></td><td>the <code>[runner]</code> value</td><td>Overrides for this pool.</td></tr>
@@ -419,9 +419,16 @@ resolves them into the <code>placement</code> map the jobs read: a class uses it
 only while some <code>SOOTHFAST_RUNNERS*</code> heartbeat is within the class's ttl and
 advertises a label set holding every wanted label, else it falls back to
 <code>labels</code>. Variables with other names and malformed values are skipped.</p>
-<p>A heartbeat is checked when the plan runs, so "Re-run failed jobs" reuses the
-earlier placement, and jobs placed on a pool that has died since stay queued
-until GitHub times them out. Use "Re-run all jobs" instead, which plans again.
+<p>The <code>vars</code> the caller passes are a snapshot from when the run attempt
+started, so a heartbeat's age is measured from that moment, read from the
+attempt's <code>run_started_at</code> with the job's token: a public repository needs no
+permission, and a private one needs <code>actions: read</code> on the plan job, without
+which the age is measured from the clock when the pick step runs, which only
+makes a pool look older. The pick step's log has one line per class with the
+heartbeat's age, the window and the outcome. A placement is decided once per
+attempt, so "Re-run failed jobs" reuses the earlier placement, and jobs placed
+on a pool that has died since stay queued until GitHub times them out. Use
+"Re-run all jobs" instead, which takes a new snapshot and plans again.
 The caller's <code>soothfast_ref</code> must be the same commit as the pinned workflow:
 an older commit of the same version lacks the picker script.</p>
 <p>Init warns about any other workflow in <code>.github/workflows</code> that calls
