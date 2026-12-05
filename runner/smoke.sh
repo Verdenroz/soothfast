@@ -19,6 +19,10 @@ modes=(pr trusted)
 pool=${3:-default}
 
 failed=0
+box_label=${SOOTHFAST_SMOKE_PREFIX:-soothfast-smoke}.box
+reap_boxes() {
+  podman ps -aq --filter "label=$box_label" | xargs -r podman rm -f --time 0 >/dev/null 2>&1 || true
+}
 check() {
   local name=$1 rc=0
   shift
@@ -27,6 +31,7 @@ check() {
     echo "ok   $name"
   else
     echo "FAIL $name$([ "$rc" != 124 ] || echo " (hung, killed after ${guard_limit}s)")"
+    reap_boxes
     failed=1
   fi
 }
@@ -44,7 +49,7 @@ box() {
     sandbox_args "$mode" "${slot:-}"
   )
   mapfile -t flags <<<"$flag_lines"
-  podman run "${flags[@]}" --entrypoint bash "$IMAGE" -c "$script"
+  podman run --label "$box_label" "${flags[@]}" --entrypoint bash "$IMAGE" -c "$script"
 }
 
 # Test-only names, so the smoke test can run next to live runners and never touches their network, proxy or cache.
@@ -375,6 +380,82 @@ prc_helper_refuses_a_missing_volume() {
   exit "$failed"
 ) || failed=1
 
+keep_container=$smoke_prefix-keep
+keep_proxy=$smoke_prefix-logproxy
+mkdir -p "$config/keep/pools"
+cat >"$config/keep/env" <<ENV
+SOOTHFAST_RUNNER_REPO=o/keep
+SOOTHFAST_RUNNER_DIAG_DIR=$config/diag
+SOOTHFAST_RUNNER_HOLD=failed
+SOOTHFAST_RUNNER_STATE_DIR=$config/state
+SOOTHFAST_RUNNER_IMAGE=$IMAGE
+ENV
+
+# curl_via PROXY ARGS...: curl from a container that can reach only the proxy network.
+curl_via() {
+  local proxy=$1
+  shift
+  podman run --rm --label "$box_label" --network "$smoke_network" --cap-drop=all --entrypoint curl "$IMAGE" -s -o /dev/null -m 15 -x "http://$proxy:3128" "$@"
+}
+
+proxy_log_lines_are_exact() {
+  (load_pool default; smoke_names; PROXY=$keep_proxy; PROXY_LOG=1; PROXY_LOG_MAX_SIZE=1m; ensure_proxy) >/dev/null &&
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      curl_via "$keep_proxy" "https://github.com/secret/path?token=abc" -H "Authorization: Bearer hunter2" && break
+      sleep 1
+    done
+  curl_via "$keep_proxy" "http://$gateway/private/path?token=abc" -H "Authorization: Bearer hunter2" || true
+  sleep 1
+  local log
+  log=$(podman logs "$keep_proxy" 2>&1)
+  grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z [0-9.]+ CONNECT github.com 443 allow ' <<<"$log" &&
+    grep -Eq "^[0-9T:Z-]+ [0-9.]+ GET $gateway 80 deny " <<<"$log" &&
+    ! grep -q -e hunter2 -e token -e secret -e private <<<"$log" &&
+    [ "$(podman inspect --format '{{.HostConfig.LogConfig.Size}}' "$keep_proxy")" = 1MB ]
+}
+
+proxy_log_off_prints_nothing() {
+  curl_via "$smoke_proxy" https://github.com || true
+  curl_via "$smoke_proxy" "http://$gateway/" || true
+  ! podman logs "$smoke_proxy" 2>&1 | grep -qE '^[0-9]{4}-'
+}
+
+# shellcheck disable=SC2329,SC2317
+keep_collects_a_hostile_diag_volume_and_holds_a_failed_job() {
+  local vol=$keep_container-diag
+  for v in "$vol" "$keep_container-runner" "$keep_container-home"; do
+    podman volume create --label soothfast-runner=1 --label "soothfast-runner.container=$keep_container" --label soothfast-runner.pool=default "$v" >/dev/null
+  done
+  podman run --rm --network none --cap-drop=all --user 1000:1000 --entrypoint bash --mount "type=volume,source=$vol,destination=/d" "$IMAGE" -c '
+    cd /d && echo runner >Runner_1.log && echo worker >Worker_1.log && chmod 4755 Worker_1.log &&
+    ln -s /etc/passwd link.log && ln -s /etc ldir && mkfifo pipe && : >./-rf && echo ok >"has space" &&
+    head -c 3000000 /dev/zero | tr "\0" a >big.log' || return 1
+  printf '2026-12-05 03:00:00Z: Running job: x\n2026-12-05 03:05:00Z: Job x completed with result: Failed\n' >"$config/listener"
+  : >"$config/listener.done"
+  env -i HOME="$HOME" PATH="$PATH" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$UID}" SOOTHFAST_RUNNER_CONFIG_DIR="$config/keep" \
+    "$RUNNER_DIR/keep.sh" finish default "$keep_container" 0 0 "$config/listener" "$vol" "$keep_container-runner" "$keep_container-home" || return 1
+  local entry
+  entry=$(find "$config/diag" -mindepth 1 -maxdepth 1 -name "$keep_container-*")
+  [ -n "$entry" ] && [ "$(stat -c %a "$config/diag")" = 700 ] && [ "$(stat -c %a "$entry")" = 700 ] &&
+    [ "$(stat -c %u "$entry/Worker_1.log")" = "$UID" ] && [ "$(stat -c %a "$entry/Worker_1.log")" = 600 ] &&
+    [ -f "$entry/Runner_1.log" ] && [ ! -e "$entry/link.log" ] && [ ! -e "$entry/ldir" ] && [ ! -e "$entry/pipe" ] && [ ! -e "$entry/-rf" ] && [ ! -e "$entry/has space" ] &&
+    [ "$(stat -c %s "$entry/big.log")" -le 16777216 ] &&
+    grep -q 'completed with result: Failed' "$entry/listener.log" &&
+    ! podman volume exists "$vol" &&
+    [ "$(podman volume ls -q --filter label=soothfast-runner.container="$keep_container" | grep -c '^soothfast-held-')" = 2 ]
+}
+
+(
+  export SOOTHFAST_RUNNER_CONFIG_DIR=$config
+  echo "== logs and kept diagnostics"
+  check "the proxy log has one exact line per request and no path, query or header" proxy_log_lines_are_exact
+  check "a proxy with the log off prints no access lines" proxy_log_off_prints_nothing
+  check "a hostile diagnostics volume is copied safely and a failed job's volumes are held" keep_collects_a_hostile_diag_volume_and_holds_a_failed_job
+  exit "$failed"
+) || failed=1
+
+podman rm -f "$keep_proxy" >/dev/null 2>&1 || true
+podman volume ls -q --filter "label=soothfast-runner.container=$keep_container" | xargs -r podman volume rm >/dev/null 2>&1 || true
 podman volume rm "$prc_job-overlay" "$prc_job-home" "$prc_job-runner" "$prc_store" "$smoke_prefix-cache-prc" >/dev/null 2>&1 || true
 
 for volume in "$smoke_prefix-cache-small" soothfast-cache-o-twin soothfast-cache-o-prc; do

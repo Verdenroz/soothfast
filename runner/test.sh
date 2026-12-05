@@ -110,6 +110,19 @@ case $1 in
         sed -n "s/^$key=//p" "$PV/l/$5" 2>/dev/null | grep . || echo '<no value>'
         ;;
       rm) shift 2; for v in "$@"; do rm -rf "$PV/v/$v" "$PV/l/$v"; done ;;
+      rename) mv "$PV/v/$3" "$PV/v/$4"; mv "$PV/l/$3" "$PV/l/$4" ;;
+      ls)
+        shift 2
+        filters=()
+        while [ $# -gt 0 ]; do
+          case $1 in --filter) filters+=("${2#label=}"); shift 2 ;; *) shift ;; esac
+        done
+        for v in "$PV"/v/*; do
+          [ -d "$v" ] || continue
+          ok=1
+          for f in "${filters[@]}"; do grep -qxF "$f" "$PV/l/${v##*/}" 2>/dev/null || ok=0; done
+          [ "$ok" = 0 ] || echo "${v##*/}"
+        done ;;
     esac ;;
   container) [ "$3" = "${PROXY_NAME:-soothfast-runner-proxy}" ] ;;
   ps) [ -z "${PS_IDS:-}" ] || echo "$PS_IDS" ;;
@@ -124,7 +137,7 @@ case $1 in
         --mount) mounts+=("$2"); shift 2 ;;
         --entrypoint) entrypoint=$2; shift 2 ;;
         --timeout) timeout_s=$2; shift 2 ;;
-        --label | --network | --user | --memory | --pids-limit | --security-opt | --name | --cpus | --memory-swap | --cpuset-cpus | --cpu-shares | --blkio-weight | --tmpfs | -v | -e) shift 2 ;;
+        --label | --network | --user | --memory | --pids-limit | --security-opt | --name | --cpus | --memory-swap | --cpuset-cpus | --cpu-shares | --blkio-weight | --tmpfs | -v | -e | --log-driver | --log-opt) shift 2 ;;
         -*) shift ;;
         *) break ;;
       esac
@@ -146,6 +159,17 @@ case $1 in
       helper=$HELPER
       if [ "$1" = "${HELPER_HANG_CMD:-none}" ]; then helper=$HANG_HELPER; fi
       exec ${timeout_s:+timeout -s KILL "$timeout_s"} env "${env[@]}" PRCACHE_REFLINK=auto "$helper" "$@"
+    fi
+    if [[ $entrypoint == */diag-helper.sh ]]; then
+      env=()
+      for m in "${mounts[@]}"; do
+        source=$(sed -E 's/.*source=([^,]+).*/\1/' <<<"$m")
+        case $m in
+          *destination=/diag*) env+=("DIAG_SRC=$PV/v/$source") ;;
+          *destination=/out*) env+=("DIAG_OUT=$source") ;;
+        esac
+      done
+      exec env "${env[@]}" "${DIAG_HELPER:?}" "$@"
     fi
     [ -z "${JOB_SCRIPT:-}" ] || "$JOB_SCRIPT"
     ;;
@@ -451,7 +475,7 @@ pc() {
 }
 
 fresh_pc() {
-  rm -rf "$work/pc"
+  rm -rf "$work/pc" "$work/diag"
   mkdir -p "$work/pc/pv/v" "$work/pc/pv/l" "$work/pc/api" "$work/pc/state" "$work/pcfg"
   printf 'SOOTHFAST_RUNNER_REPO=o/a\nSOOTHFAST_RUNNER_TOKEN_FILE=%s\nSOOTHFAST_RUNNER_NAME_PREFIX=sf-h\nSOOTHFAST_RUNNER_PR_CACHE=1\nSOOTHFAST_RUNNER_PR_CACHE_WAIT=10\nSOOTHFAST_RUNNER_IMAGE=img\n%s' \
     "$work/token-a" "${1:-}" >"$work/pcfg/env"
@@ -731,7 +755,7 @@ check "a failed reflink probe runs the job without the cache" probe_failure_runs
 check "an existing unlabelled volume is not adopted as the store" an_unlabelled_store_volume_is_not_adopted
 
 launch() {
-  PATH=$work/bin:$PATH PV=$work/pc/pv HELPER=${HELPER:-$dir/prcache-helper.sh} HANG_HELPER=$work/hang.sh API_DIR=$work/pc/api XDG_RUNTIME_DIR=$work/pc \
+  PATH=$work/bin:$PATH PV=$work/pc/pv DIAG_HELPER=$dir/diag-helper.sh HELPER=${HELPER:-$dir/prcache-helper.sh} HANG_HELPER=$work/hang.sh API_DIR=$work/pc/api XDG_RUNTIME_DIR=$work/pc \
     SOOTHFAST_RUNNER_CONFIG_DIR=$work/pcfg SOOTHFAST_RUNNER_STATE_DIR=$work/pc/state "$dir/launch.sh" "$@"
 }
 
@@ -1214,6 +1238,308 @@ check "the size cap counts every hard link" helper_counts_every_hard_link
 check "names with newlines and leading dashes are handled" helper_handles_awkward_file_names
 check "sizes over 4 GiB are reported whole" helper_reports_sizes_over_four_gib
 check "concurrent probes do not collide" concurrent_probes_do_not_collide
+
+# kp ARGS: keep.sh with the stubbed podman against the volumes under $work/pc/pv.
+kp() {
+  PATH=$work/bin:$PATH PV=$work/pc/pv DIAG_HELPER=$dir/diag-helper.sh SOOTHFAST_RUNNER_CONFIG_DIR=$work/pcfg \
+    SOOTHFAST_RUNNER_STATE_DIR=$work/pc/state "$dir/keep.sh" "$@"
+}
+
+# job_volume NAME VOLUME [POOL]: a labelled job volume as launch.sh creates it.
+job_volume() {
+  PATH=$work/bin:$PATH PV=$work/pc/pv podman volume create --label soothfast-runner=1 --label "soothfast-runner.container=$1" \
+    --label "soothfast-runner.pool=${3:-default}" "$2" >/dev/null
+}
+
+# listener_file FILE RESULT: what the listener prints for a job, RESULT being a result, started or none.
+listener_file() {
+  {
+    echo '2026-12-05 03:00:00Z: Listening for Jobs'
+    [ "$2" = none ] || echo '2026-12-05 03:00:10Z: Running job: build'
+    case $2 in none | started) ;; *) echo "2026-12-05 03:05:00Z: Job build completed with result: $2" ;; esac
+  } >"$1"
+  : >"$1.done"
+}
+
+held_count() {
+  PATH=$work/bin:$PATH PV=$work/pc/pv podman volume ls -q --filter label=soothfast-runner=1 | grep -c '^soothfast-held-' || true
+}
+
+hold_decisions() {
+  local hold status stopped result want
+  while read -r hold status stopped result want; do
+    fresh_pc "SOOTHFAST_RUNNER_HOLD=$hold
+"
+    job_volume c1 c1-runner
+    job_volume c1 c1-home
+    job_volume c1 "c1-overlay-$nonce"
+    listener_file "$work/listener" "$result"
+    kp finish default c1 "$status" "$stopped" "$work/listener" c1-runner c1-home "c1-overlay-$nonce" || return 1
+    [ "$(held_count)" = "$want" ] || { echo "$hold $status $stopped $result: held $(held_count), want $want" >&2; return 1; }
+    [ ! -e "$work/pc/pv/v/c1-runner" ] && [ ! -e "$work/pc/pv/v/c1-overlay-$nonce" ] || return 1
+  done <<'ROWS'
+never 0 0 Failed 0
+failed 0 0 Failed 2
+failed 0 0 Succeeded 0
+failed 0 0 Skipped 0
+failed 0 0 Canceled 2
+failed 0 0 started 2
+failed 1 0 Succeeded 2
+failed 1 0 none 0
+failed 1 1 Failed 0
+always 0 0 Succeeded 2
+always 0 0 none 0
+ROWS
+}
+
+held_volumes_keep_their_labels_and_name_the_time() {
+  fresh_pc 'SOOTHFAST_RUNNER_HOLD=failed
+'
+  job_volume c1 c1-runner
+  job_volume c1 c1-home
+  listener_file "$work/listener" Failed
+  kp finish default c1 0 0 "$work/listener" c1-runner c1-home
+  local held
+  held=$(PATH=$work/bin:$PATH PV=$work/pc/pv podman volume ls -q | grep -E '^soothfast-held-[0-9]{8}T[0-9]{6}Z-c1-runner$')
+  [ -n "$held" ] &&
+    [ "$(PATH=$work/bin:$PATH PV=$work/pc/pv podman volume inspect --format '{{index .Labels "soothfast-runner.pool"}}' "$held")" = default ] &&
+    [ "$(PATH=$work/bin:$PATH PV=$work/pc/pv podman volume inspect --format '{{index .Labels "soothfast-runner.container"}}' "$held")" = c1 ]
+}
+
+# held_set STAMP NAME POOL: a held pair as finish leaves it.
+held_set() {
+  job_volume "$2" "soothfast-held-$1-$2-runner" "$3"
+  job_volume "$2" "soothfast-held-$1-$2-home" "$3"
+}
+
+held_clean_enforces_count_and_age_per_pool() {
+  fresh_pc 'SOOTHFAST_RUNNER_HOLD_MAX=2
+SOOTHFAST_RUNNER_HOLD_MAX_AGE_DAYS=3
+'
+  local s5 s2 s1 s0
+  s5=$(date -u -d '5 days ago' +%Y%m%dT%H%M%SZ)
+  s2=$(date -u -d '2 days ago' +%Y%m%dT%H%M%SZ)
+  s1=$(date -u -d '1 day ago' +%Y%m%dT%H%M%SZ)
+  s0=$(date -u -d '1 hour ago' +%Y%m%dT%H%M%SZ)
+  held_set "$s5" c1 default
+  held_set "$s2" c1 default
+  held_set "$s1" c1 default
+  held_set "$s0" c1 default
+  held_set "$s5" c9 other
+  job_volume c1 c1-runner
+  kp clean default || return 1
+  [ ! -e "$work/pc/pv/v/soothfast-held-$s5-c1-runner" ] && [ ! -e "$work/pc/pv/v/soothfast-held-$s2-c1-home" ] &&
+    [ -e "$work/pc/pv/v/soothfast-held-$s1-c1-runner" ] && [ -e "$work/pc/pv/v/soothfast-held-$s0-c1-home" ] &&
+    [ -e "$work/pc/pv/v/soothfast-held-$s5-c9-runner" ] && [ -e "$work/pc/pv/v/c1-runner" ]
+}
+
+launch_keeps_a_failed_job_and_its_diagnostics() {
+  fresh_pc "SOOTHFAST_RUNNER_HOLD=failed
+SOOTHFAST_RUNNER_DIAG_DIR=$work/diag
+"
+  echo '{"encoded_jit_config":"abc","runner":{"id":4242}}' >"$work/pc/api/_actions_runners_generate-jitconfig"
+  local name=sf-h-default-trusted-1 old
+  old=$(date -u -d '1 day ago' +%Y%m%dT%H%M%SZ)
+  held_set "$old" "$name" default
+  cat >"$work/pc/job.sh" <<JOB
+#!/usr/bin/env bash
+printf '2026-12-05 03:00:10Z: Running job: build\n2026-12-05 03:05:00Z: Job build completed with result: Failed\n'
+echo worker >"\$PV/v/$name-diag/Worker_1.log"
+JOB
+  chmod +x "$work/pc/job.sh"
+  JOB_SCRIPT=$work/pc/job.sh launch 1 trusted >"$work/launch.out" 2>/dev/null || return 1
+  grep -q 'completed with result: Failed' "$work/launch.out" &&
+    [ "$(held_count)" = 4 ] &&
+    [ -e "$work/pc/pv/v/soothfast-held-$old-$name-runner" ] &&
+    [ ! -e "$work/pc/pv/v/$name-diag" ] &&
+    compgen -G "$work/diag/$name-*/Worker_1.log" >/dev/null &&
+    grep -q 'completed with result: Failed' "$work/diag/$name"-*/listener.log &&
+    [ "$(stat -c %a "$work/diag")" = 700 ] &&
+    [ "$(stat -c %a "$work/diag/$name"-*/Worker_1.log)" = 600 ]
+}
+
+launch_with_the_settings_off_keeps_nothing() {
+  fresh_pc
+  echo '{"encoded_jit_config":"abc","runner":{"id":4242}}' >"$work/pc/api/_actions_runners_generate-jitconfig"
+  printf '#!/usr/bin/env bash\nprintf "2026-12-05 03:00:10Z: Running job: build\\n2026-12-05 03:05:00Z: Job build completed with result: Failed\\n"\n' >"$work/pc/job.sh"
+  chmod +x "$work/pc/job.sh"
+  JOB_SCRIPT=$work/pc/job.sh launch 1 trusted >"$work/launch.out" 2>/dev/null || return 1
+  [ "$(held_count)" = 0 ] && ! compgen -G "$work/pc/pv/v/sf-h-*" >/dev/null && [ ! -e "$work/pc/state/listener" ] &&
+    ! grep -q 'prcache\|keep.sh\|-diag' "$work/pc/pv/log"
+}
+
+launch_reclaim_leaves_held_volumes() {
+  fresh_pc
+  echo '{"encoded_jit_config":"abc","runner":{"id":4242}}' >"$work/pc/api/_actions_runners_generate-jitconfig"
+  held_set "$(date -u +%Y%m%dT%H%M%SZ)" sf-h-default-trusted-1 default
+  job_volume sf-h-default-trusted-1 sf-h-default-trusted-1-runner
+  launch 1 trusted >/dev/null 2>&1 || return 1
+  [ "$(held_count)" = 2 ] && [ ! -e "$work/pc/pv/v/sf-h-default-trusted-1-runner" ]
+}
+
+capture_is_bounded_and_passes_everything_through() {
+  fresh_pc
+  local total
+  total=$(head -c 3000000 /dev/zero | tr '\0' a | fold -w 100 | kp capture "$work/cap" 64k | wc -c)
+  [ "$total" -ge 3000000 ] && [ -e "$work/cap.done" ] &&
+    [ "$(stat -c %s "$work/cap")" -le 70000 ] && [ "$(stat -c %s "$work/cap.old")" -le 70000 ]
+}
+
+keep_settings_are_validated() {
+  fresh_pc
+  local setting
+  for setting in HOLD=sometimes PROXY_LOG=2 DIAG_DIR=relative/dir DIAG_DIR=/ HOLD_MAX=0 DIAG_MAX_TOTAL=lots DIAG_TIMEOUT=x; do
+    printf 'SOOTHFAST_RUNNER_%s\n' "$setting" >>"$work/pcfg/env"
+    ! kp clean default >/dev/null 2>"$work/err" || return 1
+    grep -q "SOOTHFAST_RUNNER_${setting%%=*}" "$work/err" || return 1
+    sed -i '$d' "$work/pcfg/env"
+  done
+}
+
+diag_tree() {
+  rm -rf "$work/dsrc" "$work/dout"
+  mkdir -p "$work/dsrc/pages" "$work/dsrc/a/b/c/d" "$work/dout" "$work/outside"
+  echo outside >"$work/outside/secret"
+  echo runner >"$work/dsrc/Runner_1.log"
+  echo worker >"$work/dsrc/Worker_1.log"
+  chmod 4755 "$work/dsrc/Worker_1.log"
+  seq 1 5000 >"$work/dsrc/big.log"
+  echo page >"$work/dsrc/pages/p1.log"
+  echo deep >"$work/dsrc/a/b/c/d/e.log"
+  echo deep3 >"$work/dsrc/a/b/c.log"
+  ln -s "$work/outside/secret" "$work/dsrc/link.log"
+  ln -s "$work/outside" "$work/dsrc/ldir"
+  ln -s "$work/outside/secret" "$work/dsrc/pages/link.log"
+  mkfifo "$work/dsrc/pipe"
+  : >"$work/dsrc/-rf"
+  : >"$work/dsrc/has space"
+  : >"$work/dsrc/$(printf 'a\nb')"
+}
+
+diag_helper() {
+  DIAG_SRC=$work/dsrc DIAG_OUT=$work/dout "$dir/diag-helper.sh" copy "$@"
+}
+
+diag_helper_copies_only_safe_regular_files() {
+  diag_tree
+  local out
+  out=$(diag_helper 4000 1000000 100) || return 1
+  [[ $out =~ ^done\ [0-9]+\ [0-9]+\ [0-9]+$ ]] &&
+    [ -f "$work/dout/Runner_1.log" ] && [ -f "$work/dout/Worker_1.log" ] && [ -f "$work/dout/pages/p1.log" ] && [ -f "$work/dout/a/b/c.log" ] &&
+    [ ! -e "$work/dout/link.log" ] && [ ! -e "$work/dout/ldir" ] && [ ! -e "$work/dout/pages/link.log" ] && [ ! -e "$work/dout/pipe" ] &&
+    [ ! -e "$work/dout/-rf" ] && [ ! -e "$work/dout/has space" ] && [ ! -e "$work/dout/a/b/c/d/e.log" ] &&
+    [ "$(find "$work/dout" -type f | wc -l)" = 5 ] &&
+    [ -z "$(find "$work/dout" -type f ! -perm 600)" ] && [ -z "$(find "$work/dout" -mindepth 1 -type d ! -perm 700)" ] &&
+    [ -z "$(find "$work/dout" -type l)" ] &&
+    [ "$(stat -c %s "$work/dout/big.log")" = 4000 ] && [ "$(tail -n 1 "$work/dout/big.log")" = 5000 ]
+}
+
+diag_helper_caps_total_and_count() {
+  diag_tree
+  diag_helper 4000 5000 100 >/dev/null || return 1
+  [ "$(cat "$work/dout"/* "$work/dout"/*/* 2>/dev/null | wc -c)" -le 5000 ] || return 1
+  rm -rf "$work/dout" && mkdir "$work/dout"
+  diag_helper 4000 1000000 2 >/dev/null && [ "$(find "$work/dout" -type f | wc -l)" = 2 ]
+}
+
+diag_helper_reads_through_a_pipe_of_many_files() {
+  diag_tree
+  seq 1 3000 | (cd "$work/dsrc/pages" && xargs touch)
+  diag_helper 4000 1000000 50 | grep -Eq '^done 50 '
+}
+
+diag_clean_enforces_age_and_total() {
+  fresh_pc "SOOTHFAST_RUNNER_DIAG_DIR=$work/diag
+SOOTHFAST_RUNNER_DIAG_MAX_AGE_DAYS=14
+SOOTHFAST_RUNNER_DIAG_MAX_TOTAL=30k
+"
+  mkdir -p "$work/diag"
+  local d
+  for d in c1-20261101T000000Z:20 c1-20261120T000000Z:2 c1-20261121T000000Z:1 c1-20261122T000000Z:0 odd-name:30; do
+    mkdir "$work/diag/${d%%:*}"
+    head -c 12000 /dev/zero >"$work/diag/${d%%:*}/f"
+    touch -d "${d##*:} days ago" "$work/diag/${d%%:*}"
+  done
+  mkdir -p "$work/diag/.partial-c1-AAAAAA" "$work/diag/.partial-c1-BBBBBB"
+  touch -d '3 days ago' "$work/diag/.partial-c1-AAAAAA"
+  kp clean default || return 1
+  [ ! -e "$work/diag/c1-20261101T000000Z" ] && [ ! -e "$work/diag/c1-20261120T000000Z" ] &&
+    [ -e "$work/diag/c1-20261121T000000Z" ] && [ -e "$work/diag/c1-20261122T000000Z" ] && [ -e "$work/diag/odd-name" ] &&
+    [ ! -e "$work/diag/.partial-c1-AAAAAA" ] && [ -e "$work/diag/.partial-c1-BBBBBB" ]
+}
+
+diag_dir_is_private() {
+  fresh_pc "SOOTHFAST_RUNNER_DIAG_DIR=$work/diag
+"
+  mkdir -p "$work/diag" && chmod 755 "$work/diag"
+  job_volume c1 c1-diag
+  echo log >"$work/pc/pv/v/c1-diag/Worker_1.log"
+  listener_file "$work/listener" Succeeded
+  kp finish default c1 0 0 "$work/listener" c1-diag || return 1
+  [ "$(stat -c %a "$work/diag")" = 700 ] && [ -z "$(find "$work/diag" -mindepth 1 -type d ! -perm 700)" ] &&
+    [ ! -e "$work/pc/pv/v/c1-diag" ] && [ -z "$(find "$work/diag" -name '.partial-*')" ]
+}
+
+diag_unlabelled_volume_is_refused() {
+  fresh_pc "SOOTHFAST_RUNNER_DIAG_DIR=$work/diag
+"
+  PATH=$work/bin:$PATH PV=$work/pc/pv podman volume create c1-diag >/dev/null
+  echo log >"$work/pc/pv/v/c1-diag/Worker_1.log"
+  listener_file "$work/listener" Succeeded
+  kp finish default c1 0 0 "$work/listener" c1-diag >/dev/null 2>&1
+  ! compgen -G "$work/diag/c1-*" >/dev/null
+}
+
+diag_mount_is_a_volume_only_when_kept() {
+  local off on
+  export SOOTHFAST_RUNNER_CONFIG_DIR=$work/cfg
+  off=$(bash -c "source $dir/lib.sh; load_pool default; VOLUME_PREFIX=sf-x; sandbox_args pr 1")
+  on=$(SOOTHFAST_RUNNER_DIAG_DIR=/var/tmp/d bash -c "source $dir/lib.sh; load_pool default; VOLUME_PREFIX=sf-x; sandbox_args pr 1")
+  grep -qx 'type=tmpfs,destination=/opt/runner/_diag,tmpfs-size=256m,U=true' <<<"$off" && ! grep -q -- '-diag' <<<"$off" &&
+    grep -qx 'type=volume,source=sf-x-diag,destination=/opt/runner/_diag' <<<"$on" && ! grep -q '_diag,tmpfs' <<<"$on" &&
+    [ "$(diff <(echo "$off") <(echo "$on") | grep -c '^>')" = 1 ]
+}
+
+proxy_conf_replaces_only_the_access_log_line() {
+  fresh_pc
+  local conf
+  conf=$(bash -c "source $dir/lib.sh; export SOOTHFAST_RUNNER_STATE_DIR=$work/pc/state; load_pool default; PROXY_LOG=0; proxy_conf")
+  [ "$conf" = "$dir/proxy/squid.conf" ] || return 1
+  conf=$(bash -c "source $dir/lib.sh; export SOOTHFAST_RUNNER_STATE_DIR=$work/pc/state; load_pool default; PROXY_LOG=1; PROXY=tproxy; proxy_conf")
+  [ "$conf" = "$work/pc/state/proxy/tproxy.conf" ] &&
+    ! grep -q '^access_log none' "$conf" && grep -q '^access_log stdio:/dev/stdout soothfast' "$conf" && grep -q '^logformat soothfast ' "$conf" &&
+    [ "$(diff "$dir/proxy/squid.conf" "$conf" | grep -c '^<')" = 1 ] &&
+    ! grep -q '%ru\|%>ru\|%rp\|%>h\|%{User' "$conf"
+  printf 'http_port 3128\n' >"$work/plain.conf"
+  ! bash -c "source $dir/lib.sh; export SOOTHFAST_RUNNER_STATE_DIR=$work/pc/state; load_pool default; PROXY_LOG=1; PROXY_CONF=$work/plain.conf; proxy_conf" >/dev/null 2>&1
+}
+
+proxy_is_created_with_a_bounded_log_only_when_asked() {
+  fresh_pc
+  local off on
+  off=$(PATH=$work/bin:$PATH PV=$work/pc/pv XDG_RUNTIME_DIR=$work/pc bash -c "source $dir/lib.sh; export SOOTHFAST_RUNNER_STATE_DIR=$work/pc/state; load_pool default; PROXY=tproxy; ensure_proxy; grep 'run -d' \$PV/log")
+  on=$(PATH=$work/bin:$PATH PV=$work/pc/pv XDG_RUNTIME_DIR=$work/pc SOOTHFAST_RUNNER_PROXY_LOG=1 SOOTHFAST_RUNNER_PROXY_LOG_MAX_SIZE=5m bash -c "source $dir/lib.sh; export SOOTHFAST_RUNNER_STATE_DIR=$work/pc/state; load_pool default; PROXY=tproxy; ensure_proxy; grep 'run -d' \$PV/log | tail -n 1")
+  ! grep -q -e '--log' <<<"$off" && grep -q -e '--log-driver k8s-file --log-opt max-size=5m' <<<"$on" && grep -q 'proxy/tproxy.conf:/etc/squid/squid.conf:ro' <<<"$on" &&
+    grep -q "$dir/proxy/squid.conf:/etc/squid/squid.conf:ro" <<<"$off"
+}
+
+check "a held job keeps its labels and carries the hold time in its name" held_volumes_keep_their_labels_and_name_the_time
+check "hold never, failed and always decide on exit status, listener result, stop and a started job" hold_decisions
+check "held volumes are cleaned by count and age, per pool, leaving other volumes" held_clean_enforces_count_and_age_per_pool
+check "a launch keeps a failed job's volumes and diagnostics and reclaim leaves held sets alone" launch_keeps_a_failed_job_and_its_diagnostics
+check "a launch with the settings off creates no keep state" launch_with_the_settings_off_keeps_nothing
+check "reclaiming a slot's leftovers skips held volumes" launch_reclaim_leaves_held_volumes
+check "capture passes output through and keeps a bounded tail" capture_is_bounded_and_passes_everything_through
+check "keep settings are validated and named" keep_settings_are_validated
+check "the diagnostics helper copies only regular files with valid names, truncated and private" diag_helper_copies_only_safe_regular_files
+check "the diagnostics helper caps the job total and the file count" diag_helper_caps_total_and_count
+check "the diagnostics helper lists a bounded number of entries" diag_helper_reads_through_a_pipe_of_many_files
+check "kept diagnostics are cleaned by age and total size, leaving other names" diag_clean_enforces_age_and_total
+check "the diagnostics directory and its entries are mode 700" diag_dir_is_private
+check "an unlabelled diagnostics volume is not copied" diag_unlabelled_volume_is_refused
+check "_diag is a volume only when diagnostics are kept" diag_mount_is_a_volume_only_when_kept
+check "the proxy log replaces only the access_log line and logs no path or header" proxy_conf_replaces_only_the_access_log_line
+check "the proxy gets a bounded log driver only when the log is on" proxy_is_created_with_a_bounded_log_only_when_asked
 
 guard_finish || failed=1
 exit "$failed"

@@ -26,9 +26,16 @@ load_pool "$pool"
 check_labels
 check_caches
 check_stores
+check_keep
 labels=$(labels_json "$mode")
 name=$NAME_PREFIX-$pool-$mode-$slot
 VOLUME_PREFIX=$name
+
+keep_active=
+if [ -n "$DIAG_DIR" ] || [ "$HOLD" != never ]; then
+  keep_active=1
+  "$RUNNER_DIR/keep.sh" clean "$pool" || true
+fi
 
 rc=0
 if [ "$mode" = pr ] && [ "$PR_CACHE" = 1 ]; then
@@ -55,7 +62,7 @@ if podman container exists "$name"; then
 fi
 podman ps -aq --filter "label=soothfast-runner.helper=$name" | xargs -r podman rm -f --time 0 >/dev/null
 podman volume ls -q --filter label=soothfast-runner=1 --filter "label=soothfast-runner.container=$name" |
-  xargs -r podman volume rm >/dev/null
+  { grep -v '^soothfast-held-' || true; } | xargs -r podman volume rm >/dev/null
 
 fail_api() {
   echo "GitHub API error for $REPO: $(jq -r '.message // empty' <<<"$1" 2>/dev/null || true)" >&2
@@ -86,8 +93,9 @@ fi
 
 volumes=("$name-runner" "$name-home")
 [ -z "$PR_CACHE_ACTIVE" ] || volumes+=("$PR_CACHE_OVERLAY")
+[ -z "$DIAG_DIR" ] || volumes+=("$name-diag")
 for volume in "${volumes[@]}"; do
-  podman volume create --label soothfast-runner=1 --label "soothfast-runner.container=$name" "$volume" >/dev/null
+  podman volume create --label soothfast-runner=1 --label "soothfast-runner.container=$name" --label "soothfast-runner.pool=$pool" "$volume" >/dev/null
 done
 
 export JITCONFIG=$jitconfig
@@ -98,9 +106,15 @@ if [ -n "$PR_CACHE_ACTIVE" ]; then
   setsid "$RUNNER_DIR/prcache.sh" attach "$pool" "$name" "$runner_id" "$nonce" 9>&- &
   attach_pid=$!
 fi
-podman run --name "$name" "${flags[@]}" \
-  -e JITCONFIG -e "DEFAULT_BRANCH=$default_branch" \
-  "${command[@]}" "$IMAGE" &
+run_args=(--name "$name" "${flags[@]}" -e JITCONFIG -e "DEFAULT_BRANCH=$default_branch" "${command[@]}" "$IMAGE")
+listener=
+if [ -n "$keep_active" ]; then
+  mkdir -p "$STATE_DIR/listener"
+  listener=$STATE_DIR/listener/$name
+  podman run "${run_args[@]}" > >("$RUNNER_DIR/keep.sh" capture "$listener" "$LISTENER_MAX") &
+else
+  podman run "${run_args[@]}" &
+fi
 pid=$!
 status=0
 while kill -0 "$pid" 2>/dev/null; do
@@ -114,5 +128,10 @@ if [ -n "$attach_pid" ]; then
     "$RUNNER_DIR/prcache.sh" harvest "$pool" "$name" "$nonce" "$runner_id" || true
   fi
 fi
-podman volume rm "${volumes[@]}" >/dev/null
+if [ -n "$keep_active" ]; then
+  "$RUNNER_DIR/keep.sh" finish "$pool" "$name" "$status" "${stopped:-0}" "$listener" "${volumes[@]}" ||
+    podman volume rm "${volumes[@]}" >/dev/null 2>&1 || true
+else
+  podman volume rm "${volumes[@]}" >/dev/null
+fi
 exit "$status"

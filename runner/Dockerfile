@@ -25,7 +25,7 @@ RUN userdel -r ubuntu \
     && chown runner:runner /opt/runner \
     && install -d -o runner -g runner /opt/runner/_diag /overlay /store
 
-COPY --chmod=0755 entrypoint.sh job-started.sh prcache-helper.sh /usr/local/libexec/soothfast-runner/
+COPY --chmod=0755 entrypoint.sh job-started.sh prcache-helper.sh diag-helper.sh /usr/local/libexec/soothfast-runner/
 
 USER runner
 WORKDIR /opt/runner

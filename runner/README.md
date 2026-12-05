@@ -174,6 +174,19 @@ override the process environment, and a pool file overrides the shared one.
 | `SOOTHFAST_RUNNER_PR_CACHE_MAX_AGE_DAYS` | `14` | A store not used for this long is dropped by the sweep |
 | `SOOTHFAST_RUNNER_PR_CACHE_HELPER_TIMEOUT` | `900` | Seconds one helper container (seed, save, delete, list) may run; the container is killed at the limit and the step counts as failed |
 | `SOOTHFAST_RUNNER_PR_CACHE_PHASE_TIMEOUT` | `2400` | Seconds the save after a job, or one store's sweep or drop, may take in all; at least twice the helper timeout plus the wait plus 60, or the launch fails |
+| `SOOTHFAST_RUNNER_PROXY_LOG` | `0` | `1` makes the proxy print one access line per request (see Logs and kept diagnostics). The proxy is shared by every pool on the host, so the setting is host-wide; it takes effect when the proxy container is created, and a running proxy of the other kind is left alone with a warning until you `podman rm -f` it |
+| `SOOTHFAST_RUNNER_PROXY_LOG_MAX_SIZE` | `20m` | Size at which the proxy container's log rotates; the log never exceeds about this on disk |
+| `SOOTHFAST_RUNNER_DIAG_DIR` | unset (off) | Absolute host directory (no spaces) where each job's runner diagnostics and listener output are copied when its container ends. Mode 700 |
+| `SOOTHFAST_RUNNER_DIAG_MAX_AGE_DAYS` | `14` | Entries older than this are removed at launch and by `keep.sh clean` |
+| `SOOTHFAST_RUNNER_DIAG_MAX_TOTAL` | `1g` | Oldest entries are removed while the directory is larger than this |
+| `SOOTHFAST_RUNNER_DIAG_MAX_FILE` | `16m` | Largest file copied from one job; a bigger file keeps its last bytes |
+| `SOOTHFAST_RUNNER_DIAG_MAX_JOB` | `128m` | Most bytes copied from one job |
+| `SOOTHFAST_RUNNER_DIAG_MAX_FILES` | `500` | Most files copied from one job |
+| `SOOTHFAST_RUNNER_DIAG_TIMEOUT` | `120` | Seconds the copy helper container may run; it is killed at the limit and the entry is dropped |
+| `SOOTHFAST_RUNNER_LISTENER_MAX` | `1m` | Tail of the listener's output kept per job (with diagnostics or held volumes on) |
+| `SOOTHFAST_RUNNER_HOLD` | `never` | `failed` keeps the volumes of a job that failed, was cancelled or was abandoned, or whose container exited non-zero; `always` keeps every job's; `never` removes them. A stopped container (unit stop) and a job that never started are never kept |
+| `SOOTHFAST_RUNNER_HOLD_MAX` | `3` | Most held jobs per pool; the oldest are removed first, at launch and by `keep.sh clean` |
+| `SOOTHFAST_RUNNER_HOLD_MAX_AGE_DAYS` | `3` | Held volumes older than this are removed |
 | `SOOTHFAST_RUNNER_API_TIMEOUT` | `30` | Seconds any GitHub API call may take (the connection gets 10) |
 | `SOOTHFAST_RUNNER_STATE_DIR` | `${XDG_STATE_HOME:-~/.local/state}/soothfast-runner` | Where the host keeps pull request cache metadata and locks |
 | `SOOTHFAST_RUNNER_NETWORK` | `soothfast-runner-net` | Internal Podman network the jobs attach to |
@@ -317,6 +330,80 @@ within the wait after the hook starts, a `GITHUB_ENV` write from the job-started
 hook reaches later steps, and `pull_requests` of a run holds the pull request for a
 branch that heads one (a branch heading two is refused on purpose).
 
+## Logs and kept diagnostics
+
+Everything here is off by default, and with the settings off a launch behaves
+exactly as before (the `_diag` tmpfs, the volumes removed at exit).
+`runner/logs.sh [pool]` prints where each of these lives for a pool: the unit
+journal command, the proxy log, the diagnostics directory with its newest
+entries, and the held volumes with a command to inspect one.
+
+**Proxy access log** (`SOOTHFAST_RUNNER_PROXY_LOG=1`). Read it with `podman logs -f
+soothfast-runner-proxy`; the container's log is size-bounded by
+`PROXY_LOG_MAX_SIZE`. One line per request:
+
+```
+2026-12-05T13:41:57Z 10.89.0.5 CONNECT github.com 443 allow TCP_TUNNEL/200
+2026-12-05T13:41:57Z 10.89.0.5 GET 192.168.1.9 80 deny TCP_DENIED/403
+```
+
+The fields are time, client container address, method, destination host, port,
+`allow` or `deny`, and squid's result and status. The format has no URL path,
+query, header, body or credential field, so none can be logged; an HTTPS
+`CONNECT` carries only host and port. A custom `SOOTHFAST_RUNNER_PROXY_CONF` is
+used as is unless it has an `access_log none` line, which the kit swaps for the
+log; with the log on and no such line the launch fails.
+
+**Kept diagnostics** (`SOOTHFAST_RUNNER_DIAG_DIR`). The runner's `_diag` directory is a
+tmpfs by default; with the setting on it is a per-job volume instead, and when
+the container ends its contents plus the tail of the listener's output are
+copied to `<dir>/<container>-<UTC time>/`. The copy runs in a helper container
+(`diag-helper.sh`) with no network, a read-only root, no capabilities and the
+volume mounted read-only, because the job controls that directory. The helper
+copies regular files only, never follows a link, accepts only plain names
+(letters, digits, `.`, `_`, `-`, not starting with a dot or dash) at most three
+levels deep, and stops at the per-file, per-job and file-count limits. The host
+never walks the tree. Entries are owned by the host user, mode 700 for
+directories and 600 for files, with no execute or setuid bits.
+
+The runner's trace writer takes the job's secret masker, but the worker logs are
+job detail: they can name repositories, branches, actions, paths and
+environment keys, and anything a step prints that the masker does not recognize.
+I checked only that the runner binaries carry the masker in the trace path; I did
+not read masked and unmasked worker logs side by side. Treat the directory as
+sensitive. It belongs to the host owner alone, which is why the kit creates it
+as 700 and `clean` keeps it so.
+
+**Held volumes** (`SOOTHFAST_RUNNER_HOLD=failed|always`). A kept job's runner and home volumes
+are renamed `soothfast-held-<UTC time>-<container>-<runner|home>` (labels survive a
+rename, so they still carry the pool); its other volumes are removed. A held
+volume holds whatever the job wrote, including checked-out sources and any
+secret a step put on disk. The kit finds the job's result in the listener's
+`Job ... completed with result: ...` line. The job controls what the runner
+process prints, so it can forge that line, which only changes whether its own
+volumes are kept. Inspect one without a network and read-only:
+
+```bash
+podman run --rm -it --network none --read-only --cap-drop=all \
+  --mount type=volume,source=soothfast-held-<time>-<container>-runner,destination=/v,ro \
+  --entrypoint bash <image>
+```
+
+Held volumes are removed oldest first past `HOLD_MAX` (per pool) or
+`HOLD_MAX_AGE_DAYS`, at every launch of a pool with a keep setting on and by
+`keep.sh clean [pool]`. Reclaiming a slot's leftovers never removes a held
+volume. `usage.sh` lists them as `held since <time>`.
+
+`systemd/soothfast-keep-clean.timer` runs `keep.sh clean` hourly; enable it with
+either keep setting so retention holds while no job launches.
+
+Settings that encode policy and stay fixed: the helper's resource limits
+(`--memory 512m`, `--pids-limit 64`, no network, no capabilities), the allowed
+file name pattern and depth of 3 in the copy, mode 700 and 600 on kept output,
+the 24 hours after which an abandoned `.partial-*` copy is removed, and the 5
+seconds `finish` waits for the listener capture to flush. They are security or
+bookkeeping limits with no operational reason to differ per host.
+
 ## Heartbeat and systemd
 
 `heartbeat.sh` groups the default pool and every pool with a file by repository.
@@ -338,7 +425,8 @@ exits non-zero at the end and names the repositories that failed.
 `<pool>-<mode>-<slot>`, for example `soothfast-runner@default-pr-1`), the heartbeat service
 and timer, and a stop unit whose `ExecStop` writes the `stop` heartbeat on
 shutdown. `soothfast-prcache-sweep.timer` runs `prcache.sh sweep` hourly (enable it when
-the pull request cache is on). Replace `/path/to/soothfast` with the checkout path and create the env file
+the pull request cache is on), and `soothfast-keep-clean.timer` runs `keep.sh clean` hourly (enable it
+when diagnostics or held volumes are kept). Replace `/path/to/soothfast` with the checkout path and create the env file
 (at least `SOOTHFAST_RUNNER_TOKEN_FILE` and `SOOTHFAST_RUNNER_IMAGE`).
 
 ## Disk use and cleanup
