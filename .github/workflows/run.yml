@@ -355,10 +355,10 @@ jobs:
           prebuild-stage: ${{ runner.temp }}/store
           bin-cache: "true"
       # Save only when this build compiled something, so the stamp names the
-      # commit the units were built at.
+      # tree the units were built at.
       - name: Check the target was rebuilt
         id: rebuilt
-        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.prebuild.outcome == 'success' && (steps.again.outcome == 'success' || steps.again.outcome == 'skipped') }}
+        if: ${{ !cancelled() && ((github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) || steps.target-cache.outputs.overlay == 'true') && steps.prebuild.outcome == 'success' && (steps.again.outcome == 'success' || steps.again.outcome == 'skipped') }}
         run: |
           if [ -n "$(find target/release -name invoked.timestamp -newer "$RUNNER_TEMP/build-start" -print -quit)" ]; then
             echo "rebuilt=true" >>"$GITHUB_OUTPUT"
@@ -369,18 +369,20 @@ jobs:
           rm -rf target/release/examples target/release/incremental
           DIR=target/release STAMP="$RUNNER_TEMP/build-start" .soothfast-action/action/prune-target.sh
           git rev-parse HEAD >target/release/.soothfast-base
+          git ls-tree -r -z HEAD >target/release/.soothfast-manifest
       - if: steps.rebuilt.outputs.rebuilt == 'true' && steps.local.outputs.dir == ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/release
           key: ${{ steps.target-cache.outputs.prefix }}-${{ github.sha }}
-      - name: Save the bench target and cargo registry to the local cache
+      - name: Save the bench target to the local cache
         if: steps.rebuilt.outputs.rebuilt == 'true' && steps.local.outputs.dir != ''
         env:
           PREFIX: ${{ steps.target-cache.outputs.prefix }}
-        run: |
-          .soothfast-action/action/local-cache.sh save "$PREFIX" target/release
-          .soothfast-action/action/local-cache.sh save registry ~/.cargo/registry
+        run: .soothfast-action/action/local-cache.sh save "$PREFIX" target/release
+      - name: Save the cargo registry to the local cache
+        if: steps.rebuilt.outputs.rebuilt == 'true' && steps.local.outputs.dir != '' && steps.target-cache.outputs.overlay != 'true'
+        run: .soothfast-action/action/local-cache.sh save registry ~/.cargo/registry
       # After a failed build too: the gate then compiles for itself and reports the error.
       - name: Gate
         if: ${{ !cancelled() && env.GATES_HERE == 'true' }}
