@@ -10,6 +10,9 @@
 <!-- What a consumer has to do. "Nothing" is a useful answer. -->
 <!-- /soothfast:notes -->
 
+### ✨ Features
+
+- Use a local dir for compile caches (#613)
 
 
 ## 0.14.3 - 2026-12-03
