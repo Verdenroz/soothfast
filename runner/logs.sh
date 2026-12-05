@@ -27,7 +27,7 @@ for pool in ${1:-$(pool_names)}; do
     if [ -n "$held" ]; then
       printf 'held volumes:  (%s, newest last)\n' "$HOLD"
       while read -r volume; do echo "  $volume"; done <<<"$held"
-      printf 'inspect one:   podman run --rm -it --network none --read-only --cap-drop=all --user 1000:1000 --mount type=volume,source=%s,destination=/v,ro --entrypoint bash %s\n' \
+      printf 'inspect one:   podman run --rm -it --network none --read-only --cap-drop=all --security-opt no-new-privileges --user 1000:1000 --mount type=volume,source=%s,destination=/v,ro,nosuid,nodev,noexec --entrypoint bash %s\n' \
         "$(tail -n 1 <<<"$held")" "${SOOTHFAST_RUNNER_IMAGE:-soothfast-runner:latest}"
     else
       printf 'held volumes:  none (SOOTHFAST_RUNNER_HOLD=failed keeps a failed job'"'"'s volumes)\n'

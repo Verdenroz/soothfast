@@ -414,6 +414,22 @@ proxy_log_lines_are_exact() {
     [ "$(podman inspect --format '{{.HostConfig.LogConfig.Size}}' "$keep_proxy")" = 1MB ]
 }
 
+# code_via PROXY URL: the status the proxy answers for a request (000 when the connection fails).
+code_via() {
+  podman run --rm --label "$box_label" --network "$smoke_network" --cap-drop=all --entrypoint curl "$IMAGE" -gs -o /dev/null -m 15 -w '%{http_code}' -x "http://$1:3128" "$2" || true
+}
+
+proxy_decisions_match_with_the_log_on_and_off() {
+  local url off on bad=0
+  for url in https://github.com https://index.crates.io/config.json "http://$gateway" "http://${lan:-192.0.2.1}" http://localtest.me \
+    http://169.254.169.254 http://10.0.0.1 http://172.16.0.1 "http://[::1]" "http://[fd00::1]" http://0.0.0.0 https://localhost; do
+    off=$(code_via "$smoke_proxy" "$url")
+    on=$(code_via "$keep_proxy" "$url")
+    [ "$off" = "$on" ] || { echo "$url: $off with the log off, $on with it on" >&2; bad=1; }
+  done
+  return "$bad"
+}
+
 proxy_log_off_prints_nothing() {
   curl_via "$smoke_proxy" https://github.com || true
   curl_via "$smoke_proxy" "http://$gateway/" || true
@@ -450,6 +466,7 @@ keep_collects_a_hostile_diag_volume_and_holds_a_failed_job() {
   echo "== logs and kept diagnostics"
   check "the proxy log has one exact line per request and no path, query or header" proxy_log_lines_are_exact
   check "a proxy with the log off prints no access lines" proxy_log_off_prints_nothing
+  check "the proxy answers every destination the same with the log off and on" proxy_decisions_match_with_the_log_on_and_off
   check "a hostile diagnostics volume is copied safely and a failed job's volumes are held" keep_collects_a_hostile_diag_volume_and_holds_a_failed_job
   exit "$failed"
 ) || failed=1

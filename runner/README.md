@@ -176,17 +176,19 @@ override the process environment, and a pool file overrides the shared one.
 | `SOOTHFAST_RUNNER_PR_CACHE_PHASE_TIMEOUT` | `2400` | Seconds the save after a job, or one store's sweep or drop, may take in all; at least twice the helper timeout plus the wait plus 60, or the launch fails |
 | `SOOTHFAST_RUNNER_PROXY_LOG` | `0` | `1` makes the proxy print one access line per request (see Logs and kept diagnostics). The proxy is shared by every pool on the host, so the setting is host-wide; it takes effect when the proxy container is created, and a running proxy of the other kind is left alone with a warning until you `podman rm -f` it |
 | `SOOTHFAST_RUNNER_PROXY_LOG_MAX_SIZE` | `20m` | Size at which the proxy container's log rotates; the log never exceeds about this on disk |
-| `SOOTHFAST_RUNNER_DIAG_DIR` | unset (off) | Absolute host directory (no spaces) where each job's runner diagnostics and listener output are copied when its container ends. Mode 700 |
+| `SOOTHFAST_RUNNER_DIAG_DIR` | unset (off) | Absolute host directory (no spaces) where each job's runner diagnostics and listener output are copied when its container ends. It must be a dedicated directory: the kit sets it to mode 700, removes entries in it that match its own naming, and refuses to start when it is the home directory or holds anything else |
 | `SOOTHFAST_RUNNER_DIAG_MAX_AGE_DAYS` | `14` | Entries older than this are removed at launch and by `keep.sh clean` |
 | `SOOTHFAST_RUNNER_DIAG_MAX_TOTAL` | `1g` | Oldest entries are removed while the directory is larger than this |
 | `SOOTHFAST_RUNNER_DIAG_MAX_FILE` | `16m` | Largest file copied from one job; a bigger file keeps its last bytes |
 | `SOOTHFAST_RUNNER_DIAG_MAX_JOB` | `128m` | Most bytes copied from one job |
 | `SOOTHFAST_RUNNER_DIAG_MAX_FILES` | `500` | Most files copied from one job |
-| `SOOTHFAST_RUNNER_DIAG_TIMEOUT` | `120` | Seconds the copy helper container may run; it is killed at the limit and the entry is dropped |
+| `SOOTHFAST_RUNNER_DIAG_TIMEOUT` | `120` | Seconds one helper container (the diagnostics copy, or measuring a volume to hold) may run; it is killed at the limit and the entry is dropped or the volume not held |
 | `SOOTHFAST_RUNNER_LISTENER_MAX` | `1m` | Tail of the listener's output kept per job (with diagnostics or held volumes on) |
 | `SOOTHFAST_RUNNER_HOLD` | `never` | `failed` keeps the volumes of a job that failed, was cancelled or was abandoned, or whose container exited non-zero; `always` keeps every job's; `never` removes them. A stopped container (unit stop) and a job that never started are never kept |
 | `SOOTHFAST_RUNNER_HOLD_MAX` | `3` | Most held jobs per pool; the oldest are removed first, at launch and by `keep.sh clean` |
 | `SOOTHFAST_RUNNER_HOLD_MAX_AGE_DAYS` | `3` | Held volumes older than this are removed |
+| `SOOTHFAST_RUNNER_HOLD_MAX_SIZE` | `8g` | Most disk one job's held volumes may use together, measured in a helper container when the job ends; a job over it, or one that cannot be measured in `DIAG_TIMEOUT` seconds or read in full, is removed and not held |
+| `SOOTHFAST_RUNNER_HOLD_MAX_TOTAL` | `20g` | Most disk all of a pool's held sets may use together (sizes recorded when each was held); the oldest are removed past it |
 | `SOOTHFAST_RUNNER_API_TIMEOUT` | `30` | Seconds any GitHub API call may take (the connection gets 10) |
 | `SOOTHFAST_RUNNER_STATE_DIR` | `${XDG_STATE_HOME:-~/.local/state}/soothfast-runner` | Where the host keeps pull request cache metadata and locks |
 | `SOOTHFAST_RUNNER_NETWORK` | `soothfast-runner-net` | Internal Podman network the jobs attach to |
@@ -347,6 +349,11 @@ soothfast-runner-proxy`; the container's log is size-bounded by
 2026-12-05T13:41:57Z 10.89.0.5 GET 192.168.1.9 80 deny TCP_DENIED/403
 ```
 
+The shipped `squid.conf` changed for every host, log on or off: its rules carry
+`annotate_transaction` verdict markers and end with an explicit allow instead of `allow all`.
+What is allowed and denied is the same, and `smoke.sh` checks the decisions match with the
+log off and on.
+
 The fields are time, client container address, method, destination host, port,
 `allow` or `deny`, and squid's result and status. The format has no URL path,
 query, header, body or credential field, so none can be logged; an HTTPS
@@ -357,7 +364,9 @@ log; with the log on and no such line the launch fails.
 **Kept diagnostics** (`SOOTHFAST_RUNNER_DIAG_DIR`). The runner's `_diag` directory is a
 tmpfs by default; with the setting on it is a per-job volume instead, and when
 the container ends its contents plus the tail of the listener's output are
-copied to `<dir>/<container>-<UTC time>/`. The copy runs in a helper container
+copied to `<dir>/<container>-<UTC time>/`. Diagnostics are a debugging aid, not an audit trail: the job
+controls what the runner writes into `_diag` and what the container prints, so it can suppress,
+truncate or forge them. The directory must be dedicated to the feature (see the setting). The copy runs in a helper container
 (`diag-helper.sh`) with no network, a read-only root, no capabilities and the
 volume mounted read-only, because the job controls that directory. The helper
 copies regular files only, never follows a link, accepts only plain names
@@ -384,11 +393,19 @@ process prints, so it can forge that line, which only changes whether its own
 volumes are kept. Inspect one without a network and read-only:
 
 ```bash
-podman run --rm -it --network none --read-only --cap-drop=all \
-  --mount type=volume,source=soothfast-held-<time>-<container>-runner,destination=/v,ro \
+podman run --rm -it --network none --read-only --cap-drop=all --security-opt no-new-privileges \
+  --user 1000:1000 \
+  --mount type=volume,source=soothfast-held-<time>-<container>-runner,destination=/v,ro,nosuid,nodev,noexec \
   --entrypoint bash <image>
 ```
 
+Holding suits pools whose jobs are trusted: a job decides how much it writes and
+whether its result line says it failed, so a hostile job could fill the disk with
+held volumes. `HOLD_MAX_SIZE` and `HOLD_MAX_TOTAL` cap what it can pin (measured by a
+helper container, never by the host walking the tree), together with `HOLD_MAX` and
+`HOLD_MAX_AGE_DAYS`. Renaming a volume needs `podman volume rename`, which I
+verified on Podman 6.2.1 and did not check on older releases; where the rename
+fails the kit logs it and removes the volume, so the job is simply not held.
 Held volumes are removed oldest first past `HOLD_MAX` (per pool) or
 `HOLD_MAX_AGE_DAYS`, at every launch of a pool with a keep setting on and by
 `keep.sh clean [pool]`. Reclaiming a slot's leftovers never removes a held
@@ -397,7 +414,9 @@ volume. `usage.sh` lists them as `held since <time>`.
 `systemd/soothfast-keep-clean.timer` runs `keep.sh clean` hourly; enable it with
 either keep setting so retention holds while no job launches.
 
-Settings that encode policy and stay fixed: the helper's resource limits
+The capture of the listener's output reads at most 64k at a time, so a job that prints without
+newlines cannot grow the host process, and a failed write to the capture file never stops the
+output reaching the journal. Settings that encode policy and stay fixed: the helper's resource limits
 (`--memory 512m`, `--pids-limit 64`, no network, no capabilities), the allowed
 file name pattern and depth of 3 in the copy, mode 700 and 600 on kept output,
 the 24 hours after which an abandoned `.partial-*` copy is removed, and the 5

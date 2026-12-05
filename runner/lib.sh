@@ -105,6 +105,10 @@ load_pool() {
   HOLD_MAX=${SOOTHFAST_RUNNER_HOLD_MAX:-3}
   # shellcheck disable=SC2034 # read by keep.sh
   HOLD_MAX_AGE_DAYS=${SOOTHFAST_RUNNER_HOLD_MAX_AGE_DAYS:-3}
+  # shellcheck disable=SC2034 # read by keep.sh
+  HOLD_MAX_SIZE=${SOOTHFAST_RUNNER_HOLD_MAX_SIZE:-8g}
+  # shellcheck disable=SC2034 # read by keep.sh
+  HOLD_MAX_TOTAL=${SOOTHFAST_RUNNER_HOLD_MAX_TOTAL:-20g}
 }
 
 # check_keep: fail when a setting of the proxy log, the kept diagnostics or the held volumes is malformed.
@@ -121,10 +125,24 @@ check_keep() {
     value=$setting
     [[ ${!value} =~ ^[1-9][0-9]{0,8}$ ]] || { echo "SOOTHFAST_RUNNER_$setting must be a positive integer, got ${!value}" >&2; return 1; }
   done
-  for setting in PROXY_LOG_MAX_SIZE DIAG_MAX_TOTAL DIAG_MAX_FILE DIAG_MAX_JOB LISTENER_MAX; do
+  for setting in PROXY_LOG_MAX_SIZE DIAG_MAX_TOTAL DIAG_MAX_FILE DIAG_MAX_JOB LISTENER_MAX HOLD_MAX_SIZE HOLD_MAX_TOTAL; do
     value=$setting
     numfmt --from=iec "${!value^^}" >/dev/null 2>&1 || { echo "SOOTHFAST_RUNNER_$setting must be a size such as 16m, got ${!value}" >&2; return 1; }
   done
+  [ -z "$DIAG_DIR" ] || check_diag_dir
+}
+
+# check_diag_dir: fail unless the diagnostics directory is one the kit may clean, that is not the home
+# directory and holds nothing but entries this feature created.
+check_diag_dir() {
+  local stamp='[0-9]{8}T[0-9]{6}Z' foreign
+  if [ "$(realpath -m -- "$DIAG_DIR")" = "$(realpath -m -- "$HOME")" ]; then
+    echo "SOOTHFAST_RUNNER_DIAG_DIR must not be the home directory" >&2
+    return 1
+  fi
+  [ -d "$DIAG_DIR" ] || return 0
+  foreign=$(find "$DIAG_DIR" -mindepth 1 -maxdepth 1 -printf '%y %f\n' | { grep -vE "^d ([A-Za-z0-9][A-Za-z0-9._-]*-$stamp(-[0-9]+)?|\.partial-.+)$" || true; } | head -n 1)
+  [ -z "$foreign" ] || { echo "SOOTHFAST_RUNNER_DIAG_DIR must be a dedicated directory, but $DIAG_DIR holds: ${foreign#? }" >&2; return 1; }
 }
 
 # cpuset SLOT: the slot's cpuset, else the shared one, else nothing.
@@ -192,12 +210,14 @@ check_stores() {
 # proxy_conf: prints the squid.conf to mount; with the log on it is the configured one with its
 # `access_log none` line replaced by the shipped access log lines.
 proxy_conf() {
-  local conf=$STATE_DIR/proxy/$PROXY.conf
+  local conf=$STATE_DIR/proxy/$PROXY.conf tmp
   [ "$PROXY_LOG" = 1 ] || { echo "$PROXY_CONF"; return 0; }
   mkdir -p "$STATE_DIR/proxy"
-  sed -e "/^access_log none\$/{r $RUNNER_DIR/proxy/access-log.conf" -e 'd}' "$PROXY_CONF" >"$conf.tmp"
-  grep -q '^access_log stdio:' "$conf.tmp" || { rm -f "$conf.tmp"; echo "SOOTHFAST_RUNNER_PROXY_LOG needs an 'access_log none' line in $PROXY_CONF" >&2; return 1; }
-  mv "$conf.tmp" "$conf"
+  tmp=$(mktemp "$conf.XXXXXX")
+  sed -e "/^access_log none\$/{r $RUNNER_DIR/proxy/access-log.conf" -e 'd}' "$PROXY_CONF" >"$tmp"
+  grep -q '^access_log stdio:' "$tmp" || { rm -f "$tmp"; echo "SOOTHFAST_RUNNER_PROXY_LOG needs an 'access_log none' line in $PROXY_CONF" >&2; return 1; }
+  chmod 644 "$tmp"
+  mv "$tmp" "$conf"
   echo "$conf"
 }
 

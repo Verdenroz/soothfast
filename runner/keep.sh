@@ -22,23 +22,40 @@ bytes() {
 }
 
 # capture FILE MAX: copies stdin to stdout and keeps between MAX and twice MAX of the last bytes in
-# FILE and FILE.old; FILE.done appears at the end of the input.
+# FILE and FILE.old; FILE.done appears at the end of the input. The job writes the input, so it is
+# read in chunks of at most 64k bytes (rotation works inside a line), and a failed write to FILE
+# never stops the copy to stdout, which would detach the launch from the container's output.
 capture() {
-  local file=$1 max line size=0
+  local file=$1 max chunk line rc size=0 nl=$'\n'
+  set +e
+  trap '' PIPE
+  export LC_ALL=C
   max=$(bytes "$2")
-  : >"$file"
+  chunk=$((max < 65536 ? max : 65536))
+  [ "$chunk" -ge 1 ] || chunk=1
+  : >"$file" 2>/dev/null
   rm -f "$file.old" "$file.done"
-  while IFS= read -r line || [ -n "$line" ]; do
-    printf '%s\n' "$line"
-    printf '%s\n' "$line" >>"$file"
-    size=$((size + ${#line} + 1))
+  while :; do
+    IFS= read -r -n "$chunk" line
+    rc=$?
+    nl=$'\n'
+    if [ "$rc" != 0 ]; then
+      [ -n "$line" ] || break
+      nl=
+    elif [ "${#line}" -ge "$chunk" ]; then
+      nl=
+    fi
+    printf '%s%s' "$line" "$nl"
+    printf '%s%s' "$line" "$nl" >>"$file" 2>/dev/null
+    size=$((size + ${#line} + ${#nl}))
     if [ "$size" -ge "$max" ]; then
-      mv "$file" "$file.old"
-      : >"$file"
+      mv -f "$file" "$file.old" 2>/dev/null
+      : >"$file" 2>/dev/null
       size=0
     fi
   done
-  : >"$file.done"
+  : >"$file.done" 2>/dev/null
+  return 0
 }
 
 # outcome FILE: none when the listener never started a job, started when it printed no result, else the result.
@@ -54,6 +71,18 @@ outcome() {
 should_hold() {
   [ "$HOLD" != never ] && [ "$2" != 1 ] && [ "$3" != none ] || return 1
   [ "$HOLD" = always ] || [ "$1" != 0 ] || { [ "$3" != Succeeded ] && [ "$3" != Skipped ]; }
+}
+
+# measure VOLUME: prints the bytes of disk the volume uses, measured in a helper container that
+# cannot reach the network or write; fails when the helper fails, is out of time or cannot read it all.
+measure() {
+  local out
+  out=$(timeout --foreground -k 10 "$((DIAG_TIMEOUT + 15))" podman run --rm --timeout "$DIAG_TIMEOUT" --label "soothfast-runner.helper=$1" \
+    --network none --read-only --cap-drop=all --security-opt no-new-privileges --user 1000:1000 --memory 512m --pids-limit 64 \
+    --mount "type=volume,source=$1,destination=/v,ro,nosuid,nodev,noexec" \
+    --entrypoint "$diag_helper" "${SOOTHFAST_RUNNER_IMAGE:-soothfast-runner:latest}" size | tail -c 256) || return 1
+  [[ $out =~ (^|$'\n')size\ ([0-9]{1,15})$ ]] || return 1
+  echo "${BASH_REMATCH[2]}"
 }
 
 # collect NAME VOLUME LISTENER: copies the diagnostics volume into DIAG_DIR/NAME-STAMP through the
@@ -73,7 +102,7 @@ collect() {
     --network none --read-only --cap-drop=all --security-opt no-new-privileges --user 0:0 --memory 512m --pids-limit 64 \
     --mount "type=volume,source=$volume,destination=/diag,ro,nosuid,nodev,noexec" \
     --mount "type=bind,source=$partial,destination=/out,rw,nosuid,nodev,noexec" \
-    --entrypoint "$diag_helper" "$image" copy "$max_file" "$max_job" "$DIAG_MAX_FILES") || { rm -rf "$partial"; log "the diagnostics helper failed for $name"; return 1; }
+    --entrypoint "$diag_helper" "$image" copy "$max_file" "$max_job" "$DIAG_MAX_FILES" | tail -c 512) || { rm -rf "$partial"; log "the diagnostics helper failed for $name"; return 1; }
   [[ $out =~ (^|$'\n')done\ [0-9]{1,9}\ [0-9]{1,12}\ [0-9]{1,9}$ ]] || { rm -rf "$partial"; log "unexpected output from the diagnostics helper for $name"; return 1; }
   cat "$listener.old" "$listener" 2>/dev/null | tail -c "$(bytes "$LISTENER_MAX")" >"$partial/listener.log" || true
   chmod 600 "$partial/listener.log"
@@ -85,7 +114,7 @@ collect() {
 # finish POOL CONTAINER STATUS STOPPED LISTENER VOLUME...: keeps the diagnostics, then holds or
 # removes the volumes.
 finish() {
-  local pool=$1 name=$2 status=$3 stopped=$4 listener=$5 volume held=0 result stamp i
+  local pool=$1 name=$2 status=$3 stopped=$4 listener=$5 volume held=0 result stamp i size total=0
   shift 5
   load_pool "$pool"
   for ((i = 0; i < 50; i++)); do
@@ -96,14 +125,30 @@ finish() {
   result=$(outcome "$listener")
   if should_hold "$status" "$stopped" "$result"; then held=1; fi
   stamp=$(date -u +%Y%m%dT%H%M%SZ)
+  if [ "$held" = 1 ]; then
+    for volume in "$@"; do
+      [[ $volume == *-runner || $volume == *-home ]] || continue
+      size=$(measure "$volume") || { log "not holding $name: could not measure $volume"; held=0; break; }
+      total=$((total + size))
+    done
+  fi
+  if [ "$held" = 1 ] && [ "$total" -gt "$(bytes "$HOLD_MAX_SIZE")" ]; then
+    log "not holding $name: its volumes use $total bytes, over SOOTHFAST_RUNNER_HOLD_MAX_SIZE"
+    held=0
+  fi
   for volume in "$@"; do
-    if [ "$held" = 1 ] && [[ $volume == *-runner || $volume == *-home ]]; then
-      podman volume rename "$volume" "$held_prefix$stamp-$volume" >/dev/null
+    if [ "$held" = 1 ] && [[ $volume == *-runner || $volume == *-home ]] &&
+      podman volume rename "$volume" "$held_prefix$stamp-$volume" >/dev/null 2>&1; then
       log "holding $held_prefix$stamp-$volume (job result: $result, exit $status)"
     else
+      [ "$held" = 0 ] || [[ $volume != *-runner && $volume != *-home ]] || log "could not rename $volume; removing it"
       podman volume rm "$volume" >/dev/null
     fi
   done
+  if [ "$held" = 1 ]; then
+    mkdir -p "$STATE_DIR/held"
+    echo "$total" >"$STATE_DIR/held/$held_prefix$stamp-$name"
+  fi
   clean_pool
 }
 
@@ -134,24 +179,42 @@ clean_diag() {
   done
 }
 
-# clean_held: removes the pool's held volume sets older than HOLD_MAX_AGE_DAYS, then the oldest beyond HOLD_MAX.
+# remove_held SET: removes a held set's volumes and its size record.
+remove_held() {
+  local volume
+  log "removing the held volumes $1"
+  for volume in "$1-runner" "$1-home"; do
+    ! podman volume exists "$volume" || podman volume rm "$volume" >/dev/null || log "could not remove $volume"
+  done
+  rm -f -- "$STATE_DIR/held/$1"
+}
+
+# clean_held: removes the pool's held volume sets older than HOLD_MAX_AGE_DAYS, then the oldest beyond
+# HOLD_MAX sets or HOLD_MAX_TOTAL bytes. A set without a size record counts as HOLD_MAX_SIZE.
 clean_held() {
-  local sets set count cutoff stamp volume
-  sets=$(podman volume ls -q --filter label=soothfast-runner=1 --filter "label=soothfast-runner.pool=$POOL" |
-    { grep -E "^$held_prefix$stamp_re-.+-(runner|home)$" || true; } | sed -E 's/-(runner|home)$//' | sort -u)
-  [ -n "$sets" ] || return 0
+  local set cutoff stamp total size live=() per_set
   cutoff=$(($(date +%s) - HOLD_MAX_AGE_DAYS * 86400))
-  count=$(wc -l <<<"$sets")
-  for set in $sets; do
+  per_set=$(bytes "$HOLD_MAX_SIZE")
+  while IFS= read -r set; do
+    [ -n "$set" ] || continue
     stamp=${set#"$held_prefix"}
     stamp=${stamp:0:16}
-    if [ "$(stamp_epoch "$stamp")" -lt "$cutoff" ] || [ "$count" -gt "$HOLD_MAX" ]; then
-      log "removing the held volumes $set"
-      for volume in "$set-runner" "$set-home"; do
-        ! podman volume exists "$volume" || podman volume rm "$volume" >/dev/null || log "could not remove $volume"
-      done
-      count=$((count - 1))
-    fi
+    if [ "$(stamp_epoch "$stamp")" -lt "$cutoff" ]; then remove_held "$set"; else live+=("$set"); fi
+  done < <(podman volume ls -q --filter label=soothfast-runner=1 --filter "label=soothfast-runner.pool=$POOL" |
+    { grep -E "^$held_prefix$stamp_re-.+-(runner|home)$" || true; } | sed -E 's/-(runner|home)$//' | sort -u)
+  while [ "${#live[@]}" -gt "$HOLD_MAX" ]; do
+    remove_held "${live[0]}"
+    live=("${live[@]:1}")
+  done
+  while [ "${#live[@]}" -gt 0 ]; do
+    total=0
+    for set in "${live[@]}"; do
+      size=$(cat "$STATE_DIR/held/$set" 2>/dev/null || true)
+      total=$((total + ${size:-$per_set}))
+    done
+    [ "$total" -gt "$(bytes "$HOLD_MAX_TOTAL")" ] || break
+    remove_held "${live[0]}"
+    live=("${live[@]:1}")
   done
 }
 

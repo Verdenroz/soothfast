@@ -2,10 +2,19 @@
 # Runs in a throwaway container with no network. Copies the runner's _diag volume, which a job can
 # write to, into the directory the host mounted at /out. Regular files only, never through a link,
 # with every name checked and the sizes capped; each copy is mode 0600 and each directory 0700.
-# The host reads only the last line, which says how much was copied.
-# Usage: diag-helper.sh copy MAX_FILE MAX_JOB MAX_FILES
+# The host reads only the last line, which says how much was copied. `size` instead prints how
+# much disk a volume mounted read-only at /v uses, and fails when anything in it cannot be read.
+# Usage: diag-helper.sh copy MAX_FILE MAX_JOB MAX_FILES | size
 set -euo pipefail
 umask 077
+
+if [ "${1:-}" = size ]; then
+  tree=${DIAG_SRC:-/v}
+  [ -d "$tree" ] && [ ! -L "$tree" ]
+  used=$(du -s -x --block-size=1 -- "$tree" | cut -f1)
+  echo "size $used"
+  exit 0
+fi
 
 src=${DIAG_SRC:-/diag}
 out=${DIAG_OUT:-/out}
@@ -18,7 +27,7 @@ max_file=$2 max_job=$3 max_files=$4
 [ -d "$src" ] && [ ! -L "$src" ]
 
 files=0 bytes=0 skipped=0
-# newest names first; at most ten times the file cap of entries is ever listed
+# lists at most ten times the file cap of entries, whatever the tree holds
 while IFS= read -r -d '' record; do
   size=${record##*$'\t'}
   rel=${record%$'\t'*}

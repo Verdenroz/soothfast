@@ -109,8 +109,8 @@ case $1 in
         key=$(sed -E 's/.*index \.Labels "([^"]+)".*/\1/' <<<"$4")
         sed -n "s/^$key=//p" "$PV/l/$5" 2>/dev/null | grep . || echo '<no value>'
         ;;
-      rm) shift 2; for v in "$@"; do rm -rf "$PV/v/$v" "$PV/l/$v"; done ;;
-      rename) mv "$PV/v/$3" "$PV/v/$4"; mv "$PV/l/$3" "$PV/l/$4" ;;
+      rm) shift 2; for v in "$@"; do chmod -R u+rwX "$PV/v/$v" 2>/dev/null; rm -rf "$PV/v/$v" "$PV/l/$v"; done ;;
+      rename) [ -z "${RENAME_FAIL:-}" ] || exit 125; mv "$PV/v/$3" "$PV/v/$4"; mv "$PV/l/$3" "$PV/l/$4" ;;
       ls)
         shift 2
         filters=()
@@ -165,7 +165,7 @@ case $1 in
       for m in "${mounts[@]}"; do
         source=$(sed -E 's/.*source=([^,]+).*/\1/' <<<"$m")
         case $m in
-          *destination=/diag*) env+=("DIAG_SRC=$PV/v/$source") ;;
+          *destination=/diag* | *destination=/v,*) env+=("DIAG_SRC=$PV/v/$source") ;;
           *destination=/out*) env+=("DIAG_OUT=$source") ;;
         esac
       done
@@ -1315,6 +1315,7 @@ held_set() {
 held_clean_enforces_count_and_age_per_pool() {
   fresh_pc 'SOOTHFAST_RUNNER_HOLD_MAX=2
 SOOTHFAST_RUNNER_HOLD_MAX_AGE_DAYS=3
+SOOTHFAST_RUNNER_HOLD_MAX_TOTAL=1000g
 '
   local s5 s2 s1 s0
   s5=$(date -u -d '5 days ago' +%Y%m%dT%H%M%SZ)
@@ -1442,12 +1443,6 @@ diag_helper_caps_total_and_count() {
   diag_helper 4000 1000000 2 >/dev/null && [ "$(find "$work/dout" -type f | wc -l)" = 2 ]
 }
 
-diag_helper_reads_through_a_pipe_of_many_files() {
-  diag_tree
-  seq 1 3000 | (cd "$work/dsrc/pages" && xargs touch)
-  diag_helper 4000 1000000 50 | grep -Eq '^done 50 '
-}
-
 diag_clean_enforces_age_and_total() {
   fresh_pc "SOOTHFAST_RUNNER_DIAG_DIR=$work/diag
 SOOTHFAST_RUNNER_DIAG_MAX_AGE_DAYS=14
@@ -1455,7 +1450,7 @@ SOOTHFAST_RUNNER_DIAG_MAX_TOTAL=30k
 "
   mkdir -p "$work/diag"
   local d
-  for d in c1-20261101T000000Z:20 c1-20261120T000000Z:2 c1-20261121T000000Z:1 c1-20261122T000000Z:0 odd-name:30; do
+  for d in c1-20261101T000000Z:20 c1-20261120T000000Z:2 c1-20261121T000000Z:1 c1-20261122T000000Z:0; do
     mkdir "$work/diag/${d%%:*}"
     head -c 12000 /dev/zero >"$work/diag/${d%%:*}/f"
     touch -d "${d##*:} days ago" "$work/diag/${d%%:*}"
@@ -1464,7 +1459,7 @@ SOOTHFAST_RUNNER_DIAG_MAX_TOTAL=30k
   touch -d '3 days ago' "$work/diag/.partial-c1-AAAAAA"
   kp clean default || return 1
   [ ! -e "$work/diag/c1-20261101T000000Z" ] && [ ! -e "$work/diag/c1-20261120T000000Z" ] &&
-    [ -e "$work/diag/c1-20261121T000000Z" ] && [ -e "$work/diag/c1-20261122T000000Z" ] && [ -e "$work/diag/odd-name" ] &&
+    [ -e "$work/diag/c1-20261121T000000Z" ] && [ -e "$work/diag/c1-20261122T000000Z" ] &&
     [ ! -e "$work/diag/.partial-c1-AAAAAA" ] && [ -e "$work/diag/.partial-c1-BBBBBB" ]
 }
 
@@ -1533,13 +1528,249 @@ check "capture passes output through and keeps a bounded tail" capture_is_bounde
 check "keep settings are validated and named" keep_settings_are_validated
 check "the diagnostics helper copies only regular files with valid names, truncated and private" diag_helper_copies_only_safe_regular_files
 check "the diagnostics helper caps the job total and the file count" diag_helper_caps_total_and_count
-check "the diagnostics helper lists a bounded number of entries" diag_helper_reads_through_a_pipe_of_many_files
-check "kept diagnostics are cleaned by age and total size, leaving other names" diag_clean_enforces_age_and_total
+check "kept diagnostics are cleaned by age and total size, oldest first" diag_clean_enforces_age_and_total
 check "the diagnostics directory and its entries are mode 700" diag_dir_is_private
 check "an unlabelled diagnostics volume is not copied" diag_unlabelled_volume_is_refused
 check "_diag is a volume only when diagnostics are kept" diag_mount_is_a_volume_only_when_kept
 check "the proxy log replaces only the access_log line and logs no path or header" proxy_conf_replaces_only_the_access_log_line
 check "the proxy gets a bounded log driver only when the log is on" proxy_is_created_with_a_bounded_log_only_when_asked
+
+capture_survives_a_newline_free_flood() {
+  fresh_pc
+  local bytes
+  bytes=$(head -c 24000000 /dev/zero | tr '\0' a | (ulimit -v 80000; kp capture "$work/cap" 1m) | wc -c)
+  [ "$bytes" = 24000000 ] && [ -e "$work/cap.done" ] &&
+    [ "$(stat -c %s "$work/cap")" -le 1114112 ] && [ "$(stat -c %s "$work/cap.old")" -le 1114112 ] &&
+    [ "$(( $(stat -c %s "$work/cap") + $(stat -c %s "$work/cap.old") ))" -ge 1048576 ]
+}
+
+capture_keeps_line_endings_exactly() {
+  fresh_pc
+  local want got
+  want=$(printf 'one\n\ntwo\nthree-without-newline')
+  got=$(printf 'one\n\ntwo\nthree-without-newline' | kp capture "$work/cap" 1m; echo x)
+  [ "$got" = "${want}x" ] && [ "$(cat "$work/cap")" = "$want" ] &&
+    [ "$(head -c 100000 /dev/zero | tr '\0' b | kp capture "$work/cap" 1m | wc -c)" = 100000 ] &&
+    [ "$(printf '%s\n' "$(head -c 65536 /dev/zero | tr '\0' c)" | kp capture "$work/cap" 1m | wc -c)" = 65537 ]
+}
+
+capture_never_detaches_the_launch_from_the_output() {
+  fresh_pc
+  mkdir "$work/ro" && chmod 555 "$work/ro"
+  local got
+  got=$(printf 'a\nb\n' | kp capture "$work/ro/cap" 1m; echo "rc=$?") && [ "$got" = $'a\nb\nrc=0' ] &&
+    got=$(printf 'a\nb\n' | kp capture "$work/missing-dir/cap" 1m; echo "rc=$?") && [ "$got" = $'a\nb\nrc=0' ]
+  local status=$?
+  chmod 755 "$work/ro"
+  return "$status"
+}
+
+held_volume_over_the_size_cap_is_removed_not_held() {
+  fresh_pc 'SOOTHFAST_RUNNER_HOLD=failed
+SOOTHFAST_RUNNER_HOLD_MAX_SIZE=64k
+'
+  job_volume c1 c1-runner
+  job_volume c1 c1-home
+  head -c 200000 /dev/zero >"$work/pc/pv/v/c1-runner/big"
+  listener_file "$work/listener" Failed
+  kp finish default c1 0 0 "$work/listener" c1-runner c1-home 2>"$work/err" || return 1
+  [ "$(held_count)" = 0 ] && [ ! -e "$work/pc/pv/v/c1-runner" ] && [ ! -e "$work/pc/pv/v/c1-home" ] && grep -q 'HOLD_MAX_SIZE' "$work/err"
+}
+
+held_volume_that_cannot_be_measured_is_not_held() {
+  fresh_pc 'SOOTHFAST_RUNNER_HOLD=failed
+'
+  job_volume c1 c1-runner
+  job_volume c1 c1-home
+  mkdir "$work/pc/pv/v/c1-home/sealed" && : >"$work/pc/pv/v/c1-home/sealed/f" && chmod 000 "$work/pc/pv/v/c1-home/sealed"
+  listener_file "$work/listener" Failed
+  kp finish default c1 0 0 "$work/listener" c1-runner c1-home 2>"$work/err"
+  local status=$?
+  chmod 755 "$work/pc/pv/v/c1-home/sealed" 2>/dev/null || true
+  [ "$status" = 0 ] && [ "$(held_count)" = 0 ] && grep -q 'could not measure' "$work/err"
+}
+
+held_total_cap_removes_the_oldest_sets() {
+  fresh_pc 'SOOTHFAST_RUNNER_HOLD_MAX=10
+SOOTHFAST_RUNNER_HOLD_MAX_SIZE=10k
+SOOTHFAST_RUNNER_HOLD_MAX_TOTAL=15k
+'
+  local s3 s2 s1
+  s3=$(date -u -d '3 hours ago' +%Y%m%dT%H%M%SZ)
+  s2=$(date -u -d '2 hours ago' +%Y%m%dT%H%M%SZ)
+  s1=$(date -u -d '1 hour ago' +%Y%m%dT%H%M%SZ)
+  held_set "$s3" c1 default
+  held_set "$s2" c2 default
+  held_set "$s1" c3 default
+  mkdir -p "$work/pc/state/held"
+  echo 9000 >"$work/pc/state/held/soothfast-held-$s3-c1"
+  echo 9000 >"$work/pc/state/held/soothfast-held-$s1-c3"
+  kp clean default || return 1
+  [ ! -e "$work/pc/pv/v/soothfast-held-$s3-c1-runner" ] && [ ! -e "$work/pc/state/held/soothfast-held-$s3-c1" ] &&
+    [ ! -e "$work/pc/pv/v/soothfast-held-$s2-c2-runner" ] && [ -e "$work/pc/pv/v/soothfast-held-$s1-c3-home" ] &&
+    [ -e "$work/pc/state/held/soothfast-held-$s1-c3" ]
+}
+
+held_set_is_recorded_and_a_failed_rename_falls_back_to_removal() {
+  fresh_pc 'SOOTHFAST_RUNNER_HOLD=failed
+'
+  job_volume c1 c1-runner
+  job_volume c1 c1-home
+  listener_file "$work/listener" Failed
+  kp finish default c1 0 0 "$work/listener" c1-runner c1-home 2>/dev/null || return 1
+  [ "$(held_count)" = 2 ] && [ -n "$(ls "$work/pc/state/held")" ] || return 1
+  job_volume c2 c2-runner
+  job_volume c2 c2-home
+  RENAME_FAIL=1 kp finish default c2 0 0 "$work/listener" c2-runner c2-home 2>"$work/err" || return 1
+  [ "$(held_count)" = 2 ] && [ ! -e "$work/pc/pv/v/c2-runner" ] && [ ! -e "$work/pc/pv/v/c2-home" ] && grep -q 'could not rename' "$work/err"
+}
+
+proxy_conf_is_safe_under_concurrent_slots() {
+  fresh_pc
+  export SOOTHFAST_RUNNER_CONFIG_DIR=$work/pcfg
+  local i out
+  for i in $(seq 40); do
+    ( SOOTHFAST_RUNNER_STATE_DIR=$work/pc/state bash -c "source $dir/lib.sh; load_pool default; PROXY_LOG=1; PROXY=tproxy; proxy_conf" >"$work/conf.$i" 2>&1 ) &
+  done
+  wait
+  for i in $(seq 40); do
+    out=$(cat "$work/conf.$i")
+    [ "$out" = "$work/pc/state/proxy/tproxy.conf" ] || return 1
+  done
+  [ "$(find "$work/pc/state/proxy" -type f | wc -l)" = 1 ] &&
+    [ "$(diff "$dir/proxy/squid.conf" "$work/pc/state/proxy/tproxy.conf" | grep -c '^<')" = 1 ] && [ "$(stat -c %a "$work/pc/state/proxy/tproxy.conf")" = 644 ]
+}
+
+diag_dir_must_be_dedicated() {
+  fresh_pc "SOOTHFAST_RUNNER_DIAG_DIR=$work/diag
+"
+  mkdir -p "$work/diag"
+  kp clean default >/dev/null 2>&1 || return 1
+  mkdir "$work/diag/c1-20261101T000000Z" "$work/diag/.partial-c1-AAAAAA"
+  kp clean default >/dev/null 2>&1 || return 1
+  : >"$work/diag/notes.txt"
+  ! kp clean default >/dev/null 2>"$work/err" && grep -q 'dedicated' "$work/err" || return 1
+  rm "$work/diag/notes.txt"
+  mkdir "$work/diag/photos"
+  ! kp clean default >/dev/null 2>&1 || return 1
+  rmdir "$work/diag/photos"
+  printf 'SOOTHFAST_RUNNER_DIAG_DIR=%s\n' "$HOME" >"$work/pcfg/env2" && cat "$work/pcfg/env2" >>"$work/pcfg/env"
+  ! kp clean default >/dev/null 2>"$work/err" && grep -q 'home directory' "$work/err"
+}
+
+logs_script_prints_a_locked_down_inspect_command() {
+  fresh_pc "SOOTHFAST_RUNNER_DIAG_DIR=$work/diag
+SOOTHFAST_RUNNER_PROXY_LOG=1
+"
+  held_set "$(date -u +%Y%m%dT%H%M%SZ)" c1 default
+  mkdir -p "$work/diag/c1-20261101T000000Z"
+  local out
+  out=$(PATH=$work/bin:$PATH PV=$work/pc/pv SOOTHFAST_RUNNER_CONFIG_DIR=$work/pcfg SOOTHFAST_RUNNER_STATE_DIR=$work/pc/state "$dir/logs.sh" default) || return 1
+  grep -q 'proxy log:     on' <<<"$out" && grep -q 'c1-20261101T000000Z' <<<"$out" && grep -q -e '--network none' <<<"$out" &&
+    grep -q 'ro,nosuid,nodev,noexec' <<<"$out" && grep -q -e '--read-only' <<<"$out" && grep -q -e '--cap-drop=all' <<<"$out" &&
+    grep -q 'soothfast-held-.*-c1-runner' <<<"$out"
+}
+
+diag_helper_bounds_its_listing() {
+  diag_tree
+  rm -rf "$work/dsrc/"* && mkdir "$work/dsrc/many"
+  seq 1 200 | (cd "$work/dsrc/many" && xargs -I{} sh -c 'echo x >f{}')
+  local out
+  out=$(diag_helper 4000 1000000 1) || return 1
+  [[ $out =~ ^done\ ([0-9]+)\ [0-9]+\ ([0-9]+)$ ]] && [ "${BASH_REMATCH[1]}" = 1 ] && [ $((BASH_REMATCH[1] + BASH_REMATCH[2])) -le 10 ]
+}
+
+diag_helper_copies_hard_links_sparse_and_odd_files_safely() {
+  diag_tree
+  rm -rf "$work/dsrc/"* "$work/dout/"*
+  echo shared >"$work/dsrc/a.log"
+  ln "$work/dsrc/a.log" "$work/dsrc/b.log"
+  truncate -s 5G "$work/dsrc/sparse.log"
+  truncate -s 2T "$work/dsrc/huge.log"
+  echo secret >"$work/dsrc/sealed.log" && chmod 000 "$work/dsrc/sealed.log"
+  : >"$work/dsrc/$(printf 'tab\tname.log')"
+  : >"$work/dsrc/$(printf 'new\nline.log')"
+  local out
+  out=$(diag_helper 4000 1000000 100) || return 1
+  chmod 600 "$work/dsrc/sealed.log"
+  [ -f "$work/dout/a.log" ] && [ -f "$work/dout/b.log" ] && [ "$(stat -c %h "$work/dout/a.log")" = 1 ] &&
+    [ "$(stat -c %s "$work/dout/sparse.log")" = 4000 ] && [ ! -e "$work/dout/huge.log" ] && [ ! -e "$work/dout/sealed.log" ] &&
+    [ "$(find "$work/dout" -type f | wc -l)" = 3 ] && [[ $out =~ ^done\ 3\  ]]
+}
+
+launch_arguments_with_the_settings_off_match_the_recorded_ones() {
+  local mode got want
+  mkdir -p "$work/emptycfg"
+  export SOOTHFAST_RUNNER_CONFIG_DIR=$work/emptycfg
+  for mode in pr trusted; do
+    got=$(bash -c "source $dir/lib.sh; load_pool default; VOLUME_PREFIX=sf-x; PR_CACHE_ACTIVE=; sandbox_args $mode 1")
+    want=$(recorded_launch_arguments)
+    [ "$mode" = pr ] || want=$(sed -e 's|^soothfast-cache:/cache:ro$|soothfast-cache:/cache:rw|' -e 's|^RUNNER_POOL=pr$|RUNNER_POOL=trusted|' <<<"$want")
+    [ "$got" = "$want" ] || { diff <(echo "$want") <(echo "$got") >&2; return 1; }
+  done
+}
+
+recorded_launch_arguments() {
+  cat <<'ARGS'
+--rm
+--read-only
+--cap-drop=all
+--security-opt
+no-new-privileges
+--network
+soothfast-runner-net
+--cpus
+8
+--memory
+13g
+--memory-swap
+13g
+--pids-limit
+4096
+--tmpfs
+/tmp:rw,exec,nosuid,size=4g
+--mount
+type=volume,source=sf-x-home,destination=/home/runner
+--mount
+type=volume,source=sf-x-runner,destination=/opt/runner
+--mount
+type=tmpfs,destination=/opt/runner/_diag,tmpfs-size=256m,U=true
+-v
+soothfast-cache:/cache:ro
+-e
+SOOTHFAST_LOCAL_CACHE=/cache
+-e
+CARGO_BUILD_JOBS=8
+-e
+HTTP_PROXY=http://soothfast-runner-proxy:3128
+-e
+HTTPS_PROXY=http://soothfast-runner-proxy:3128
+-e
+http_proxy=http://soothfast-runner-proxy:3128
+-e
+https_proxy=http://soothfast-runner-proxy:3128
+-e
+NO_PROXY=soothfast-runner-proxy,localhost,127.0.0.1,::1
+-e
+no_proxy=soothfast-runner-proxy,localhost,127.0.0.1,::1
+-e
+RUNNER_POOL=pr
+ARGS
+}
+
+check "a newline-free flood is read in bounded chunks and the capture stays bounded" capture_survives_a_newline_free_flood
+check "capture passes every byte through, newlines included" capture_keeps_line_endings_exactly
+check "a failing capture file never stops the output" capture_never_detaches_the_launch_from_the_output
+check "a held set over the size cap is removed, not held" held_volume_over_the_size_cap_is_removed_not_held
+check "a volume that cannot be measured is not held" held_volume_that_cannot_be_measured_is_not_held
+check "held sets past the total cap are removed oldest first, unrecorded ones counting as the cap" held_total_cap_removes_the_oldest_sets
+check "a held set is recorded and a failed rename removes the volumes" held_set_is_recorded_and_a_failed_rename_falls_back_to_removal
+check "concurrent slots writing the proxy config always get a whole file" proxy_conf_is_safe_under_concurrent_slots
+check "the diagnostics directory must be dedicated and not the home directory" diag_dir_must_be_dedicated
+check "logs.sh prints a read-only, no-network inspect command for a held volume" logs_script_prints_a_locked_down_inspect_command
+check "the diagnostics helper stops listing at ten times the file cap" diag_helper_bounds_its_listing
+check "the diagnostics helper handles hard links, sparse, oversized, unreadable and odd names" diag_helper_copies_hard_links_sparse_and_odd_files_safely
+check "launch arguments with the settings off equal the recorded ones" launch_arguments_with_the_settings_off_match_the_recorded_ones
 
 guard_finish || failed=1
 exit "$failed"
