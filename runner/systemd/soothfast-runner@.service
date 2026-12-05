@@ -1,0 +1,11 @@
+[Unit]
+Description=soothfast ephemeral runner, instance <slot>-<pool>
+
+[Service]
+EnvironmentFile=%h/.config/soothfast-runner.env
+ExecStart=/usr/bin/bash -c 'i=$$1; exec /path/to/soothfast/runner/launch.sh "$${i%%%%-*}" "$${i#*-}"' _ %i
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
