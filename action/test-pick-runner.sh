@@ -20,13 +20,15 @@ placed() {
   printf '{"bench":{"container":"%s","runs_on":%s},"regen":{"container":"img:1","runs_on":%s},"test":{"container":"","runs_on":%s}}' "$2" "$1" "$host" "$host"
 }
 
-# pick NAME RUNNERS PLACEMENT_WANT EXPECTED
+all_hosted=$(jq -cn --argjson h "$host" '["bench","test","check","docs","site","regen"] | map({key: ., value: {runs_on: $h, container: ""}}) | from_entries')
+
+# pick NAME RUNNERS PLACEMENT_WANT EXPECTED: the expected classes over an all-hosted map
 pick() {
   : >"$work/out"
   NOW=$now RUNNERS=$2 PLACEMENT_WANT=$3 RUNS_ON=$host GITHUB_OUTPUT=$work/out "$here/pick-runner.sh"
   local got expected
   got=$(jq -cS . <<<"$(sed 's/^placement=//' "$work/out")")
-  expected=$(jq -cS . <<<"$4")
+  expected=$(jq -cS --argjson e "$4" '. * $e' <<<"$all_hosted")
   if [ "$got" != "$expected" ]; then
     echo "FAIL $1: $got"
     failed=1
@@ -77,8 +79,35 @@ split='{"bench":{"want":["self-hosted","soothfast"],"image":"img:1","ttl":180},"
 split_out='{"bench":{"runs_on":["self-hosted","soothfast"],"container":""},"docs":{"runs_on":["self-hosted","small"],"container":""},"test":{"runs_on":"ubuntu-latest","container":"img:3"}}'
 pick "classes resolve to different pools in one run" "$two" "$split" "$split_out"
 
-fallback=$(jq -cn --argjson h "$host" '["bench","test","check","docs","site","regen"] | map({key: ., value: {runs_on: $h, container: ""}}) | from_entries')
-pick "malformed want" "$fresh" "{oops" "$fallback"
-pick "empty want" "$fresh" "" "$fallback"
+pick "malformed want" "$fresh" "{oops" "$all_hosted"
+pick "empty want" "$fresh" "" "$all_hosted"
+pick "an empty object want" "$fresh" '{}' "$all_hosted"
+pick "an array want" "$fresh" '[]' "$all_hosted"
+pick "a want that is not a list" "$fresh" '{"bench":{"want":"self-hosted","image":"img:1"}}' '{"bench":{"runs_on":"ubuntu-latest","container":"img:1"}}'
+pick "an empty want list" "$fresh" '{"bench":{"want":[],"image":"img:1"}}' '{"bench":{"runs_on":"ubuntu-latest","container":"img:1"}}'
+pick "a want list of non-strings" "$fresh" '{"bench":{"want":[1],"image":"img:1"}}' '{"bench":{"runs_on":"ubuntu-latest","container":"img:1"}}'
+pick "a ttl that is not a number falls back to 180" "{\"t\":$((now - 100)),\"labels\":$sets}" "$(want "$soth" '"x"')" "$(placed "$soth" '')"
+pick "a ttl of zero falls back to 180" "{\"t\":$((now - 200)),\"labels\":$sets}" "$(want "$soth" 0)" "$(placed "$host" img:1)"
+pick "a vars map with a key named t is a map" "{\"t\":\"x\",\"SOOTHFAST_RUNNERS\":$fresh_beat}" "$(want "$soth")" "$(placed "$soth" '')"
+pick "a classless image that is not a string" "$fresh" '{"bench":{"want":null,"image":5}}' '{"bench":{"runs_on":"ubuntu-latest","container":""}}'
+
+# Without jq the script still writes the all-hosted map.
+mkdir "$work/bin"
+ln -s "$(command -v date)" "$work/bin/date"
+: >"$work/out"
+PATH=$work/bin NOW=$now RUNNERS=$fresh PLACEMENT_WANT=$(want "$soth") RUNS_ON=$host GITHUB_OUTPUT=$work/out "$(command -v bash)" "$here/pick-runner.sh"
+if [ "$(sed 's/^placement=//' "$work/out" | jq -cS .)" != "$(jq -cS . <<<"$all_hosted")" ]; then
+  echo "FAIL without jq: $(cat "$work/out")"
+  failed=1
+fi
+: >"$work/out"
+if PATH=$work/bin NOW=$now RUNS_ON='' GITHUB_OUTPUT=$work/out "$(command -v bash)" "$here/pick-runner.sh" 2>"$work/err"; then
+  echo "FAIL an empty RUNS_ON exited 0"
+  failed=1
+fi
+if [ -s "$work/out" ] || ! grep -q RUNS_ON "$work/err"; then
+  echo "FAIL an empty RUNS_ON wrote an output or no message"
+  failed=1
+fi
 
 exit "$failed"

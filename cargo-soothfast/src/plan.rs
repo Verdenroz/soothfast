@@ -60,6 +60,12 @@ struct Trigger {
 }
 
 impl Trigger {
+    /// Whether this is a pull request from outside the repository, whose
+    /// checkout is not trusted to say where its jobs run.
+    fn is_fork_pr(&self) -> bool {
+        self.event.as_deref() == Some("pull_request") && !self.own_repo
+    }
+
     /// The labels a job on `pool` tries: none for an event the pool leaves
     /// out, a fork pull request or a push off the default branch; `trusted`
     /// for a default-branch push; else `labels`.
@@ -274,7 +280,14 @@ fn build(
         Some(base) => changed_since(root, Some(base)).map_err(|e| e.to_string())?,
         None => None,
     };
-    let ci = init::ci(root)?;
+    let trigger = Trigger {
+        own_repo: pr.head_repo.is_some() && pr.head_repo == pr.repo,
+        ..trigger.clone()
+    };
+    let mut ci = init::ci(root)?;
+    if trigger.is_fork_pr() {
+        ci = base_runner(root, base, ci);
+    }
     let config = Config::load(root)?;
     let mut skip = config.ci()?;
     // Regeneration runs in the gate job, which needs a package to gate.
@@ -295,10 +308,6 @@ fn build(
         pins.runner = Some(ci.runs_on_json());
     }
     let landing = landing::detect(root, base, pr);
-    let trigger = Trigger {
-        own_repo: pr.head_repo.is_some() && pr.head_repo == pr.repo,
-        ..trigger.clone()
-    };
     let skipped = match (&mut rust, &changed) {
         (Some(rust), Some(touched)) if !landing && !labels.iter().any(|l| l == TEST_ALL_LABEL) => {
             own::leave_out(root, &config, rust, docs, touched)?
@@ -334,6 +343,30 @@ fn build(
     plan.check_names()?;
     plan.reused = plan.stored_passes(root)?;
     Ok(plan)
+}
+
+/// `ci` with the `[runner]` settings, pools and jobs a fork pull request's
+/// checkout names replaced by the base branch's, so the fork cannot pick its
+/// own runners. Settings the base cannot supply fall back to the defaults.
+fn base_runner(root: &Path, base: Option<&str>, ci: Ci) -> Ci {
+    let from_base = base
+        .and_then(|b| invoke::git_in(root, &["show", &format!("{b}:soothfast.toml")]).ok())
+        .and_then(|text| Ci::parse(&text).ok());
+    if from_base.is_none() {
+        eprintln!(
+            "plan: could not read soothfast.toml at the base; a fork pull request runs on ubuntu-latest"
+        );
+    }
+    let trusted = from_base.unwrap_or_default();
+    Ci {
+        labels: trusted.labels,
+        image: trusted.image,
+        events: trusted.events,
+        heartbeat_ttl: trusted.heartbeat_ttl,
+        pools: trusted.pools,
+        jobs: trusted.jobs,
+        ..ci
+    }
 }
 
 /// Whether `docs check` would build rustdoc JSON for the `[docs] package`s.
@@ -1035,8 +1068,8 @@ pub(in crate::plan) mod tests {
         };
         let dispatch = trigger("workflow_dispatch", false, false);
         assert!(want_of(&dispatch, &one_pool(), "bench").is_none());
-        let allowed = with("[\"workflow_dispatch\", \"schedule\", \"merge_group\"]");
-        for event in ["workflow_dispatch", "schedule", "merge_group"] {
+        let allowed = with("[\"workflow_dispatch\", \"merge_group\"]");
+        for event in ["workflow_dispatch", "merge_group"] {
             let t = trigger(event, false, false);
             assert_eq!(want_of(&t, &allowed, "bench").unwrap(), ["h"], "{event}");
         }
@@ -1140,6 +1173,51 @@ pub(in crate::plan) mod tests {
                 "{class}"
             );
         }
+    }
+
+    fn base_repo(tag: &str, toml: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("soothfast-base-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            let mut all = vec!["-c", "user.name=t", "-c", "user.email=t@t"];
+            all.extend(args);
+            invoke::git_in(&dir, &all).unwrap()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::write(dir.join("soothfast.toml"), toml).unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "base"]);
+        dir
+    }
+
+    #[test]
+    fn a_fork_takes_its_runner_settings_from_the_base() {
+        let base = "[runner]\nlabels = [\"ubuntu-24.04\"]\n";
+        let root = base_repo("fork", base);
+        let fork = "[runner]\nlabels = [\"self-hosted\", \"mine\"]\n\n[runner.pools.p]\nlabels = [\"self-hosted\", \"mine\"]\n\n[runner.jobs]\nbench = \"p\"\n\n[test]\nci = false\n";
+        let checkout = Ci::parse(fork).unwrap();
+        let ci = base_runner(&root, Some("main"), checkout.clone());
+        assert_eq!(ci.runs_on_json(), "\"ubuntu-24.04\"");
+        assert!(ci.pools.is_empty() && ci.jobs.is_empty());
+        assert!(
+            !ci.runs_test(),
+            "settings outside [runner] stay the checkout's"
+        );
+        let unreadable = base_runner(&root, Some("nope"), checkout.clone());
+        assert_eq!(unreadable.runs_on_json(), "\"ubuntu-latest\"");
+        assert!(unreadable.pools.is_empty());
+        let none = base_runner(&root, None, checkout);
+        assert_eq!(none.runs_on_json(), "\"ubuntu-latest\"");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn only_a_pull_request_from_outside_is_a_fork() {
+        assert!(trigger("pull_request", false, false).is_fork_pr());
+        assert!(!trigger("pull_request", false, true).is_fork_pr());
+        assert!(!trigger("push", true, false).is_fork_pr());
+        assert!(!Trigger::default().is_fork_pr());
     }
 
     #[test]

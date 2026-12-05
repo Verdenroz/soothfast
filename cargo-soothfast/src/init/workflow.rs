@@ -439,4 +439,18 @@ mod tests {
         };
         assert!(!workflow(&light).contains("runners"));
     }
+
+    #[test]
+    fn a_runner_key_other_than_labels_or_pools_keeps_the_inline_workflow() {
+        let w = Workspace {
+            ci: Ci::parse("[runner]\nheartbeat_ttl = 90\nevents = [\"push\"]\n").unwrap(),
+            ..ws(&["a"], None)
+        };
+        let text = workflow(&w);
+        assert!(
+            !text.contains("run.yml@") && !text.contains("runners"),
+            "{text}"
+        );
+        assert!(w.inline());
+    }
 }

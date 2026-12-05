@@ -2,7 +2,7 @@
 //! `[runner]` and `[test] ci` in `soothfast.toml`, and the packages
 //! `[docs] package` names for `docs check` (read by `config::docs`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use soothfast_site::toml::{TomlValue, logical_lines, parse_value};
 
@@ -13,13 +13,7 @@ use super::ecosystem::table_name;
 pub const CLASSES: [&str; 5] = ["bench", "test", "check", "docs", "site"];
 
 /// The events `events` selects from.
-pub const EVENTS: [&str; 5] = [
-    "pull_request",
-    "push",
-    "workflow_dispatch",
-    "schedule",
-    "merge_group",
-];
+pub const EVENTS: [&str; 4] = ["pull_request", "push", "workflow_dispatch", "merge_group"];
 
 /// The events that use a pool when `events` is unset.
 const DEFAULT_EVENTS: [&str; 2] = ["pull_request", "push"];
@@ -29,6 +23,9 @@ const DEFAULT_HEARTBEAT_TTL: u64 = 180;
 
 /// The least a `heartbeat_ttl` may be, so a pool's usual beat interval fits.
 const MIN_HEARTBEAT_TTL: u64 = 60;
+
+/// The most a `heartbeat_ttl` may be, so a dead pool cannot hold jobs for long.
+const MAX_HEARTBEAT_TTL: u64 = 3600;
 
 /// One `[runner.pools.NAME]` table. Unset `image`, `events` and
 /// `heartbeat_ttl` take the `[runner]` values.
@@ -70,25 +67,42 @@ impl Ci {
     pub fn parse(text: &str) -> Result<Ci, String> {
         let mut ci = Ci::default();
         let mut table = Table::Other;
+        let mut path = String::new();
+        let mut tables = BTreeSet::new();
+        let mut keys = BTreeSet::new();
         for (lineno, line) in logical_lines(text) {
             if let Some(name) = table_name(&line) {
-                table = match name {
-                    "runner" => Table::Runner,
-                    "runner.jobs" => Table::Jobs,
+                let array = name.starts_with('[');
+                let bare = name.trim_start_matches('[').trim_end_matches(']');
+                table = match bare {
+                    "runner" | "runner.jobs" | "test" if array => Table::Other,
+                    "runner" if !array => Table::Runner,
+                    "runner.jobs" if !array => Table::Jobs,
                     "test" => Table::Test,
-                    _ => match name.strip_prefix("runner.pools.") {
-                        Some(pool) if is_pool_name(pool) => {
-                            ci.pools.entry(pool.to_string()).or_default();
-                            Table::Pool(pool.to_string())
-                        }
-                        Some(pool) => {
+                    _ => match bare.strip_prefix("runner.pools.") {
+                        Some(pool) if !array && is_pool_name(pool) => Table::Pool(pool.to_string()),
+                        Some(pool) if !array => {
                             return Err(format!(
                                 "line {lineno}: pool name {pool:?} is lowercase letters, digits and `-`"
                             ));
                         }
-                        None => Table::Other,
+                        _ => Table::Other,
                     },
                 };
+                if bare == "runner" || bare.starts_with("runner.") {
+                    if matches!(table, Table::Other) {
+                        return Err(format!(
+                            "line {lineno}: unknown table [{bare}]; valid: [runner], [runner.pools.NAME], [runner.jobs]"
+                        ));
+                    }
+                    if !tables.insert(bare.to_string()) {
+                        return Err(format!("line {lineno}: [{bare}] appears twice"));
+                    }
+                    if let Table::Pool(pool) = &table {
+                        ci.pools.entry(pool.clone()).or_default();
+                    }
+                }
+                path = bare.to_string();
                 continue;
             }
             let Some((key, value)) = line.split_once('=') else {
@@ -98,13 +112,28 @@ impl Ci {
                 return Err(format!("line {lineno}: expected `key = value`"));
             };
             let (key, value) = (key.trim(), value.trim());
+            if !matches!(table, Table::Other | Table::Test)
+                && !keys.insert((path.clone(), key.to_string()))
+            {
+                return Err(format!(
+                    "line {lineno}: duplicate key `{key}` under [{path}]"
+                ));
+            }
             match &table {
                 Table::Runner => match key {
                     "labels" => ci.labels = Some(label_list(lineno, "runner", key, value)?),
                     "image" => ci.image = Some(image_value(lineno, "runner", value)?),
                     "events" => ci.events = Some(events_value(lineno, "runner", value)?),
                     "heartbeat_ttl" => ci.heartbeat_ttl = Some(ttl_value(lineno, "runner", value)?),
-                    k => return Err(format!("line {lineno}: unknown `{k}` under [runner]")),
+                    k if ["pools", "jobs"]
+                        .iter()
+                        .any(|t| k == *t || k.starts_with(&format!("{t}."))) =>
+                    {
+                        return Err(format!(
+                            "line {lineno}: `{key}` under [runner] is a table; write pools as [runner.pools.NAME] and jobs as [runner.jobs]"
+                        ));
+                    }
+                    k => return Err(unknown_key(lineno, k, "runner")),
                 },
                 Table::Pool(name) => {
                     let at = format!("runner.pools.{name}");
@@ -117,10 +146,16 @@ impl Ci {
                         "heartbeat_ttl" => {
                             pool.heartbeat_ttl = Some(ttl_value(lineno, &at, value)?)
                         }
-                        k => return Err(format!("line {lineno}: unknown `{k}` under [{at}]")),
+                        k => return Err(unknown_key(lineno, k, &at)),
                     }
                 }
                 Table::Jobs => {
+                    if key.starts_with(['"', '\'']) {
+                        return Err(format!(
+                            "line {lineno}: write the class name unquoted under [runner.jobs]; valid: {}",
+                            CLASSES.join(", ")
+                        ));
+                    }
                     if !CLASSES.contains(&key) {
                         return Err(format!(
                             "line {lineno}: unknown job class {key:?} under [runner.jobs]; valid: {}",
@@ -211,9 +246,10 @@ impl Ci {
         }
     }
 
-    /// Whether the settings leave the workflow at its defaults.
+    /// Whether the settings leave the workflow at its defaults: only labels
+    /// and pools change what it says.
     pub fn is_default(&self) -> bool {
-        !self.has_runner() && self.runs_test()
+        self.labels.is_none() && self.pools.is_empty() && self.runs_test()
     }
 
     /// Whether any `[runner]` setting is made.
@@ -329,6 +365,15 @@ fn defaults(events: &Option<Vec<String>>, ttl: Option<u64>, image: &Option<Strin
     text
 }
 
+fn unknown_key(lineno: usize, key: &str, at: &str) -> String {
+    let form = if key.contains(['.', '"', '\'']) {
+        "; write a plain key, not a dotted or quoted one"
+    } else {
+        ""
+    };
+    format!("line {lineno}: unknown `{key}` under [{at}]{form}")
+}
+
 fn is_pool_name(name: &str) -> bool {
     !name.is_empty()
         && name
@@ -338,7 +383,10 @@ fn is_pool_name(name: &str) -> bool {
 
 fn pinned(image: &str) -> bool {
     image.split_once("@sha256:").is_some_and(|(name, hex)| {
-        !name.is_empty() && hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+        !name.is_empty()
+            && !name.contains(char::is_whitespace)
+            && hex.len() == 64
+            && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     })
 }
 
@@ -373,9 +421,13 @@ fn events_value(lineno: usize, at: &str, value: &str) -> Result<Vec<String>, Str
 
 fn ttl_value(lineno: usize, at: &str, value: &str) -> Result<u64, String> {
     match parse_value(value) {
-        Ok(TomlValue::Int(secs)) if secs >= MIN_HEARTBEAT_TTL as i64 => Ok(secs as u64),
+        Ok(TomlValue::Int(secs))
+            if (MIN_HEARTBEAT_TTL..=MAX_HEARTBEAT_TTL).contains(&(secs as u64)) && secs > 0 =>
+        {
+            Ok(secs as u64)
+        }
         _ => Err(format!(
-            "line {lineno}: `heartbeat_ttl` under [{at}] is a whole number of seconds, at least {MIN_HEARTBEAT_TTL}"
+            "line {lineno}: `heartbeat_ttl` under [{at}] is a whole number of seconds, from {MIN_HEARTBEAT_TTL} to {MAX_HEARTBEAT_TTL}"
         )),
     }
 }
@@ -413,7 +465,7 @@ mod tests {
         format!(
             "[runner]\nlabels = [\"a\",\"b\"]\nevents = [\"push\"]\nheartbeat_ttl = 90\nimage = \"{}\"\n\n\
              [runner.pools.big]\nlabels = [\"self-hosted\",\"big\"]\ntrusted = [\"self-hosted\",\"big-trusted\"]\n\n\
-             [runner.pools.small]\nlabels = [\"self-hosted\",\"small\"]\nevents = [\"schedule\"]\nheartbeat_ttl = 120\nimage = \"{}\"\n\n\
+             [runner.pools.small]\nlabels = [\"self-hosted\",\"small\"]\nevents = [\"workflow_dispatch\"]\nheartbeat_ttl = 120\nimage = \"{}\"\n\n\
              [runner.jobs]\nbench = \"big\"\ndocs = \"small\"\ntest = \"big\"\n",
             digest('a'),
             digest('b')
@@ -449,7 +501,7 @@ mod tests {
         assert_eq!(ci.pool_image(big), Some(digest('a').as_str()));
         assert_eq!(ci.pool_image(small), Some(digest('b').as_str()));
         assert!(ci.pool_event(big, "push") && !ci.pool_event(big, "pull_request"));
-        assert!(ci.pool_event(small, "schedule") && !ci.pool_event(small, "push"));
+        assert!(ci.pool_event(small, "workflow_dispatch") && !ci.pool_event(small, "push"));
         assert_eq!((ci.pool_ttl(big), ci.pool_ttl(small)), (90, 120));
     }
 
@@ -537,5 +589,113 @@ mod tests {
         assert_eq!(merged.labels, table.labels);
         assert_eq!(merged.pools, table.pools);
         assert_eq!(merged.jobs, table.jobs);
+    }
+
+    #[test]
+    fn unknown_or_malformed_runner_tables_are_errors_naming_the_valid_ones() {
+        for table in [
+            "[runner.other]",
+            "[runner.pools]",
+            "[[runner.pools.p]]",
+            "[[runner]]",
+            "[[runner.jobs]]",
+        ] {
+            let err = pool_error(&format!("{table}\nlabels = [\"x\"]\n"));
+            assert!(
+                err.contains("[runner.pools.NAME]") && err.contains("[runner.jobs]"),
+                "{table}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn repeated_tables_and_keys_are_errors() {
+        let pool = "[runner.pools.p]\nlabels = [\"x\"]\n";
+        let jobs = "[runner.jobs]\ntest = \"p\"\n";
+        assert!(pool_error(&format!("{pool}{pool}{jobs}")).contains("twice"));
+        assert!(pool_error(&format!("{pool}{jobs}{jobs}")).contains("twice"));
+        assert!(
+            pool_error("[runner]\nlabels = [\"a\"]\n[runner]\nimage = \"x\"\n").contains("twice")
+        );
+        let key = pool_error("[runner]\nlabels = [\"a\"]\nlabels = [\"b\"]\n");
+        assert!(key.contains("duplicate") && key.contains("labels"), "{key}");
+        let dup = format!("{pool}labels = [\"y\"]\n{jobs}");
+        assert!(pool_error(&dup).contains("duplicate"));
+        let job = pool_error(&format!(
+            "{pool}[runner.jobs]\ntest = \"p\"\ntest = \"p\"\n"
+        ));
+        assert!(job.contains("duplicate"));
+    }
+
+    #[test]
+    fn an_image_is_one_reference_with_a_lowercase_sha256_digest() {
+        let ok = format!(
+            "[runner]\nimage = \"ghcr.io/o/r@sha256:{}\"\n",
+            "a1".repeat(32)
+        );
+        assert!(Ci::parse(&ok).is_ok());
+        for image in [
+            format!("ghcr.io/o/r @sha256:{}", "a".repeat(64)),
+            format!(" r@sha256:{}", "a".repeat(64)),
+            format!("r@sha256:{}", "A".repeat(64)),
+            format!("r@sha256:{}x", "a".repeat(64)),
+            format!("r@sha256:{} --privileged", "a".repeat(64)),
+            format!("r@sha256:{}", "a".repeat(65)),
+        ] {
+            let text = format!("[runner]\nimage = \"{image}\"\n");
+            assert!(Ci::parse(&text).is_err(), "{image:?}");
+        }
+    }
+
+    #[test]
+    fn the_heartbeat_ttl_has_an_upper_bound() {
+        assert!(Ci::parse("[runner]\nheartbeat_ttl = 3600\n").is_ok());
+        let err = pool_error("[runner]\nheartbeat_ttl = 3601\n");
+        assert!(err.contains("3600"), "{err}");
+    }
+
+    #[test]
+    fn schedule_is_not_an_event_a_pool_serves() {
+        let err = pool_error("[runner]\nevents = [\"schedule\"]\n");
+        assert!(
+            err.contains("\"schedule\"") && err.contains("workflow_dispatch"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn valid_toml_forms_the_reader_lacks_say_which_form_to_use() {
+        let dotted = pool_error("[runner]\npools.big.labels = [\"x\"]\n");
+        assert!(dotted.contains("[runner.pools.NAME]"), "{dotted}");
+        let inline = pool_error("[runner]\npools = { big = { labels = [\"x\"] } }\n");
+        assert!(inline.contains("[runner.pools.NAME]"), "{inline}");
+        let jobs = pool_error("[runner]\njobs = { bench = \"big\" }\n");
+        assert!(jobs.contains("[runner.jobs]"), "{jobs}");
+        let quoted = pool_error("[runner.jobs]\n\"bench\" = \"big\"\n");
+        assert!(quoted.contains("unquoted"), "{quoted}");
+        let in_pool = pool_error("[runner.pools.p]\nlabels.x = [\"x\"]\n");
+        assert!(in_pool.contains("plain key"), "{in_pool}");
+    }
+
+    #[test]
+    fn a_runner_key_alone_keeps_the_default_workflow() {
+        for text in [
+            "heartbeat_ttl = 90",
+            "image = \"r@sha256:",
+            "events = [\"push\"]",
+        ] {
+            let text = if text.starts_with("image") {
+                format!("[runner]\n{text}{}\"\n", "a".repeat(64))
+            } else {
+                format!("[runner]\n{text}\n")
+            };
+            assert!(Ci::parse(&text).unwrap().is_default(), "{text}");
+        }
+        assert!(
+            !Ci::parse("[runner]\nlabels = [\"x\"]\n")
+                .unwrap()
+                .is_default()
+        );
+        assert!(!Ci::parse(&big_and_small()).unwrap().is_default());
     }
 }
