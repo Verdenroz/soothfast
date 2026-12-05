@@ -118,7 +118,7 @@ impl Reading<'_> {
         let mut forcing = Forcing::default();
         for file in touched {
             let forces = self.forces(file);
-            let forced = if !ignored(self.ignore, file, self.inputs.declared(file)) {
+            let forced = if !ignored(self.ignore, file, self.exempt(file)) {
                 forces
             } else if self.built.is_some_and(|built| built.reads(file)) {
                 forcing.overridden.push(file.clone());
@@ -134,6 +134,12 @@ impl Reading<'_> {
             }
         }
         forcing
+    }
+
+    fn exempt(&self, file: &str) -> bool {
+        self.inputs.declared(file)
+            || self.test.inputs.iter().any(|g| glob::matches(g, file))
+            || used_workflow(file, self.workflows)
     }
 
     fn forces(&self, file: &str) -> bool {
@@ -173,13 +179,20 @@ impl Forcing {
     }
 }
 
+/// Whether `file` is a workflow, composite action or other `.github/` file the
+/// calling run uses.
+pub(crate) fn used_workflow(file: &str, workflows: Option<&BTreeSet<String>>) -> bool {
+    file.starts_with(".github/") && !unused_workflow(file, workflows)
+}
+
 /// Whether the `[gate] ignore` list covers `file`. Build-wide files, files
-/// that configure the build and declared inputs are never ignored.
-pub(crate) fn ignored(ignore: &[String], file: &str, declared: bool) -> bool {
+/// that configure the build and `exempt` ones (declared inputs, used
+/// workflows) are never ignored.
+pub(crate) fn ignored(ignore: &[String], file: &str, exempt: bool) -> bool {
     ignore.iter().any(|g| glob::matches(g, file))
         && !build_wide(file)
         && !configures_build(Path::new(file))
-        && !declared
+        && !exempt
 }
 
 /// Whether `file` is a workflow the calling run does not use. `workflows`
@@ -570,16 +583,13 @@ mod tests {
 
     #[test]
     fn an_ignored_file_the_build_did_not_read_does_not_force() {
-        let used = ".github/workflows/build.yml";
-        assert_eq!(
-            ignoring_paths("gate-ignore-plain", &[used], &[], &[])
-                .file
-                .as_deref(),
-            Some(used)
+        let got = ignoring_paths(
+            "gate-ignore-unread",
+            &["app/probes.toml"],
+            &["app/probes.toml"],
+            &[],
         );
-        let got = ignoring_paths("gate-ignore-unread", &[used], &[used], &[]);
         assert_eq!(got.file, None);
-        assert_eq!(got.skipped, [used]);
         assert!(got.overridden.is_empty());
     }
 
@@ -642,6 +652,44 @@ mod tests {
         .unwrap();
         assert!(inputs.declared("app/data/x.json"));
         assert!(!ignored(&["app/data/*".into()], "app/data/x.json", true));
+    }
+
+    #[test]
+    fn an_ignore_entry_cannot_hide_a_used_workflow_or_action() {
+        for (n, file) in [
+            CALLER,
+            ".github/workflows/build.yml",
+            ".github/actions/setup/action.yml",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let got = blind(&format!("gate-ignore-used-{n}"), &[file], &[".github/**"]);
+            assert_eq!(got.file.as_deref(), Some(file), "{file}");
+        }
+        let got = blind(
+            "gate-ignore-unused",
+            &[".github/workflows/labeler.yml"],
+            &[".github/**"],
+        );
+        assert_eq!(got.file, None);
+    }
+
+    #[test]
+    fn an_ignore_entry_cannot_hide_a_test_input() {
+        let test = TestConfig {
+            inputs: vec!["app/data/*".into()],
+            ..ignoring()
+        };
+        let got = verdict(
+            "gate-ignore-test-input",
+            &["app/data/x.json"],
+            test,
+            &["app/data/*"],
+            None,
+        );
+        assert_eq!(got.file.as_deref(), Some("app/data/x.json"));
+        assert!(got.skipped.is_empty());
     }
 
     #[test]

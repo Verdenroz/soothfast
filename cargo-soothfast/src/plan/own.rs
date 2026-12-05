@@ -8,7 +8,7 @@ use std::path::Path;
 use crate::benchexe;
 use crate::config::Config;
 use crate::gate::unchanged::{
-    build_wide, calling_workflow, ignored, unused_workflow, workflow_closure,
+    build_wide, calling_workflow, ignored, unused_workflow, used_workflow, workflow_closure,
 };
 use crate::glob;
 use crate::init::RustPlan;
@@ -61,6 +61,8 @@ pub(super) fn leave_out(
             touched,
             &config.gate_ignore(&p)?,
             &ci_inputs,
+            &test,
+            workflows.as_ref(),
             built.as_ref(),
         );
         let leaves = own.contains(&p)
@@ -86,14 +88,18 @@ fn unignored(
     touched: &BTreeSet<String>,
     ignore: &[String],
     ci_inputs: &[String],
+    test: &TestConfig,
+    workflows: Option<&BTreeSet<String>>,
     built: Option<&store::Inputs>,
 ) -> BTreeSet<String> {
+    let exempt = |file: &str| {
+        declared(ci_inputs, file)
+            || test.inputs.iter().any(|g| glob::matches(g, file))
+            || used_workflow(file, workflows)
+    };
     touched
         .iter()
-        .filter(|file| {
-            !ignored(ignore, file, declared(ci_inputs, file))
-                || built.is_some_and(|b| b.reads(file))
-        })
+        .filter(|file| !ignored(ignore, file, exempt(file)) || built.is_some_and(|b| b.reads(file)))
         .cloned()
         .collect()
 }
@@ -387,9 +393,16 @@ mod tests {
         let touched: BTreeSet<String> = ["server/a.rs", "server/b.rs"].map(String::from).into();
         let ignore = vec!["server/**".to_string()];
         let built = store::testing::inputs(&["server/a.rs"]);
-        let kept = unignored(&touched, &ignore, &[], Some(&built));
+        let kept = unignored(
+            &touched,
+            &ignore,
+            &[],
+            &TestConfig::default(),
+            None,
+            Some(&built),
+        );
         assert_eq!(kept.into_iter().collect::<Vec<_>>(), ["server/a.rs"]);
-        assert!(unignored(&touched, &ignore, &[], None).is_empty());
+        assert!(unignored(&touched, &ignore, &[], &TestConfig::default(), None, None).is_empty());
     }
 
     #[test]
@@ -399,8 +412,41 @@ mod tests {
             &touched,
             &["server/**".into()],
             &["server/a.*".into()],
+            &TestConfig::default(),
+            None,
             None,
         );
         assert_eq!(kept, touched);
+    }
+
+    #[test]
+    fn a_test_input_is_not_skipped_by_ignore() {
+        let touched: BTreeSet<String> = ["server/a.rs"].map(String::from).into();
+        let test = TestConfig {
+            inputs: vec!["server/a.*".into()],
+            ..TestConfig::default()
+        };
+        let kept = unignored(&touched, &["server/**".into()], &[], &test, None, None);
+        assert_eq!(kept, touched);
+    }
+
+    #[test]
+    fn a_used_workflow_is_not_skipped_by_ignore() {
+        let touched: BTreeSet<String> = [".github/workflows/ci.yml", ".github/workflows/x.yml"]
+            .map(String::from)
+            .into();
+        let used: BTreeSet<String> = [".github/workflows/ci.yml".to_string()].into();
+        let kept = unignored(
+            &touched,
+            &[".github/**".into()],
+            &[],
+            &TestConfig::default(),
+            Some(&used),
+            None,
+        );
+        assert_eq!(
+            kept.into_iter().collect::<Vec<_>>(),
+            [".github/workflows/ci.yml"]
+        );
     }
 }
