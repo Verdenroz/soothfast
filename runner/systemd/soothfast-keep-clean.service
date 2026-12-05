@@ -1,0 +1,7 @@
+[Unit]
+Description=Remove kept soothfast runner diagnostics and held job volumes past their limits
+
+[Service]
+Type=oneshot
+EnvironmentFile=-%h/.config/soothfast-runner/env
+ExecStart=/path/to/soothfast/runner/keep.sh clean

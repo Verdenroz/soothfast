@@ -263,7 +263,7 @@ attach() {
   runner_id=$3
   rm -f "$STATE_DIR/prcache-run/$container"-????????????????.json
   [[ $runner_id =~ ^[0-9]{1,20}$ ]] || { log "no runner id"; return 0; }
-  request=$(HELPER_LIMIT=0 helper ro - watch | head -n 1) || true
+  request=$(HELPER_LIMIT=0 helper ro - watch | head -c 64) || true
   [[ $request =~ ^request\.([0-9]{1,20})$ ]] || return 0
   run_id=${BASH_REMATCH[1]}
   timeout -k 3 "$((PR_CACHE_WAIT - 5))" "$0" serve "$1" "$container" "$runner_id" "$nonce" "$run_id" &

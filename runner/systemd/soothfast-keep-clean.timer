@@ -1,0 +1,9 @@
+[Unit]
+Description=Clean kept soothfast runner diagnostics and held job volumes every hour
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -34,16 +34,26 @@ for pool in $(pool_names); do
 done | sort -u
 ( load_pool default; podman ps -a --filter "name=^$PROXY" --format '{{.Names}}\t{{.Status}}\t{{.Image}}' )
 
-section "Job volumes (anything not owned by a running container is a leftover)"
+section "Job volumes (anything not owned by a running container is a leftover or held; see logs.sh)"
 podman volume ls --quiet --filter label=soothfast-runner=1 |
   while read -r volume; do
     owner=$(podman volume inspect --format '{{index .Labels "soothfast-runner.container"}}' "$volume")
     state=leftover
     if [ "$(podman container inspect --format '{{.State.Running}}' "$owner" 2>/dev/null || true)" = true ]; then
       state="in use"
+    elif [[ $volume =~ ^soothfast-held-([0-9]{8}T[0-9]{6}Z)- ]]; then
+      state="held since ${BASH_REMATCH[1]}"
     fi
     printf '%s\t%s\t%s\n' "$volume" "$(human "$(size "$(mountpoint "$volume")")")" "$state"
   done
+
+section "Kept diagnostics"
+for pool in $(pool_names); do
+  ( load_pool "$pool"; [ -z "$DIAG_DIR" ] || printf '%s\n' "$DIAG_DIR" )
+done | sort -u | while read -r dir; do
+  [ -d "$dir" ] || continue
+  printf '%s\t%s\t%s entries\n' "$dir" "$(human "$(du -sb "$dir" | cut -f1)")" "$(find "$dir" -mindepth 1 -maxdepth 1 -type d ! -name '.partial-*' | wc -l)"
+done
 
 section "Caches"
 now=$(date +%s)
