@@ -32,9 +32,11 @@ VOLUME_PREFIX=$name
 
 rc=0
 if [ "$mode" = pr ] && [ "$PR_CACHE" = 1 ]; then
+  nonce=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
+  rm -f "$STATE_DIR/prcache-run/$name"-*.json
   "$RUNNER_DIR/prcache.sh" enable "$pool" "$name" || rc=$?
   case $rc in
-    0) PR_CACHE_ACTIVE=1 ;;
+    0) PR_CACHE_ACTIVE=1 PR_CACHE_OVERLAY=$name-overlay-$nonce ;;
     1) ;;
     *) exit 1 ;;
   esac
@@ -83,7 +85,7 @@ else
 fi
 
 volumes=("$name-runner" "$name-home")
-[ -z "$PR_CACHE_ACTIVE" ] || volumes+=("$name-overlay")
+[ -z "$PR_CACHE_ACTIVE" ] || volumes+=("$PR_CACHE_OVERLAY")
 for volume in "${volumes[@]}"; do
   podman volume create --label soothfast-runner=1 --label "soothfast-runner.container=$name" "$volume" >/dev/null
 done
@@ -93,7 +95,7 @@ stopped=
 trap 'stopped=1; podman stop --time 10 "$name" >/dev/null 2>&1 || true' TERM INT
 attach_pid=
 if [ -n "$PR_CACHE_ACTIVE" ]; then
-  "$RUNNER_DIR/prcache.sh" attach "$pool" "$name" "$runner_id" 9>&- &
+  setsid "$RUNNER_DIR/prcache.sh" attach "$pool" "$name" "$runner_id" "$nonce" 9>&- &
   attach_pid=$!
 fi
 podman run --name "$name" "${flags[@]}" \
@@ -105,11 +107,11 @@ while kill -0 "$pid" 2>/dev/null; do
   wait "$pid" || status=$?
 done
 if [ -n "$attach_pid" ]; then
-  kill "$attach_pid" 2>/dev/null || true
+  kill -- "-$attach_pid" 2>/dev/null || kill "$attach_pid" 2>/dev/null || true
   wait "$attach_pid" 2>/dev/null || true
   podman ps -aq --filter "label=soothfast-runner.helper=$name" | xargs -r podman rm -f >/dev/null
   if [ "$status" = 0 ] && [ -z "$stopped" ]; then
-    "$RUNNER_DIR/prcache.sh" harvest "$pool" "$name" || true
+    "$RUNNER_DIR/prcache.sh" harvest "$pool" "$name" "$nonce" "$runner_id" || true
   fi
 fi
 podman volume rm "${volumes[@]}" >/dev/null

@@ -5,8 +5,9 @@
 # failure leaves the job without a pull request cache. Nothing here reads a job-written tree:
 # prcache-helper.sh does that in a container, and its output is matched against fixed patterns.
 # Usage: prcache.sh sweep [POOL] | drop PR [POOL] | report [POOL]
-# Internal, called by launch.sh: enable POOL CONTAINER | attach POOL CONTAINER RUNNER_ID | harvest POOL CONTAINER
-# Internal, called by smoke.sh: helper POOL CONTAINER OVERLAY STORE ARGS... (see prcache-helper.sh)
+# Internal, called by launch.sh: enable POOL CONTAINER | attach POOL CONTAINER RUNNER_ID NONCE |
+# harvest POOL CONTAINER NONCE RUNNER_ID (the nonce is per launch; harvest saves only what attach set up for it)
+# Internal, called by smoke.sh: helper POOL CONTAINER OVERLAY_VOLUME OVERLAY STORE ARGS... (see prcache-helper.sh)
 set -euo pipefail
 
 # shellcheck source=runner/lib.sh
@@ -30,7 +31,7 @@ setup() {
     *) echo "SOOTHFAST_RUNNER_PR_CACHE_ON_REWRITE must be discard or keep, got $PR_CACHE_ON_REWRITE" >&2; return 1 ;;
   esac
   [[ $PR_CACHE_VOLUME =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || { echo "SOOTHFAST_RUNNER_PR_CACHE_VOLUME is not a volume name: $PR_CACHE_VOLUME" >&2; return 1; }
-  for setting in WAIT MAX_FILES MAX_NAMES MAX_AGE_DAYS HELPER_TIMEOUT; do
+  for setting in WAIT MAX_FILES MAX_NAMES MAX_AGE_DAYS HELPER_TIMEOUT PHASE_TIMEOUT; do
     local value=PR_CACHE_$setting
     [[ ${!value} =~ ^[1-9][0-9]*$ ]] || { echo "SOOTHFAST_RUNNER_PR_CACHE_$setting must be a positive integer, got ${!value}" >&2; return 1; }
   done
@@ -38,6 +39,7 @@ setup() {
     local value=PR_CACHE_$setting
     numfmt --from=iec "${!value^^}" >/dev/null 2>&1 || { echo "SOOTHFAST_RUNNER_PR_CACHE_$setting must be a size such as 8g, got ${!value}" >&2; return 1; }
   done
+  [ "$PR_CACHE_WAIT" -ge 10 ] || { echo "SOOTHFAST_RUNNER_PR_CACHE_WAIT must be at least 10, got $PR_CACHE_WAIT" >&2; return 1; }
   max_store=$(numfmt --from=iec "${PR_CACHE_MAX_STORE^^}")
   max_total=$(numfmt --from=iec "${PR_CACHE_MAX_TOTAL^^}")
 }
@@ -46,17 +48,34 @@ mount_spec() {
   printf 'type=volume,source=%s,destination=%s,nosuid,nodev%s' "$1" "$2" "$([ "$3" = ro ] && echo ,ro)"
 }
 
+volume_label() {
+  podman volume inspect --format "{{index .Labels \"$2\"}}" "$1" 2>/dev/null
+}
+
 # helper OVERLAY STORE ARGS...: runs one helper command with the volumes it needs, each rw, ro or -.
-# The timeout is HELPER_LIMIT, or the setting; 0 means none.
+# A volume that is missing or lacks the kit's label is refused, never auto-created. The container
+# is killed at HELPER_LIMIT seconds, or the setting; 0 means no limit.
 helper() {
-  local overlay=$1 store=$2 mounts=()
+  local overlay=$1 store=$2 mounts=() limit=${HELPER_LIMIT:-$PR_CACHE_HELPER_TIMEOUT} limits=()
   shift 2
-  [ "$overlay" = - ] || mounts+=(--mount "$(mount_spec "$overlay_volume" /overlay "$overlay")")
-  [ "$store" = - ] || mounts+=(--mount "$(mount_spec "$PR_CACHE_VOLUME" /store "$store")")
-  timeout "${HELPER_LIMIT:-$PR_CACHE_HELPER_TIMEOUT}" podman run --rm --label "soothfast-runner.helper=$helper_owner" \
+  if [ "$overlay" != - ]; then
+    [ "$(volume_label "$overlay_volume" soothfast-runner)" = 1 ] || { log "refusing $overlay_volume: not a volume of the kit"; return 1; }
+    mounts+=(--mount "$(mount_spec "$overlay_volume" /overlay "$overlay")")
+  fi
+  if [ "$store" != - ]; then
+    [ "$(volume_label "$PR_CACHE_VOLUME" soothfast-runner.prcache)" = 1 ] || { log "refusing $PR_CACHE_VOLUME: not created for the cache"; return 1; }
+    mounts+=(--mount "$(mount_spec "$PR_CACHE_VOLUME" /store "$store")")
+  fi
+  # timeout alone only signals the client, and the helper's pid 1 ignores TERM
+  [ "$limit" = 0 ] || limits=(--timeout "$limit")
+  timeout --foreground -k 10 "$((limit == 0 ? 0 : limit + 15))" podman run --rm "${limits[@]}" --label "soothfast-runner.helper=$helper_owner" \
     --network none --read-only --cap-drop=all --security-opt no-new-privileges \
     --user 1000:1000 --memory 1g --pids-limit 256 \
     "${mounts[@]}" --entrypoint "$helper_path" "$HELPER_IMAGE" "$@" 9>&-
+}
+
+reap_helpers() {
+  podman ps -aq --filter "label=soothfast-runner.helper=$helper_owner" | xargs -r podman rm -f >/dev/null 2>&1 || true
 }
 
 # locked PR COMMAND...: runs the command holding the pull request's lock; fails when the lock stays busy.
@@ -66,7 +85,7 @@ locked() {
   mkdir -p "$meta_root"
   (
     exec 9>"$meta_root/$pr.lock"
-    flock -w 120 9 || exit 75
+    flock -w "${LOCK_WAIT:-$PR_CACHE_WAIT}" 9 || exit 75
     "$@"
   )
 }
@@ -130,14 +149,11 @@ enable() {
   [ "$probe" = ok ] || { log "off: the volumes do not support reflink copies"; return 1; }
 }
 
-deny() {
-  helper rw - signal denied >/dev/null 2>&1 || true
-}
-
-# identify RUN_ID RUNNER_ID: prints the pull request number, head sha and base branch of a job that
+# identify RUN_ID RUNNER_ID: prints the pull request number, head sha, base branch and the
+# repository's canonical name (the case GITHUB_REPOSITORY has in the job) of a job that
 # this runner is running for a same-repository pull request opened by a person, or fails.
 identify() {
-  local run_id=$1 runner_id=$2 tries i jobs run pr facts state head base_ref head_repo base_repo
+  local run_id=$1 runner_id=$2 tries i jobs run pr facts state head base_ref head_repo base_repo full_name
   tries=$(((PR_CACHE_WAIT - 5) / 3))
   [ "$tries" -ge 1 ] || tries=1
   for ((i = 1; i <= tries; i++)); do
@@ -165,7 +181,8 @@ identify() {
     log "pull request $pr is closed, from a fork or has a new head"
     return 1
   fi
-  printf '%s\t%s\t%s\n' "$pr" "$head" "$base_ref"
+  full_name=$(jq -r .repository.full_name <<<"$run")
+  printf '%s\t%s\t%s\t%s\n' "$pr" "$head" "$base_ref" "$full_name"
 }
 
 # seed_names PR HEAD BASE: prints the names of the store that may seed this job; drops the store
@@ -186,14 +203,19 @@ seed_names() {
   echo "$names"
 }
 
+state_file() {
+  echo "$STATE_DIR/prcache-run/$1-$2.json"
+}
+
 attach_pr() {
-  local pr=$1 head=$2 base=$3 run_id=$4 names out line name now
+  local pr=$1 head=$2 base=$3 run_id=$4 repo=$5 names out line name now
   mapfile -t names < <(seed_names "$pr" "$head" "$base")
   names=("${names[@]:0:$PR_CACHE_MAX_NAMES}")
   if [ "${#names[@]}" -gt 0 ]; then
-    out=$(helper rw ro seed "$REPO" "$pr" "${names[@]}") || return 1
+    out=$(helper rw ro seed "$repo" "$pr" "${names[@]}") || return 1
     now=$(date +%s)
     while read -r line; do
+      [ -n "$line" ] || continue
       [[ $line =~ ^seeded\ ([A-Za-z0-9_][A-Za-z0-9._-]{0,127})$ ]] || return 1
       name=${BASH_REMATCH[1]}
       jq --argjson used "$now" '.used = $used' "$meta_root/$pr/$name.json" >"$meta_root/$pr/$name.json.tmp" || return 1
@@ -201,59 +223,81 @@ attach_pr() {
     done <<<"$out"
   fi
   mkdir -p "$STATE_DIR/prcache-run"
-  jq -n --argjson pr "$pr" --arg head "$head" --arg base "$base" --arg run "$run_id" \
-    '{pr: $pr, head: $head, base: $base, run: $run}' >"$STATE_DIR/prcache-run/$container.json"
+  jq -n --arg container "$container" --arg nonce "$nonce" --arg runner "$runner_id" --argjson pr "$pr" \
+    --arg head "$head" --arg base "$base" --arg run "$run_id" --arg repo "$repo" \
+    '{container: $container, nonce: $nonce, runner: $runner, pr: $pr, head: $head, base: $base, run: $run, repo: $repo}' >"$(state_file "$container" "$nonce")"
 }
 
-# attach POOL CONTAINER RUNNER_ID: waits for the job's request, checks it against the API, seeds
-# the overlay and tells the hook. Any failure tells it to go without.
-attach() {
-  local request run_id verdict pr head base_ref base
-  setup "$1"
-  container=$2
-  overlay_volume=$container-overlay
+# launch_names CONTAINER NONCE: the names every launch-scoped command works with.
+launch_names() {
+  container=$1
+  nonce=$2
+  [[ $nonce =~ ^[0-9a-f]{16}$ ]] || { log "bad launch nonce"; return 1; }
+  overlay_volume=$container-overlay-$nonce
   helper_owner=$container
-  [[ $3 =~ ^[0-9]{1,20}$ ]] || { log "no runner id"; return 0; }
-  request=$(HELPER_LIMIT=0 helper ro - watch | head -n 1) || true
-  [[ $request =~ ^request\.([0-9]{1,20})$ ]] || return 0
-  run_id=${BASH_REMATCH[1]}
-  if ! verdict=$(identify "$run_id" "$3"); then
-    deny
-    return 0
-  fi
-  IFS=$'\t' read -r pr head base_ref <<<"$verdict"
-  base=
+}
+
+# serve: the work after the job's request, run under a time limit shorter than the hook's wait.
+serve() {
+  local run_id=$1 verdict pr head base_ref repo base=
+  verdict=$(identify "$run_id" "$runner_id") || return 1
+  IFS=$'\t' read -r pr head base_ref repo <<<"$verdict"
   if [ "$PR_CACHE_ON_REWRITE" = discard ]; then
     if ! { base=$(branch_tip "$base_ref") && [[ $base =~ $sha_re ]]; }; then
       log "cannot read the tip of $base_ref"
-      deny
-      return 0
+      return 1
     fi
   fi
-  if ! locked "$pr" attach_pr "$pr" "$head" "$base" "$run_id"; then
-    log "could not seed pull request $pr"
-    deny
-    return 0
-  fi
-  helper rw - signal ready >/dev/null 2>&1 || deny
+  LOCK_WAIT=$(((PR_CACHE_WAIT - 5) / 2)) locked "$pr" attach_pr "$pr" "$head" "$base" "$run_id" "$repo" || { log "could not seed pull request $pr"; return 1; }
+  helper rw - signal ready >/dev/null
 }
 
-# harvest POOL CONTAINER: saves the overlay of a job that ended normally, when its pull request
-# is still open at the head the job started from.
-harvest() {
-  local state pr head base facts now_state now_head out line name bytes files now saved=()
+# attach POOL CONTAINER RUNNER_ID NONCE: waits for the job's request, checks it against the API,
+# seeds the overlay and tells the hook. Any failure tells it to go without.
+attach() {
+  local request run_id serve_pid
   setup "$1"
-  container=$2
-  overlay_volume=$container-overlay
-  helper_owner=$container
-  state=$STATE_DIR/prcache-run/$container.json
+  launch_names "$2" "$4" || return 0
+  runner_id=$3
+  rm -f "$STATE_DIR/prcache-run/$container"-*.json
+  [[ $runner_id =~ ^[0-9]{1,20}$ ]] || { log "no runner id"; return 0; }
+  request=$(HELPER_LIMIT=0 helper ro - watch | head -n 1) || true
+  [[ $request =~ ^request\.([0-9]{1,20})$ ]] || return 0
+  run_id=${BASH_REMATCH[1]}
+  timeout -k 3 "$((PR_CACHE_WAIT - 5))" "$0" serve "$1" "$container" "$runner_id" "$nonce" "$run_id" &
+  serve_pid=$!
+  trap 'kill -- "-$serve_pid" 2>/dev/null; exit 143' TERM
+  if ! wait "$serve_pid"; then
+    reap_helpers
+    helper rw - signal denied >/dev/null 2>&1 || true
+  fi
+}
+
+# harvest POOL CONTAINER NONCE RUNNER_ID: saves the overlay of a job that ended normally, when its
+# pull request is still open at the head the job started from. It saves only for the launch that
+# attach set up, and drops the state either way.
+harvest() {
+  local state pr head base repo facts now_state now_head out line name bytes files now saved=()
+  setup "$1"
+  launch_names "$2" "$3" || return 0
+  runner_id=$4
+  state=$(state_file "$container" "$nonce")
   [ -f "$state" ] || return 0
-  pr=$(jq -r .pr "$state") head=$(jq -r .head "$state") base=$(jq -r .base "$state")
+  trap reap_helpers EXIT
+  trap 'exit 143' TERM
+  if ! jq -e --arg container "$container" --arg nonce "$nonce" --arg runner "$runner_id" \
+    '.container == $container and .nonce == $nonce and .runner == $runner' "$state" >/dev/null; then
+    rm -f "$state"
+    log "run state does not belong to this launch; not saving"
+    return 0
+  fi
+  pr=$(jq -r .pr "$state") head=$(jq -r .head "$state") base=$(jq -r .base "$state") repo=$(jq -r .repo "$state")
   rm -f "$state"
+  [[ $pr =~ $pr_re ]] || return 0
   mkdir -p "$meta_root"
   (
     exec 9>"$meta_root/$pr.lock"
-    flock -w 120 9 || exit 0
+    flock -w "$PR_CACHE_WAIT" 9 || exit 0
     if ! facts=$(pull_facts "$pr"); then
       log "cannot read pull request $pr; not saving"
       exit 0
@@ -265,7 +309,7 @@ harvest() {
       exit 0
     fi
     [ "$now_head" = "$head" ] || { log "pull request $pr has a new head; not saving"; exit 0; }
-    if ! out=$(helper ro rw harvest "$REPO" "$pr" "$max_store" "$PR_CACHE_MAX_FILES" "$PR_CACHE_MAX_NAMES"); then
+    if ! out=$(helper ro rw harvest "$repo" "$pr" "$max_store" "$PR_CACHE_MAX_FILES" "$PR_CACHE_MAX_NAMES"); then
       log "saving pull request $pr failed; dropping its store"
       drop_pr "$pr" || true
       exit 0
@@ -360,9 +404,6 @@ store_listing() {
 
 sweep_store() {
   local pr prs listed
-  helper_owner=sweep
-  overlay_volume=
-  podman volume exists "$PR_CACHE_VOLUME" || return 0
   listed=$(store_listing) || { log "unexpected store listing; not sweeping $PR_CACHE_VOLUME"; return 1; }
   prs=$({ echo "$listed"; [ ! -d "$meta_root" ] || find "$meta_root" -mindepth 1 -maxdepth 1 -type d -printf '%f\n'; } | grep -E "$pr_re" | sort -un || true)
   for pr in $prs; do
@@ -373,7 +414,24 @@ sweep_store() {
     fi
   done
   evict_to_total
-  helper - rw gc >/dev/null || true
+  helper - rw gc "$((PR_CACHE_HELPER_TIMEOUT * 2 / 60 + 5))" >/dev/null || true
+}
+
+# require_store: 0 when the store volume exists and was made for the cache and no store setting
+# clashes, 1 when there is nothing to do yet, 2 when it must not be touched.
+require_store() {
+  podman volume exists "$PR_CACHE_VOLUME" || return 1
+  [ "$(volume_label "$PR_CACHE_VOLUME" soothfast-runner.prcache)" = 1 ] || { log "refusing $PR_CACHE_VOLUME: not created for the cache"; return 2; }
+  check_stores || return 2
+}
+
+# in_store POOL: a command run for one pool's store with its own helper label, reaped when it ends.
+in_store() {
+  setup "$1"
+  overlay_volume=
+  helper_owner=$command-$$-$RANDOM
+  trap reap_helpers EXIT
+  trap 'exit 143' TERM
 }
 
 # stores [POOL]: one pool per distinct store volume among the pools with the cache enabled.
@@ -393,44 +451,64 @@ report_store() {
   done
 }
 
+# each_store COMMAND ARGS...: runs the internal command bounded, once per store that passes require_store.
+each_store() {
+  local pool rc
+  status=0
+  for pool in $(stores "$1"); do
+    rc=0
+    ( setup "$pool" && require_store ) || rc=$?
+    case $rc in
+      0) ( setup "$pool"; timeout -k 5 "$PR_CACHE_PHASE_TIMEOUT" "$0" "run-$command" "$pool" "${@:2}" ) || status=1 ;;
+      1) ;;
+      *) status=1 ;;
+    esac
+  done
+  return "$status"
+}
+
 command=${1:-}
 [ $# -gt 0 ] && shift
 case $command in
   enable) enable "$@" ;;
   attach) attach "$@" ;;
-  harvest) harvest "$@" ;;
+  serve)
+    setup "$1"
+    launch_names "$2" "$4"
+    runner_id=$3
+    serve "$5"
+    ;;
+  harvest)
+    setup "$1"
+    timeout -k 5 "$PR_CACHE_PHASE_TIMEOUT" "$0" run-harvest "$@"
+    ;;
+  run-harvest) harvest "$@" ;;
   helper)
     setup "$1"
     container=$2
-    overlay_volume=$container-overlay
+    overlay_volume=$3
     helper_owner=$container
-    shift 2
+    require_store
+    shift 3
     helper "$@"
     ;;
-  sweep | report)
-    status=0
-    for pool in $(stores "${1:-}"); do
-      (
-        setup "$pool"
-        helper_owner=$command
-        overlay_volume=
-        if [ "$command" = sweep ]; then sweep_store; else report_store; fi
-      ) || status=1
-    done
-    exit "$status"
+  sweep) each_store "${1:-}" ;;
+  report) each_store "${1:-}" ;;
+  run-sweep)
+    in_store "$1"
+    sweep_store
+    ;;
+  run-report)
+    setup "$1"
+    report_store
     ;;
   drop)
     [[ ${1:-} =~ $pr_re ]] || { echo "usage: $0 drop PR [POOL]" >&2; exit 2; }
-    status=0
-    for pool in $(stores "${2:-}"); do
-      (
-        setup "$pool"
-        helper_owner=drop
-        overlay_volume=
-        locked "$1" drop_pr "$1"
-      ) || status=1
-    done
-    exit "$status"
+    each_store "${2:-}" "$1"
+    ;;
+  run-drop)
+    in_store "$1"
+    locked "$2" drop_pr "$2"
     ;;
   *)
     echo "usage: $0 sweep [POOL] | drop PR [POOL] | report [POOL]" >&2

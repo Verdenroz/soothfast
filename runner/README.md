@@ -166,13 +166,15 @@ override the process environment, and a pool file overrides the shared one.
 | `SOOTHFAST_RUNNER_PR_CACHE` | unset (off) | `1` turns on the pull request cache for the pool's `pr` runners; anything else leaves it off |
 | `SOOTHFAST_RUNNER_PR_CACHE_VOLUME` | `soothfast-prcache-<owner>-<repo>` | Podman volume holding the per-pull-request stores. Never mounted in a job container; must not be a cache volume, and `launch.sh` refuses when it is or when two repositories share it. Created by the kit and not adopted when it already exists unlabelled |
 | `SOOTHFAST_RUNNER_PR_CACHE_ON_REWRITE` | `discard` | `discard` or `keep`; anything else is a launch error. See Pull request cache |
-| `SOOTHFAST_RUNNER_PR_CACHE_WAIT` | `60` | Seconds the job-started hook waits for the host to answer; the host stops retrying its GitHub lookups a few seconds before. A job that is not answered runs without the cache |
-| `SOOTHFAST_RUNNER_PR_CACHE_MAX_STORE` | `8g` | Largest store of one pull request; a bigger save is rejected and the previous store stays |
+| `SOOTHFAST_RUNNER_PR_CACHE_WAIT` | `60` | Seconds the job-started hook waits for the host to answer, at least 10. The host's whole answer (lookups, lock wait, seed) is cut off 5 seconds earlier. A job that is not answered runs without the cache |
+| `SOOTHFAST_RUNNER_PR_CACHE_MAX_STORE` | `8g` | Largest store of one pull request, counting each hard link; a bigger save is rejected and the previous store stays |
 | `SOOTHFAST_RUNNER_PR_CACHE_MAX_TOTAL` | `40g` | Largest total of all stores in the volume; the least recently used pull requests are dropped past it |
 | `SOOTHFAST_RUNNER_PR_CACHE_MAX_FILES` | `500000` | Most files in one cache name; a bigger save is rejected |
 | `SOOTHFAST_RUNNER_PR_CACHE_MAX_NAMES` | `8` | Most cache names kept per pull request |
 | `SOOTHFAST_RUNNER_PR_CACHE_MAX_AGE_DAYS` | `14` | A store not used for this long is dropped by the sweep |
-| `SOOTHFAST_RUNNER_PR_CACHE_HELPER_TIMEOUT` | `900` | Seconds one helper container (seed, save, delete, list) may run |
+| `SOOTHFAST_RUNNER_PR_CACHE_HELPER_TIMEOUT` | `900` | Seconds one helper container (seed, save, delete, list) may run; the container is killed at the limit and the step counts as failed |
+| `SOOTHFAST_RUNNER_PR_CACHE_PHASE_TIMEOUT` | `1800` | Seconds the save after a job, or one store's sweep or drop, may take in all |
+| `SOOTHFAST_RUNNER_API_TIMEOUT` | `30` | Seconds any GitHub API call may take (the connection gets 10) |
 | `SOOTHFAST_RUNNER_STATE_DIR` | `${XDG_STATE_HOME:-~/.local/state}/soothfast-runner` | Where the host keeps pull request cache metadata and locks |
 | `SOOTHFAST_RUNNER_NETWORK` | `soothfast-runner-net` | Internal Podman network the jobs attach to |
 | `SOOTHFAST_RUNNER_PROXY` | `soothfast-runner-proxy` | Proxy container name, also the proxy host jobs use |
@@ -223,7 +225,9 @@ Deliberately fixed:
   root, no capabilities, `no-new-privileges`, 1 GiB memory, 256 pids) and its
   `nosuid,nodev` volume mounts; a run's jobs are looked up on the first 100 of
   the latest attempt; the three-second retry step of that lookup; one-day
-  expiry of the helper's scratch directories, which no helper outlives.
+  expiry of the helper's scratch directories (twice the helper limit), which no
+  helper outlives; the 10 s connection limit of API calls and the 5 s the host
+  keeps in hand before the hook's wait ends.
 
 - The sandbox flags (`--read-only`, `--cap-drop=all`, `no-new-privileges`, no host
   mounts, the internal network): they are the security model, so a setting would
@@ -265,7 +269,10 @@ How it works:
    then does it seed the overlay from the store of that pull request.
 4. Seeding, saving, measuring and deleting job-written trees happen in a helper
    container (`prcache-helper.sh`: no network, read-only root, no capabilities,
-   `nosuid,nodev` mounts, only the volumes the step needs, a timeout). The host
+   `nosuid,nodev` mounts, only the volumes the step needs, killed at its time
+   limit). A step refuses a volume that is missing or lacks the kit's label, and
+   `sweep`, `drop` and `report` refuse a store volume that is not labelled for the
+   cache or that clashes with a trusted cache. The host
    reads only its output, and accepts only lines matching fixed patterns. The helper
    copies with reflinks, never follows or keeps links, refuses special files,
    `registry`, names outside the pattern, a `current` that is not digits naming a real
@@ -288,9 +295,12 @@ compare drops it too. `keep` skips the calls and keeps the store whatever happen
 to the history. That gives up the protection against a build that a pull request
 removed from its history: after `keep`, a cache produced from a commit that was
 force-pushed away (a bad build script, a planted file) still seeds later runs of
-that pull request. Either way, whoever can push to the branch influences their own
-pull request's cache, and nobody else's: a store only ever seeds the pull request
-it came from.
+that pull request. In both modes a store keeps whatever earlier commits of the pull request
+built: output from an earlier commit that is still in the history keeps seeding
+later runs of that pull request, so a build step that a later commit removes can
+leave its artifacts behind. `discard` only catches history that was rewritten.
+Whoever can push to the branch influences their own pull request's cache, and
+nobody else's: a store only ever seeds the pull request it came from.
 
 What a pull request cache does not give you: the store is not a trust boundary
 against the pull request's own authors, the overlay can grow until the host

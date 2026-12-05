@@ -28,6 +28,13 @@ printf 'SOOTHFAST_RUNNER_REPO=o/b\nSOOTHFAST_RUNNER_TOKEN_FILE=%s\nSOOTHFAST_RUN
 cat >"$work/bin/curl" <<'EOF'
 #!/usr/bin/env bash
 args=("$@")
+case "$*" in *token-*) echo "token in argv" >&2; exit 99 ;; esac
+max_time=
+for i in "${!args[@]}"; do
+  [ "${args[$i]}" != --max-time ] || max_time=${args[$((i + 1))]}
+done
+[ -n "$max_time" ] || { echo "curl without --max-time" >&2; exit 98; }
+if [ -n "${CURL_HANG:-}" ]; then sleep "$max_time"; echo "curl: (28) timed out" >&2; exit 28; fi
 auth=
 body=
 for i in "${!args[@]}"; do
@@ -49,7 +56,8 @@ if [ -n "${PATCH_404:-}" ] && grep -q -- '-X PATCH' <<<"$*"; then
   exit 22
 fi
 if [ -n "${API_DIR:-}" ]; then
-  path=${url#*/repos/o/a}
+  lower=${url,,}
+  path=${lower#*/repos/o/a}
   path=${path%%\?*}
   echo "$path" >>"$API_DIR/requests"
   file=$API_DIR/$(tr / _ <<<"${path:-/}")
@@ -105,10 +113,12 @@ case $1 in
     shift
     mounts=()
     entrypoint=
+    timeout_s=
     while [ $# -gt 0 ]; do
       case $1 in
         --mount) mounts+=("$2"); shift 2 ;;
         --entrypoint) entrypoint=$2; shift 2 ;;
+        --timeout) timeout_s=$2; shift 2 ;;
         --label | --network | --user | --memory | --pids-limit | --security-opt | --name | --cpus | --memory-swap | --cpuset-cpus | --cpu-shares | --blkio-weight | --tmpfs | -v | -e) shift 2 ;;
         -*) shift ;;
         *) break ;;
@@ -121,19 +131,24 @@ case $1 in
       for m in "${mounts[@]}"; do
         source=$(sed -E 's/.*source=([^,]+).*/\1/' <<<"$m")
         destination=$(sed -E 's/.*destination=([^,]+).*/\1/' <<<"$m")
-        [ -d "$PV/v/$source" ] || exit 125
+        if [ ! -d "$PV/v/$source" ]; then mkdir -p "$PV/v/$source" "$PV/l"; : >"$PV/l/$source"; fi
         case $destination in
           /store) env+=("PRCACHE_STORE=$PV/v/$source") ;;
           /overlay) env+=("PRCACHE_OVERLAY=$PV/v/$source") ;;
         esac
       done
-      exec env "${env[@]}" PRCACHE_REFLINK=auto "$HELPER" "$@"
+      echo "$$" >>"$PV/pids"
+      helper=$HELPER
+      if [ "$1" = "${HELPER_HANG_CMD:-none}" ]; then helper=$HANG_HELPER; fi
+      exec ${timeout_s:+timeout -s KILL "$timeout_s"} env "${env[@]}" PRCACHE_REFLINK=auto "$helper" "$@"
     fi
     [ -z "${JOB_SCRIPT:-}" ] || "$JOB_SCRIPT"
     ;;
 esac
 EOF
 chmod +x "$work/bin/podman"
+printf '#!/usr/bin/env bash\nsleep 30\n' >"$work/hang.sh"
+chmod +x "$work/hang.sh"
 
 heartbeat() {
   : >"$work/log"
@@ -359,7 +374,7 @@ list_and_delete_and_gc() {
   [ "$(helper list | sort | tr '\n' ,)" = 'name 7 bench,name 9 bench,pr 7,pr 9,' ] &&
     helper delete 7 &&
     [ ! -e "$work/h/store/data/7" ] && [ -e "$work/h/store/data/9" ] &&
-    helper gc &&
+    helper gc 1440 &&
     [ ! -e "$work/h/store/tmp/old" ] && [ -e "$work/h/store/tmp/new" ]
 }
 
@@ -400,6 +415,7 @@ check "delete removes read-only trees" delete_handles_read_only_trees
 check "watch prints the first well-formed request and signal writes only known markers" signal_and_watch
 check "probe prints ok only when a reflink worked" probe_reports_a_missing_reflink
 
+nonce=0123456789abcdef
 h1=1111111111111111111111111111111111111111
 h2=2222222222222222222222222222222222222222
 b1=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -407,14 +423,14 @@ b2=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 
 # pc ARGS: prcache.sh with the stubbed curl and podman, the cache enabled and a fresh state under $work/pc.
 pc() {
-  PATH=$work/bin:$PATH PV=$work/pc/pv API_DIR=$work/pc/api HELPER=$dir/prcache-helper.sh \
+  PATH=$work/bin:$PATH PV=$work/pc/pv API_DIR=$work/pc/api HELPER=${HELPER:-$dir/prcache-helper.sh} HANG_HELPER=$work/hang.sh \
     SOOTHFAST_RUNNER_CONFIG_DIR=$work/pcfg SOOTHFAST_RUNNER_STATE_DIR=$work/pc/state "$dir/prcache.sh" "$@"
 }
 
 fresh_pc() {
   rm -rf "$work/pc"
   mkdir -p "$work/pc/pv/v" "$work/pc/pv/l" "$work/pc/api" "$work/pc/state" "$work/pcfg"
-  printf 'SOOTHFAST_RUNNER_REPO=o/a\nSOOTHFAST_RUNNER_TOKEN_FILE=%s\nSOOTHFAST_RUNNER_NAME_PREFIX=sf-h\nSOOTHFAST_RUNNER_PR_CACHE=1\nSOOTHFAST_RUNNER_PR_CACHE_WAIT=8\nSOOTHFAST_RUNNER_IMAGE=img\n%s' \
+  printf 'SOOTHFAST_RUNNER_REPO=o/a\nSOOTHFAST_RUNNER_TOKEN_FILE=%s\nSOOTHFAST_RUNNER_NAME_PREFIX=sf-h\nSOOTHFAST_RUNNER_PR_CACHE=1\nSOOTHFAST_RUNNER_PR_CACHE_WAIT=10\nSOOTHFAST_RUNNER_IMAGE=img\n%s' \
     "$work/token-a" "${1:-}" >"$work/pcfg/env"
   api_run 100 "$h1" 7 User
   api_pull 7 "$h1" open
@@ -442,11 +458,11 @@ requests_to() {
 
 # attach_job: the hook's side of the handoff against a running attach; prints ready, denied or timeout.
 attach_job() {
-  mkdir -p "$work/pc/pv/v/c1-overlay/.handoff"
-  : >"$work/pc/pv/v/c1-overlay/.handoff/request.100"
+  mkdir -p "$work/pc/pv/v/c1-overlay-$nonce/.handoff"
+  : >"$work/pc/pv/v/c1-overlay-$nonce/.handoff/request.100"
   for _ in $(seq 100); do
     for marker in ready denied; do
-      if [ -e "$work/pc/pv/v/c1-overlay/.handoff/$marker" ]; then echo "$marker"; return 0; fi
+      if [ -e "$work/pc/pv/v/c1-overlay-$nonce/.handoff/$marker" ]; then echo "$marker"; return 0; fi
     done
     sleep 0.1
   done
@@ -456,8 +472,8 @@ attach_job() {
 # run_attach: enable, then attach in the background; sets outcome and waits for attach to end.
 run_attach() {
   pc enable default c1 >/dev/null 2>&1 || return 1
-  podman_volume c1-overlay
-  pc attach default c1 4242 >"$work/pc/attach.log" 2>&1 &
+  podman_volume "c1-overlay-$nonce"
+  pc attach default c1 4242 "$nonce" >"$work/pc/attach.log" 2>&1 &
   attach_pid=$!
   outcome=$(attach_job)
   wait "$attach_pid" || true
@@ -468,10 +484,10 @@ podman_volume() {
 }
 
 job_writes() {
-  local gen=$work/pc/pv/v/c1-overlay/o/a/$1/1700000000000000000
+  local gen=$work/pc/pv/v/c1-overlay-$nonce/o/a/$1/1700000000000000000
   mkdir -p "$gen"
   echo "built at $2" >"$gen/artifact"
-  ln -sfn 1700000000000000000 "$work/pc/pv/v/c1-overlay/o/a/$1/current"
+  ln -sfn 1700000000000000000 "$work/pc/pv/v/c1-overlay-$nonce/o/a/$1/current"
 }
 
 store_has() {
@@ -487,43 +503,43 @@ first_job() {
   run_attach &&
     [ "$outcome" = ready ] &&
     job_writes bench one &&
-    pc harvest default c1
+    pc harvest default c1 "$nonce" 4242
 }
 
 first_job_saves_the_store() {
   fresh_pc
   first_job && store_has 7 bench one && [ "$(meta_head 7 bench)" = "$h1" ] &&
     [ "$(jq -r .base "$work/pc/state/prcache/soothfast-prcache-o-a/7/bench.json")" = "$b1" ] &&
-    [ ! -e "$work/pc/state/prcache-run/c1.json" ]
+    [ ! -e "$work/pc/state/prcache-run/c1-$nonce.json" ]
 }
 
 second_job_is_seeded() {
   fresh_pc
   first_job || return 1
-  rm -rf "$work/pc/pv/v/c1-overlay" "$work/pc/api/requests"
+  rm -rf "$work/pc/pv/v/c1-overlay-$nonce" "$work/pc/api/requests"
   run_attach &&
     [ "$outcome" = ready ] &&
-    [ "$(cat "$work/pc/pv/v/c1-overlay/o/a/bench/current/artifact")" = "built at one" ] &&
+    [ "$(cat "$work/pc/pv/v/c1-overlay-$nonce/o/a/bench/current/artifact")" = "built at one" ] &&
     [ "$(requests_to /compare/)" = 0 ]
 }
 
 pushes_that_add_commits_still_seed() {
   fresh_pc
   first_job || return 1
-  rm -rf "$work/pc/pv/v/c1-overlay" "$work/pc/api/requests"
+  rm -rf "$work/pc/pv/v/c1-overlay-$nonce" "$work/pc/api/requests"
   api_run 100 "$h2" 7 User
   api_pull 7 "$h2" open
   api_compare "$h1" "$h2" ahead
   run_attach &&
     [ "$outcome" = ready ] &&
-    [ -e "$work/pc/pv/v/c1-overlay/o/a/bench/current/artifact" ] &&
+    [ -e "$work/pc/pv/v/c1-overlay-$nonce/o/a/bench/current/artifact" ] &&
     [ "$(requests_to /compare/)" = 1 ]
 }
 
 rewrite_drops_the_store() {
   fresh_pc "${1:-}"
   first_job || return 1
-  rm -rf "$work/pc/pv/v/c1-overlay" "$work/pc/api/requests"
+  rm -rf "$work/pc/pv/v/c1-overlay-$nonce" "$work/pc/api/requests"
   api_run 100 "$h2" 7 User
   api_pull 7 "$h2" open
   [ "$2" = head ] && api_compare "$h1" "$h2" diverged
@@ -531,7 +547,7 @@ rewrite_drops_the_store() {
   [ "$2" = error ] && touch "$work/pc/api/_compare_$h1...$h2.err"
   run_attach &&
     [ "$outcome" = ready ] &&
-    [ ! -e "$work/pc/pv/v/c1-overlay/o/a/bench" ] &&
+    [ ! -e "$work/pc/pv/v/c1-overlay-$nonce/o/a/bench" ] &&
     [ ! -e "$work/pc/pv/v/soothfast-prcache-o-a/data/7" ] &&
     [ ! -e "$work/pc/state/prcache/soothfast-prcache-o-a/7" ]
 }
@@ -540,13 +556,13 @@ keep_seeds_after_a_rewrite() {
   fresh_pc 'SOOTHFAST_RUNNER_PR_CACHE_ON_REWRITE=keep
 '
   first_job || return 1
-  rm -rf "$work/pc/pv/v/c1-overlay" "$work/pc/api/requests"
+  rm -rf "$work/pc/pv/v/c1-overlay-$nonce" "$work/pc/api/requests"
   api_run 100 "$h2" 7 User
   api_pull 7 "$h2" open
   api_compare "$h1" "$h2" diverged
   run_attach &&
     [ "$outcome" = ready ] &&
-    [ -e "$work/pc/pv/v/c1-overlay/o/a/bench/current/artifact" ] &&
+    [ -e "$work/pc/pv/v/c1-overlay-$nonce/o/a/bench/current/artifact" ] &&
     [ "$(requests_to -e /compare/ -e /branches/)" = 0 ]
 }
 
@@ -576,14 +592,14 @@ refused_runs_are_denied() {
   esac
   run_attach &&
     [ "$outcome" = denied ] &&
-    [ ! -e "$work/pc/state/prcache-run/c1.json" ]
+    [ ! -e "$work/pc/state/prcache-run/c1-$nonce.json" ]
 }
 
 a_second_request_is_ignored() {
   fresh_pc
   run_attach &&
     [ "$outcome" = ready ] &&
-    : >"$work/pc/pv/v/c1-overlay/.handoff/request.101" &&
+    : >"$work/pc/pv/v/c1-overlay-$nonce/.handoff/request.101" &&
     sleep 1 &&
     [ "$(requests_to /actions/runs/101)" = 0 ] &&
     ! kill -0 "$attach_pid" 2>/dev/null
@@ -592,11 +608,11 @@ a_second_request_is_ignored() {
 harvest_discards_when_the_head_moved() {
   fresh_pc
   first_job || return 1
-  rm -rf "$work/pc/pv/v/c1-overlay"
+  rm -rf "$work/pc/pv/v/c1-overlay-$nonce"
   run_attach && [ "$outcome" = ready ] || return 1
   job_writes bench two
   api_pull 7 "$h2" open
-  pc harvest default c1 &&
+  pc harvest default c1 "$nonce" 4242 &&
     store_has 7 bench one &&
     [ "$(meta_head 7 bench)" = "$h1" ]
 }
@@ -604,11 +620,11 @@ harvest_discards_when_the_head_moved() {
 harvest_discards_when_the_pull_request_closed() {
   fresh_pc
   first_job || return 1
-  rm -rf "$work/pc/pv/v/c1-overlay"
+  rm -rf "$work/pc/pv/v/c1-overlay-$nonce"
   run_attach && [ "$outcome" = ready ] || return 1
   job_writes bench two
   api_pull 7 "$h1" closed
-  pc harvest default c1 &&
+  pc harvest default c1 "$nonce" 4242 &&
     [ ! -e "$work/pc/pv/v/soothfast-prcache-o-a/data/7" ] &&
     [ ! -e "$work/pc/state/prcache/soothfast-prcache-o-a/7" ]
 }
@@ -616,35 +632,35 @@ harvest_discards_when_the_pull_request_closed() {
 harvest_discards_when_the_api_fails() {
   fresh_pc
   first_job || return 1
-  rm -rf "$work/pc/pv/v/c1-overlay"
+  rm -rf "$work/pc/pv/v/c1-overlay-$nonce"
   run_attach && [ "$outcome" = ready ] || return 1
   job_writes bench two
   touch "$work/pc/api/_pulls_7.err"
-  pc harvest default c1 && store_has 7 bench one
+  pc harvest default c1 "$nonce" 4242 && store_has 7 bench one
 }
 
 harvest_over_the_cap_keeps_the_old_store() {
   fresh_pc 'SOOTHFAST_RUNNER_PR_CACHE_MAX_STORE=2k
 '
   first_job || return 1
-  rm -rf "$work/pc/pv/v/c1-overlay"
+  rm -rf "$work/pc/pv/v/c1-overlay-$nonce"
   run_attach && [ "$outcome" = ready ] || return 1
   job_writes bench two
-  head -c 20000 /dev/zero >"$work/pc/pv/v/c1-overlay/o/a/bench/1700000000000000000/big"
-  pc harvest default c1 && store_has 7 bench one
+  head -c 20000 /dev/zero >"$work/pc/pv/v/c1-overlay-$nonce/o/a/bench/1700000000000000000/big"
+  pc harvest default c1 "$nonce" 4242 && store_has 7 bench one
 }
 
 harvest_needs_a_normal_attach() {
   fresh_pc
-  pc enable default c1 >/dev/null 2>&1 && podman_volume c1-overlay && job_writes bench one &&
-    pc harvest default c1 &&
+  pc enable default c1 >/dev/null 2>&1 && podman_volume "c1-overlay-$nonce" && job_writes bench one &&
+    pc harvest default c1 "$nonce" 4242 &&
     [ ! -e "$work/pc/pv/v/soothfast-prcache-o-a/data" ]
 }
 
 helper_mounts_are_narrow() {
   fresh_pc
   first_job || return 1
-  rm -rf "$work/pc/pv/v/c1-overlay"
+  rm -rf "$work/pc/pv/v/c1-overlay-$nonce"
   run_attach || return 1
   local seed harvest
   seed=$(grep ' seed ' "$work/pc/pv/log" | head -n 1)
@@ -692,7 +708,7 @@ check "a failed reflink probe runs the job without the cache" probe_failure_runs
 check "an existing unlabelled volume is not adopted as the store" an_unlabelled_store_volume_is_not_adopted
 
 launch() {
-  PATH=$work/bin:$PATH PV=$work/pc/pv HELPER=$dir/prcache-helper.sh API_DIR=$work/pc/api XDG_RUNTIME_DIR=$work/pc \
+  PATH=$work/bin:$PATH PV=$work/pc/pv HELPER=${HELPER:-$dir/prcache-helper.sh} HANG_HELPER=$work/hang.sh API_DIR=$work/pc/api XDG_RUNTIME_DIR=$work/pc \
     SOOTHFAST_RUNNER_CONFIG_DIR=$work/pcfg SOOTHFAST_RUNNER_STATE_DIR=$work/pc/state "$dir/launch.sh" "$@"
 }
 
@@ -704,10 +720,10 @@ launch_mounts_the_overlay_only_for_pr() {
   fresh_pc
   echo '{"encoded_jit_config":"abc","runner":{"id":4242}}' >"$work/pc/api/_actions_runners_generate-jitconfig"
   launch 1 pr >/dev/null 2>&1 && launch 1 trusted >/dev/null 2>&1 &&
-    job_line pr | grep -q 'source=sf-h-default-pr-1-overlay,destination=/overlay,nosuid,nodev' &&
+    job_line pr | grep -Eq 'source=sf-h-default-pr-1-overlay-[0-9a-f]{16},destination=/overlay,nosuid,nodev' &&
     ! job_line pr | grep -q -e prcache -e SOOTHFAST_LOCAL_CACHE_OVERLAY &&
     ! job_line trusted | grep -q -e overlay -e prcache &&
-    [ ! -e "$work/pc/pv/v/sf-h-default-pr-1-overlay" ]
+    ! compgen -G "$work/pc/pv/v/*overlay*" >/dev/null
 }
 
 launch_without_the_setting_adds_nothing() {
@@ -736,9 +752,11 @@ store_equal_to_a_trusted_cache_is_refused() {
 
 stores_of_two_repositories_must_differ() {
   fresh_pc
-  mkdir -p "$work/pcfg/pools"
-  printf 'SOOTHFAST_RUNNER_REPO=o/b\nSOOTHFAST_RUNNER_PR_CACHE_VOLUME=soothfast-prcache-o-a\nSOOTHFAST_RUNNER_LABELS_PR=self-hosted,x\nSOOTHFAST_RUNNER_LABELS_TRUSTED=self-hosted,y\n' >"$work/pcfg/pools/other.env"
-  ! (SOOTHFAST_RUNNER_CONFIG_DIR=$work/pcfg bash -c "source $dir/lib.sh; check_stores") 2>/dev/null
+  rm -rf "$work/pcfg2"
+  cp -r "$work/pcfg" "$work/pcfg2"
+  mkdir -p "$work/pcfg2/pools"
+  printf 'SOOTHFAST_RUNNER_REPO=o/b\nSOOTHFAST_RUNNER_PR_CACHE_VOLUME=soothfast-prcache-o-a\nSOOTHFAST_RUNNER_LABELS_PR=self-hosted,x\nSOOTHFAST_RUNNER_LABELS_TRUSTED=self-hosted,y\n' >"$work/pcfg2/pools/other.env"
+  ! (SOOTHFAST_RUNNER_CONFIG_DIR=$work/pcfg2 bash -c "source $dir/lib.sh; check_stores") 2>/dev/null
 }
 
 # seed_store PR NAME BYTES USED: a store directory and its metadata, as a harvest leaves them.
@@ -829,7 +847,7 @@ check "sweep evicts the least recently used pull request over the total cap" swe
 check "drop removes one pull request and report lists the rest" drop_and_report
 
 flags_of() {
-  bash -c "source $dir/lib.sh; load_pool default; VOLUME_PREFIX=sf-x-pr-1; PR_CACHE_ACTIVE=\${ACTIVE:-}; sandbox_args $1 1"
+  bash -c "source $dir/lib.sh; load_pool default; PR_CACHE_OVERLAY=sf-x-pr-1-overlay-n; PR_CACHE_ACTIVE=\${ACTIVE:-}; sandbox_args $1 1"
 }
 
 overlay_only_in_active_pr_mode() {
@@ -842,12 +860,274 @@ overlay_only_in_active_pr_mode() {
     ! grep -q -e overlay -e prcache <<<"$trusted" &&
     [ "$off" = "$(flags_of pr)" ] &&
     [ "$(diff <(echo "$off") <(echo "$on") | grep -c '^>')" = 4 ] &&
-    grep -qx 'type=volume,source=sf-x-pr-1-overlay,destination=/overlay,nosuid,nodev' <<<"$on" &&
+    grep -qx 'type=volume,source=sf-x-pr-1-overlay-n,destination=/overlay,nosuid,nodev' <<<"$on" &&
     ! grep -q SOOTHFAST_LOCAL_CACHE_OVERLAY <<<"$on" &&
     ! grep -q prcache <<<"$on" &&
     [ "$(grep -cx -e '-v' <<<"$on")" = 1 ]
 }
 
 check "the overlay mount appears only for an active pr launch and never the store" overlay_only_in_active_pr_mode
+
+# A second slot with its own runner, run and overlay, for the cases that need two jobs at once.
+second_job_fixtures() {
+  jq '.' "$work/pc/api/_actions_runs_100" >"$work/pc/api/_actions_runs_101"
+  echo '{"jobs":[{"runner_id":4343,"status":"in_progress"}]}' >"$work/pc/api/_actions_runs_101_jobs"
+}
+
+# attach_slot CONTAINER NONCE RUNNER RUN: the attach and hook sides for another slot; prints the outcome.
+attach_slot() {
+  local volume=$work/pc/pv/v/$1-overlay-$2 marker
+  podman_volume "$1-overlay-$2"
+  mkdir -p "$volume/.handoff"
+  pc enable default "$1" >/dev/null 2>&1
+  pc attach default "$1" "$3" "$2" >"$work/pc/attach-$1.log" 2>&1 &
+  : >"$volume/.handoff/request.$4"
+  for _ in $(seq 150); do
+    for marker in ready denied; do
+      if [ -e "$volume/.handoff/$marker" ]; then echo "$marker"; wait; return 0; fi
+    done
+    sleep 0.1
+  done
+  echo timeout
+}
+
+stale_state_is_never_harvested() {
+  fresh_pc
+  first_job || return 1
+  rm -rf "$work/pc/pv/v/c1-overlay-$nonce"
+  # the first launch attached then died; a later launch gets an ineligible job
+  rm -f "$work/pc/state/prcache-run/c1-$nonce.json"
+  run_attach && [ "$outcome" = ready ] || return 1
+  [ -f "$work/pc/state/prcache-run/c1-$nonce.json" ] || return 1
+  jq '.event = "push"' "$work/pc/api/_actions_runs_100" >"$work/x" && mv "$work/x" "$work/pc/api/_actions_runs_100"
+  rm -rf "$work/pc/pv/v/c1-overlay-$nonce"
+  nonce=fedcba9876543210 run_attach
+  [ "$outcome" = denied ] || { nonce=0123456789abcdef; return 1; }
+  nonce=fedcba9876543210 job_writes bench evil
+  nonce=fedcba9876543210 pc harvest default c1 fedcba9876543210 4242
+  nonce=0123456789abcdef
+  store_has 7 bench one && [ ! -e "$work/pc/state/prcache-run/c1-fedcba9876543210.json" ]
+}
+
+foreign_state_is_refused() {
+  fresh_pc
+  run_attach && [ "$outcome" = ready ] || return 1
+  job_writes bench evil
+  cp "$work/pc/state/prcache-run/c1-$nonce.json" "$work/pc/state/prcache-run/c1-fedcba9876543210.json"
+  pc harvest default c1 fedcba9876543210 4242 &&
+    [ ! -e "$work/pc/pv/v/soothfast-prcache-o-a/data/7" ] &&
+    jq '.runner = "1"' "$work/pc/state/prcache-run/c1-$nonce.json" >"$work/x" && mv "$work/x" "$work/pc/state/prcache-run/c1-$nonce.json" &&
+    pc harvest default c1 "$nonce" 4242 &&
+    [ ! -e "$work/pc/pv/v/soothfast-prcache-o-a/data/7" ] &&
+    [ ! -e "$work/pc/state/prcache-run/c1-$nonce.json" ]
+}
+
+launch_clears_stale_state_and_kills_the_attach_group() {
+  fresh_pc
+  echo '{"encoded_jit_config":"abc","runner":{"id":4242}}' >"$work/pc/api/_actions_runners_generate-jitconfig"
+  mkdir -p "$work/pc/state/prcache-run"
+  echo '{}' >"$work/pc/state/prcache-run/sf-h-default-pr-1-deadbeefdeadbeef.json"
+  cp "$dir/prcache-helper.sh" "$work/pc/helper-copy.sh"
+  printf '#!/usr/bin/env bash\nsleep 3\n' >"$work/pc/job.sh"
+  chmod +x "$work/pc/job.sh"
+  JOB_SCRIPT=$work/pc/job.sh HELPER=$work/pc/helper-copy.sh launch 1 pr >/dev/null 2>&1 || return 1
+  [ ! -e "$work/pc/state/prcache-run/sf-h-default-pr-1-deadbeefdeadbeef.json" ] || return 1
+  for _ in $(seq 30); do
+    pgrep -f "$work/pc/helper-copy.sh watch" >/dev/null || return 0
+    sleep 0.1
+  done
+  return 1
+}
+
+helpers_refuse_missing_or_unlabelled_volumes() {
+  fresh_pc
+  pc enable default c1 >/dev/null 2>&1 || return 1
+  ! pc helper default c1 missing-overlay rw - list >/dev/null 2>&1 &&
+    [ ! -e "$work/pc/pv/v/missing-overlay" ] &&
+    mkdir "$work/pc/pv/v/plain" && ! pc helper default c1 plain rw - list >/dev/null 2>&1
+}
+
+drop_before_enable_creates_nothing() {
+  fresh_pc
+  pc drop 7 >/dev/null 2>&1 && pc sweep >/dev/null 2>&1 && pc report >/dev/null 2>&1 &&
+    [ ! -e "$work/pc/pv/v/soothfast-prcache-o-a" ]
+}
+
+an_unlabelled_store_is_never_swept_or_dropped() {
+  fresh_pc
+  mkdir -p "$work/pc/pv/v/soothfast-prcache-o-a/data/7/bench"
+  : >"$work/pc/pv/v/soothfast-prcache-o-a/data/7/bench/f"
+  ! pc sweep >/dev/null 2>&1 && ! pc drop 7 >/dev/null 2>&1 &&
+    [ -e "$work/pc/pv/v/soothfast-prcache-o-a/data/7/bench/f" ]
+}
+
+the_trusted_cache_is_never_a_store() {
+  fresh_pc 'SOOTHFAST_RUNNER_PR_CACHE_VOLUME=soothfast-cache-o-a
+'
+  mkdir -p "$work/pc/pv/v/soothfast-cache-o-a/data/7/bench"
+  : >"$work/pc/pv/v/soothfast-cache-o-a/data/7/bench/f"
+  echo '1' >"$work/pc/pv/l/soothfast-cache-o-a"
+  ! pc sweep >/dev/null 2>&1 && ! pc drop 7 >/dev/null 2>&1 &&
+    [ -e "$work/pc/pv/v/soothfast-cache-o-a/data/7/bench/f" ]
+}
+
+metadata_without_a_store_still_attaches() {
+  fresh_pc
+  first_job || return 1
+  rm -rf "$work/pc/pv/v/c1-overlay-$nonce" "$work/pc/pv/v/soothfast-prcache-o-a/data/7"
+  run_attach && [ "$outcome" = ready ] &&
+    [ -f "$work/pc/state/prcache-run/c1-$nonce.json" ] &&
+    job_writes bench two && pc harvest default c1 "$nonce" 4242 && store_has 7 bench two
+}
+
+repository_case_follows_the_api() {
+  fresh_pc 'SOOTHFAST_RUNNER_REPO=O/A
+'
+  sed -i '0,/SOOTHFAST_RUNNER_REPO=o\/a/{/SOOTHFAST_RUNNER_REPO=o\/a/d}' "$work/pcfg/env"
+  first_job &&
+    rm -rf "$work/pc/pv/v/c1-overlay-$nonce" && run_attach && [ "$outcome" = ready ] &&
+    [ "$(cat "$work/pc/pv/v/c1-overlay-$nonce/o/a/bench/current/artifact")" = "built at one" ]
+}
+
+odd_base_branch_names_are_safe() {
+  # shellcheck disable=SC2016
+  local ref='feat/x;y$(touch '"$work"'/pwned)' encoded
+  fresh_pc
+  encoded=$(jq -rn --arg r "$ref" '$r | @uri')
+  jq --arg ref "$ref" '.base.ref = $ref' "$work/pc/api/_pulls_7" >"$work/x" && mv "$work/x" "$work/pc/api/_pulls_7"
+  echo "{\"commit\":{\"sha\":\"$b1\"}}" >"$work/pc/api/_branches_${encoded,,}"
+  first_job && [ ! -e "$work/pwned" ] && grep -q "/branches/${encoded,,}" "$work/pc/api/requests"
+}
+
+hanging_api_is_bounded() {
+  fresh_pc 'SOOTHFAST_RUNNER_API_TIMEOUT=1
+'
+  local start=$SECONDS
+  CURL_HANG=1 run_attach && [ "$outcome" = denied ] && [ $((SECONDS - start)) -lt 10 ] || return 1
+  rm -rf "$work/pc/pv/v/c1-overlay-$nonce"
+  run_attach && [ "$outcome" = ready ] || return 1
+  start=$SECONDS
+  CURL_HANG=1 pc harvest default c1 "$nonce" 4242 && [ $((SECONDS - start)) -lt 10 ]
+}
+
+busy_lock_delays_attach_but_stays_inside_the_wait() {
+  fresh_pc
+  mkdir -p "$work/pc/state/prcache/soothfast-prcache-o-a"
+  local lock=$work/pc/state/prcache/soothfast-prcache-o-a/7.lock start
+  flock "$lock" sleep 1 &
+  sleep 0.2
+  run_attach && [ "$outcome" = ready ] || return 1
+  rm -rf "$work/pc/pv/v/c1-overlay-$nonce" "$work/pc/pv/v/soothfast-prcache-o-a"
+  flock "$lock" sleep 20 &
+  holder=$!
+  sleep 0.2
+  start=$SECONDS
+  run_attach
+  kill "$holder" 2>/dev/null || true
+  [ "$outcome" = denied ] && [ $((SECONDS - start)) -lt 10 ]
+}
+
+two_attaches_for_one_pull_request_are_serialised() {
+  fresh_pc
+  first_job || return 1
+  second_job_fixtures
+  rm -rf "$work/pc/pv/v/c1-overlay-$nonce"
+  local b
+  attach_slot c1 "$nonce" 4242 100 >"$work/a.out" &
+  b=$(attach_slot c2 aaaaaaaaaaaaaaaa 4343 101)
+  wait
+  [ "$b" = ready ] && [ "$(cat "$work/a.out")" = ready ] &&
+    [ -e "$work/pc/pv/v/c2-overlay-aaaaaaaaaaaaaaaa/o/a/bench/current/artifact" ] &&
+    [ -f "$work/pc/state/prcache-run/c2-aaaaaaaaaaaaaaaa.json" ] && [ -f "$work/pc/state/prcache-run/c1-$nonce.json" ]
+}
+
+a_hung_helper_is_killed_and_releases_the_lock() {
+  fresh_pc 'SOOTHFAST_RUNNER_PR_CACHE_HELPER_TIMEOUT=2
+'
+  first_job || return 1
+  rm -rf "$work/pc/pv/v/c1-overlay-$nonce"
+  run_attach && [ "$outcome" = ready ] || return 1
+  job_writes bench two
+  local start=$SECONDS
+  HELPER_HANG_CMD=harvest pc harvest default c1 "$nonce" 4242
+  [ $((SECONDS - start)) -lt 20 ] && pc drop 7 >/dev/null 2>&1 && [ ! -e "$work/pc/pv/v/soothfast-prcache-o-a/data/7" ]
+}
+
+helper_walk_is_bounded_and_survives_a_pipe() {
+  fresh_helper_dirs
+  overlay_name small
+  helper harvest o/r 7 1000000 100 8 >/dev/null || return 1
+  overlay_name big
+  local gen=$work/h/overlay/o/r/big/1700000000000000000
+  mkdir -p "$gen/d"
+  seq 1 60000 | (cd "$gen/d" && xargs touch)
+  [ "$(helper harvest o/r 7 1000000 1000 8)" = rejected ] &&
+    [ -e "$work/h/store/data/7/small/file" ]
+}
+
+helper_harvest_recovers_after_a_killed_helper() {
+  fresh_helper_dirs
+  overlay_name bench
+  mkdir -p "$work/h/store/tmp/7.new.1" "$work/h/store/tmp/7.new.AAAAAA/x" "$work/h/store/tmp/8.new.1"
+  chmod 500 "$work/h/store/tmp/7.new.AAAAAA/x"
+  helper harvest o/r 7 1000000 100 8 >/dev/null &&
+    [ -e "$work/h/store/data/7/bench/file" ] &&
+    [ ! -e "$work/h/store/tmp/7.new.1" ] && [ ! -e "$work/h/store/tmp/7.new.AAAAAA" ] && [ -e "$work/h/store/tmp/8.new.1" ] || return 1
+  local gen=$work/h/overlay/o/r/bench/1700000000000000000 hp
+  seq 1 40000 | (cd "$gen" && xargs touch)
+  PRCACHE_STORE=$work/h/store PRCACHE_OVERLAY=$work/h/overlay PRCACHE_REFLINK=auto setsid "$dir/prcache-helper.sh" harvest o/r 7 1000000 100000 8 >/dev/null 2>&1 &
+  hp=$!
+  sleep 0.3
+  kill -9 -- "-$hp" 2>/dev/null || kill -9 "$hp" 2>/dev/null || true
+  wait "$hp" 2>/dev/null || true
+  helper harvest o/r 7 1000000 100000 8 >/dev/null &&
+    [ -e "$work/h/store/data/7/bench/file" ] &&
+    ! compgen -G "$work/h/store/tmp/7.*" >/dev/null
+}
+
+helper_counts_every_hard_link() {
+  fresh_helper_dirs
+  overlay_name bench
+  local gen=$work/h/overlay/o/r/bench/1700000000000000000
+  head -c 3000 /dev/zero >"$gen/big"
+  ln "$gen/big" "$gen/twin1"
+  ln "$gen/big" "$gen/twin2"
+  [ "$(helper harvest o/r 7 7000 100 8)" = rejected ] &&
+    helper harvest o/r 7 10000 100 8 | grep -q '^saved bench 9[0-9][0-9][0-9] '
+}
+
+helper_handles_awkward_file_names() {
+  fresh_helper_dirs
+  overlay_name bench
+  local gen=$work/h/overlay/o/r/bench/1700000000000000000
+  : >"$gen/-rf"
+  : >"$gen/$(printf 'a\nb')"
+  : >"$gen/--help"
+  mkdir -p "$work/h/overlay/o/r/-x/1700000000000000000" "$work/h/overlay/o/r/$(printf 'has\nnewline')/1700000000000000000"
+  ln -s 1700000000000000000 "$work/h/overlay/o/r/-x/current"
+  helper harvest o/r 7 1000000 100 8 >"$work/out" &&
+    [ "$(grep -c '^saved' "$work/out")" = 1 ] &&
+    [ -e "$work/h/store/data/7/bench/-rf" ] && [ -e "$work/h/store/data/7/bench/--help" ] &&
+    [ -e "$work/h/store/data/7/bench/$(printf 'a\nb')" ]
+}
+
+check "a stale run state from a dead launch is never harvested into another pull request" stale_state_is_never_harvested
+check "run state for another launch nonce or runner is refused" foreign_state_is_refused
+check "launch clears stale state and kills the whole attach group" launch_clears_stale_state_and_kills_the_attach_group
+check "helpers refuse a missing or unlabelled volume without creating it" helpers_refuse_missing_or_unlabelled_volumes
+check "drop, sweep and report before the store exists create nothing" drop_before_enable_creates_nothing
+check "sweep and drop refuse an unlabelled store volume" an_unlabelled_store_is_never_swept_or_dropped
+check "sweep and drop refuse a store setting that names the trusted cache" the_trusted_cache_is_never_a_store
+check "metadata without a store still attaches and can be harvested" metadata_without_a_store_still_attaches
+check "the repository path follows the API's case" repository_case_follows_the_api
+check "a base branch with a slash and shell metacharacters is safe" odd_base_branch_names_are_safe
+check "a hanging API is bounded for attach and harvest" hanging_api_is_bounded
+check "a busy lock delays attach inside the wait and then denies" busy_lock_delays_attach_but_stays_inside_the_wait
+check "two attaches for one pull request both finish" two_attaches_for_one_pull_request_are_serialised
+check "a hung helper is killed at its limit and the lock is released" a_hung_helper_is_killed_and_releases_the_lock
+check "the helper rejects a tree far over the file cap and keeps the old store" helper_walk_is_bounded_and_survives_a_pipe
+check "a helper killed mid-harvest does not block the next harvest" helper_harvest_recovers_after_a_killed_helper
+check "the size cap counts every hard link" helper_counts_every_hard_link
+check "names with newlines and leading dashes are handled" helper_handles_awkward_file_names
 
 exit "$failed"

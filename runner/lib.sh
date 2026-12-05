@@ -60,8 +60,11 @@ load_pool() {
   # shellcheck disable=SC2034 # read by prcache.sh
   PR_CACHE_HELPER_TIMEOUT=${SOOTHFAST_RUNNER_PR_CACHE_HELPER_TIMEOUT:-900}
   # shellcheck disable=SC2034 # read by prcache.sh
+  PR_CACHE_PHASE_TIMEOUT=${SOOTHFAST_RUNNER_PR_CACHE_PHASE_TIMEOUT:-1800}
+  # shellcheck disable=SC2034 # read by prcache.sh
   STATE_DIR=${SOOTHFAST_RUNNER_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/soothfast-runner}
   PR_CACHE_ACTIVE=
+  PR_CACHE_OVERLAY=
   NETWORK=${SOOTHFAST_RUNNER_NETWORK:-soothfast-runner-net}
   PROXY=${SOOTHFAST_RUNNER_PROXY:-soothfast-runner-proxy}
   PROXY_IMAGE=${SOOTHFAST_RUNNER_PROXY_IMAGE:-docker.io/ubuntu/squid@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029}
@@ -79,6 +82,7 @@ load_pool() {
   # shellcheck disable=SC2034 # read by launch.sh and heartbeat.sh
   NAME_PREFIX=${SOOTHFAST_RUNNER_NAME_PREFIX:-sf-$(hostname -s)}
   API_URL=${SOOTHFAST_RUNNER_API_URL:-https://api.github.com}
+  API_TIMEOUT=${SOOTHFAST_RUNNER_API_TIMEOUT:-30}
 }
 
 # cpuset SLOT: the slot's cpuset, else the shared one, else nothing.
@@ -192,7 +196,7 @@ sandbox_args() {
     -e "RUNNER_POOL=$mode"
   if [ "$mode" = pr ] && [ -n "$PR_CACHE_ACTIVE" ]; then
     printf '%s\n' \
-      --mount "type=volume${VOLUME_PREFIX:+,source=$VOLUME_PREFIX-overlay},destination=/overlay,nosuid,nodev" \
+      --mount "type=volume${PR_CACHE_OVERLAY:+,source=$PR_CACHE_OVERLAY},destination=/overlay,nosuid,nodev" \
       -e "SOOTHFAST_RUNNER_PR_CACHE_WAIT=$PR_CACHE_WAIT"
   fi
 }
@@ -202,7 +206,7 @@ sandbox_args() {
 api() {
   local method=$1 path=$2
   shift 2
-  curl -sS --fail-with-body -X "$method" \
+  curl -sS --fail-with-body --connect-timeout 10 --max-time "$API_TIMEOUT" -X "$method" \
     -H @<(printf 'Authorization: Bearer %s\n' "$(<"$SOOTHFAST_RUNNER_TOKEN_FILE")") \
     -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' \
     "$API_URL/repos/$REPO$path" "$@"

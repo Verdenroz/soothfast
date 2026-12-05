@@ -3,8 +3,10 @@
 # per-pull-request store, measures them and deletes them. prcache.sh runs it in a container with
 # no network, a read-only root and only the volumes a step needs, so the host never reads those
 # trees, and prints nothing but lines that prcache.sh matches against fixed patterns.
+# The caller holds the pull request's lock for seed, harvest and delete, and kills the container
+# when it runs past its limit.
 # Usage: prcache-helper.sh probe | watch | signal ready|denied | seed REPO PR NAME... |
-#        harvest REPO PR MAX_BYTES MAX_FILES MAX_NAMES | delete PR | list | gc
+#        harvest REPO PR MAX_BYTES MAX_FILES MAX_NAMES | delete PR | list | gc MINUTES
 # PRCACHE_STORE, PRCACHE_OVERLAY and PRCACHE_REFLINK exist for the offline tests.
 set -euo pipefail
 shopt -s nullglob
@@ -34,6 +36,15 @@ generation() {
   echo "$dir/$target"
 }
 
+# walk DIR MAX_FILES MAX_BYTES: prints "files bytes ok|over|special", counting every link's size and
+# stopping at the first limit so a huge tree is never walked in full.
+walk() {
+  { find -P "$1" -printf '%y %s\n' || true; } | awk -v max_files="$2" -v max_bytes="$3" '
+    { files++; if ($1 == "f") bytes += $2; else if ($1 != "d" && $1 != "l") special = 1
+      if (files > max_files || bytes > max_bytes || special) { over = 1; exit } }
+    END { printf "%d %d %s\n", files, bytes, (special ? "special" : over ? "over" : "ok") }'
+}
+
 # clean DIR: removes a tree the job may have made read-only.
 clean() {
   real_dir "$1" || return 0
@@ -45,11 +56,13 @@ cmd=${1:?command}
 shift
 case $cmd in
   probe)
-    file=$store/.probe.$$
+    file=$(mktemp "$store/.probe.XXXXXX")
+    there=$(mktemp "$overlay/.probe.XXXXXX")
+    back=$(mktemp "$store/.probe.XXXXXX")
+    trap 'rm -f "$file" "$there" "$back"' EXIT
     head -c 1048576 /dev/urandom >"$file"
-    trap 'rm -f "$file" "$overlay/.probe.$$" "$store/.probe-back.$$"' EXIT
-    cp --reflink="$reflink" "$file" "$overlay/.probe.$$"
-    cp --reflink="$reflink" "$overlay/.probe.$$" "$store/.probe-back.$$"
+    cp --reflink="$reflink" "$file" "$there"
+    cp --reflink="$reflink" "$there" "$back"
     echo ok
     ;;
   watch)
@@ -94,8 +107,9 @@ case $cmd in
     repo=$1 pr=$2 max_bytes=$3 max_files=$4 max_names=$5
     [[ $repo =~ $repo_re && $pr =~ $pr_re && $max_bytes =~ ^[0-9]+$ && $max_files =~ ^[0-9]+$ && $max_names =~ ^[0-9]+$ ]]
     mkdir -p "$store/data" "$store/tmp"
-    stage=$store/tmp/$pr.new.$$
-    mkdir "$stage"
+    for leftover in "$store/tmp/$pr".*; do clean "$leftover"; done
+    stage=$(mktemp -d "$store/tmp/$pr.new.XXXXXX")
+    trap 'clean "$stage"' EXIT
     names=0 total=0
     report=()
     if real_dir "$overlay/${repo%%/*}" && real_dir "$overlay/$repo"; then
@@ -103,13 +117,11 @@ case $cmd in
         name=${dir##*/}
         [[ $name =~ $name_re && $name != registry ]] || continue
         gen=$(generation "$repo" "$name") || continue
-        [ -z "$(find -P "$gen" ! -type f ! -type d ! -type l -print -quit)" ] || continue
+        read -r files bytes verdict < <(walk "$gen" "$max_files" "$((max_bytes - total))")
+        [ "$verdict" != special ] || continue
         names=$((names + 1))
         [ "$names" -le "$max_names" ] || break
-        files=$(find -P "$gen" | head -n "$((max_files + 1))" | wc -l)
-        bytes=$(du -sb "$gen" | cut -f1)
-        if [ "$files" -gt "$max_files" ] || [ "$bytes" -gt "$max_bytes" ] || [ "$((total + bytes))" -gt "$max_bytes" ]; then
-          clean "$stage"
+        if [ "$verdict" = over ]; then
           echo rejected
           exit 0
         fi
@@ -120,10 +132,10 @@ case $cmd in
       done
     fi
     if real_dir "$store/data/$pr"; then
-      mv "$store/data/$pr" "$store/tmp/$pr.old.$$"
+      mv "$store/data/$pr" "$stage.old"
     fi
     mv "$stage" "$store/data/$pr"
-    clean "$store/tmp/$pr.old.$$"
+    clean "$stage.old"
     [ "${#report[@]}" -eq 0 ] || printf '%s\n' "${report[@]}"
     echo 'done'
     ;;
@@ -144,8 +156,9 @@ case $cmd in
     done
     ;;
   gc)
+    [[ $1 =~ ^[0-9]+$ ]]
     for entry in "$store"/tmp/*; do
-      [ -z "$(find "$entry" -maxdepth 0 -mmin +1440 -print -quit)" ] || clean "$entry"
+      [ -z "$(find "$entry" -maxdepth 0 -mmin "+$1" -print -quit)" ] || clean "$entry"
     done
     ;;
   *)

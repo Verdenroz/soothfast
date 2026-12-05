@@ -36,6 +36,7 @@ box() {
     smoke_names
     PR_CACHE_ACTIVE=${cache_active:-}
     VOLUME_PREFIX=${cache_active:+$smoke_prefix-job}
+    PR_CACHE_OVERLAY=${cache_active:+$smoke_prefix-job-overlay}
     sandbox_args "$mode" "${slot:-}"
   )
   mapfile -t flags <<<"$flag_lines"
@@ -232,7 +233,7 @@ cat >"$config/prc/env" <<ENV
 SOOTHFAST_RUNNER_REPO=o/prc
 SOOTHFAST_RUNNER_PR_CACHE=1
 SOOTHFAST_RUNNER_PR_CACHE_VOLUME=$prc_store
-SOOTHFAST_RUNNER_PR_CACHE_WAIT=8
+SOOTHFAST_RUNNER_PR_CACHE_WAIT=10
 SOOTHFAST_RUNNER_STATE_DIR=$config/state
 SOOTHFAST_RUNNER_CACHE=$smoke_cache
 SOOTHFAST_RUNNER_IMAGE=$IMAGE
@@ -252,7 +253,7 @@ prc() {
 
 # prc_helper OVERLAY STORE ARGS...: one helper command, run as prcache.sh runs it.
 prc_helper() {
-  prc helper default "$prc_job" "$@"
+  prc helper default "$prc_job" "$prc_job-overlay" "$@"
 }
 
 # peek VOLUME SCRIPT: runs a script in a throwaway container that sees only that volume, read-only, at /v.
@@ -327,8 +328,19 @@ prc_mounts_have_nosuid_nodev() {
 
 # shellcheck disable=SC2329,SC2317
 prc_launch_dry_mounts_and_removes_the_overlay() {
-  launch_dry "$config" 4 pr prc >/dev/null && ! podman volume exists "$smoke_prefix-prc-pr-4-overlay" &&
+  launch_dry "$config" 4 pr prc >/dev/null && ! podman volume ls -q | grep -q "$smoke_prefix-prc-pr-4-overlay" &&
     podman volume exists "$prc_store" && [ -z "$(podman ps -aq --filter "label=soothfast-runner.helper=$smoke_prefix-prc-pr-4")" ]
+}
+
+prc_helper_is_killed_at_its_limit() {
+  local start=$SECONDS
+  env -i HOME="$HOME" PATH="$PATH" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$UID}" HELPER_LIMIT=3 \
+    SOOTHFAST_RUNNER_CONFIG_DIR="$config/prc" "$RUNNER_DIR/prcache.sh" helper default "$prc_job" "$prc_job-overlay" ro - watch || true
+  [ $((SECONDS - start)) -lt 30 ] && ! podman ps -aq --filter "label=soothfast-runner.helper=$prc_job" | grep -q .
+}
+
+prc_helper_refuses_a_missing_volume() {
+  ! prc helper default "$prc_job" "$smoke_prefix-nonexistent" ro - list && ! podman volume exists "$smoke_prefix-nonexistent"
 }
 
 (
@@ -346,6 +358,8 @@ prc_launch_dry_mounts_and_removes_the_overlay() {
   check "an oversize save is rejected and the store keeps its last content" prc_oversize_is_rejected
   check "seed then harvest round trip preserves content" prc_seed_after_harvest
   check "the hook leaves GITHUB_ENV alone on timeout and sets it after ready" prc_hook_times_out_cleanly
+  check "a helper that outlives its limit is killed, not just signalled" prc_helper_is_killed_at_its_limit
+  check "a helper refuses a missing volume and does not create it" prc_helper_refuses_a_missing_volume
   check "a dry run with the cache on mounts, removes the overlay and leaves no helper behind" prc_launch_dry_mounts_and_removes_the_overlay
   exit "$failed"
 ) || failed=1
