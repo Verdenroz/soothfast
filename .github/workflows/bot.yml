@@ -3,9 +3,9 @@ name: soothfast-bot
 on:
   push:
     branches: [master]
-    paths: [bot/**, action/**, .github/workflows/bot.yml]
+    paths: [bot/**, action/**, runner/**, .github/workflows/bot.yml]
   pull_request:
-    paths: [bot/**, action/**, .github/workflows/bot.yml]
+    paths: [bot/**, action/**, runner/**, .github/workflows/bot.yml]
 
 permissions: {}
 
@@ -32,7 +32,7 @@ jobs:
         working-directory: bot
       - run: npm test
         working-directory: bot
-      - run: shellcheck action/*.sh
+      - run: shellcheck -x action/*.sh runner/*.sh runner/proxy/*.sh
       - run: action/test-target-cache.sh
       - run: action/test-pick-runner.sh
 

@@ -1,0 +1,7 @@
+[Unit]
+Description=Publish soothfast runner liveness
+
+[Service]
+Type=oneshot
+EnvironmentFile=-%h/.config/soothfast-runner/env
+ExecStart=/path/to/soothfast/runner/heartbeat.sh

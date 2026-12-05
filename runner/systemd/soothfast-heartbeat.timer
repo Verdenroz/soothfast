@@ -1,0 +1,9 @@
+[Unit]
+Description=Publish soothfast runner liveness every minute
+
+[Timer]
+OnActiveSec=0
+OnUnitActiveSec=60s
+
+[Install]
+WantedBy=timers.target

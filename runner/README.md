@@ -1,0 +1,209 @@
+# Self-hosted runner kit
+
+An image and scripts that run ephemeral, sandboxed GitHub Actions runners for
+soothfast's heavy CI jobs. One container takes one job and is destroyed.
+
+Two pools:
+
+| Pool | Labels | Runs |
+|---|---|---|
+| `pr` | `self-hosted, soothfast` | same-repo pull requests |
+| `trusted` | `self-hosted, soothfast-trusted` | pushes to the default branch |
+
+Fork pull requests must never run here. The workflow's plan job keeps them off
+the labels, but a fork's workflow file can name any label itself, so the
+job-started hook is the enforcement: on `pr` it fails any job that is not a
+same-repository `pull_request` (checked against the event payload) or a
+`push`, `workflow_dispatch`, `schedule` or `merge_group`, and it fails closed when the payload
+is missing. Also turn on the repository setting "Require approval for all
+external contributors".
+
+## Host prerequisites
+
+- Linux with rootless Podman (cgroup v2 with the systemd manager, overlay
+  storage), `curl`, `jq`, `flock` and `systemd --user` for the example units.
+- `x86_64`: the pinned Actions runner tarball is the linux-x64 build.
+- A fine-grained personal access token for the repository with
+  **Administration: read and write** (to mint just-in-time runner configs) and
+  **Variables: read and write** (for the heartbeat). Store it in a file with
+  mode `0600`; scripts read the path from `SOOTHFAST_RUNNER_TOKEN_FILE`. It is
+  never passed to a container.
+
+## Build and check
+
+```bash
+podman build -t soothfast-runner:dev runner/
+runner/smoke.sh soothfast-runner:dev          # both modes; or add pr / trusted, then a pool name
+```
+
+`smoke.sh` runs the image with the same flags as `launch.sh` and checks the
+glibc, libc digest and valgrind version against `versions.env`, callgrind,
+the denied `perf_event_open`, the read-only root, the cache mount mode, the
+cgroup limits, and egress (reachable through the proxy, nothing else). When the
+image is rebuilt on a new base, update `versions.env` together with the pins in
+the `Dockerfile`: the perf gate keys stored measurements on these values, and
+the same image is used as a job `container:` on GitHub-hosted runners.
+
+## Run
+
+```bash
+mkdir -p ~/.config/soothfast-runner
+cp runner/env.example ~/.config/soothfast-runner/env   # then edit
+runner/launch.sh 1 pr          # blocks until the job ends
+runner/launch.sh 1 trusted
+runner/launch.sh 2 pr big      # slot 2 of the pool named big
+SOOTHFAST_RUNNER_DRY_RUN=1 runner/launch.sh 1 pr   # no GitHub call; runs `true`
+```
+
+`launch.sh` creates the internal network and the proxy if missing, mints a
+JIT config for the repository, and runs one container. Keep a loop around it
+(systemd `Restart=always`) to keep a pool populated.
+
+## Pools
+
+A pool is a name plus its own labels and resources, so one host can serve
+workflow pools of different sizes. Names are lowercase letters, digits and
+hyphens. A pool named `default` with no file behaves as the settings above say.
+Any other pool, or a customised `default`, has a file
+`$SOOTHFAST_RUNNER_CONFIG_DIR/pools/<name>.env` that is read after the shared
+`env` and can override any setting (`pool.env.example` shows one). The pool picks
+labels and resources; the trust mode (`pr` or `trusted`) still decides the cache
+mount mode and the job-started rule.
+
+`launch.sh <slot> <pr|trusted> [pool]` runs one slot, and the systemd instance
+name is `<pool>-<mode>-<slot>`, for example `soothfast-runner@default-pr-1`.
+Example: on a 32-thread, 60 GB host, a `big` pool (`CPUS=16`, `MEMORY=26g`, one
+slot) and a default pool whose `pools/default.env` sets `CPUS=4` and `MEMORY=8g`
+(two slots) use 16 + 2 x 4 = 24 threads and 26 + 2 x 8 = 42 GB, leaving the rest
+for the host:
+
+```bash
+systemctl --user enable --now soothfast-runner@big-pr-1 \
+  soothfast-runner@default-pr-1 soothfast-runner@default-pr-2
+```
+
+## Settings
+
+`launch.sh`, `heartbeat.sh` and `smoke.sh` read one optional env file,
+`env` in `$SOOTHFAST_RUNNER_CONFIG_DIR` (default `~/.config/soothfast-runner`); the
+example units read the same path with `EnvironmentFile=-`. Use plain `KEY=value` lines
+(no quotes, no expansion). `env.example` lists every setting. Values in the file
+override the process environment, and a pool file overrides the shared one.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SOOTHFAST_RUNNER_TOKEN_FILE` | none, required | File holding the token; never passed to a container |
+| `SOOTHFAST_RUNNER_REPO` | none, required by `launch.sh` and `heartbeat.sh` | `owner/repo` the runners register to; repository level is the only supported scope, organisation-level runners are not supported yet |
+| `SOOTHFAST_RUNNER_API_URL` | `https://api.github.com` | API base, for GitHub Enterprise Server |
+| `SOOTHFAST_RUNNER_GROUP_ID` | `1` | Runner group the JIT runners join |
+| `SOOTHFAST_RUNNER_LABELS_PR` | `self-hosted,soothfast` | Comma-separated labels of the pool's `pr` runners; registered and advertised by the heartbeat. Match the workflow's `heavy` labels for that pool |
+| `SOOTHFAST_RUNNER_LABELS_TRUSTED` | `self-hosted,soothfast-trusted` | Same for the pool's `trusted` runners. Every pool and mode on a host needs a label set no other one uses; `launch.sh` refuses to start otherwise |
+| `SOOTHFAST_RUNNER_NAME_PREFIX` | `sf-<short hostname>` | Runner names are `<prefix>-<pool>-<mode>-<slot>-<random>`; the heartbeat counts runners with this prefix as this host's. Per-host identity: two hosts serving one repository must set different values |
+| `SOOTHFAST_RUNNER_HEARTBEAT_VAR` | `SOOTHFAST_RUNNERS` | Repository variable the heartbeat writes; must start with `SOOTHFAST_RUNNERS` (the workflow reads every variable with that prefix as one host's heartbeat). Per-host identity: two hosts serving one repository must set different values, or they overwrite each other |
+| `SOOTHFAST_RUNNER_IMAGE` | `soothfast-runner:latest` | Image to run |
+| `SOOTHFAST_RUNNER_CPUS` | `8` | Container CPU limit |
+| `SOOTHFAST_RUNNER_MEMORY` | `13g` | Memory limit; swap equals memory, so none |
+| `SOOTHFAST_RUNNER_PIDS` | `4096` | Pids limit |
+| `SOOTHFAST_RUNNER_BUILD_JOBS` | the slot's CPU count | `CARGO_BUILD_JOBS` inside the container |
+| `SOOTHFAST_RUNNER_CPUSET` | unset (no pinning) | CPUs every slot is pinned to, for example `0-7`; needs the cpuset controller delegated |
+| `SOOTHFAST_RUNNER_CPUSET_<slot>` | unset | Pins one slot and wins over the shared cpuset |
+| `SOOTHFAST_RUNNER_CPU_WEIGHT` | unset | `--cpu-shares` (default weight is 1024): lower it so the host stays responsive while jobs run |
+| `SOOTHFAST_RUNNER_IO_WEIGHT` | unset | `--blkio-weight` (10 to 1000); the kernel applies it only on disks using the BFQ I/O scheduler |
+| `SOOTHFAST_RUNNER_TMP_SIZE` | `4g` | `/tmp` tmpfs size (counts against memory) |
+| `SOOTHFAST_RUNNER_DIAG_SIZE` | `256m` | Runner diagnostics tmpfs size (counts against memory) |
+| `SOOTHFAST_RUNNER_CACHE` | `soothfast-cache` | Podman volume mounted at `/cache`, exported to the job as `SOOTHFAST_LOCAL_CACHE` |
+| `SOOTHFAST_LOCAL_CACHE_KEEP` | unset | Passed to the job when set (generations the local cache keeps) |
+| `SOOTHFAST_RUNNER_NETWORK` | `soothfast-runner-net` | Internal Podman network the jobs attach to |
+| `SOOTHFAST_RUNNER_PROXY` | `soothfast-runner-proxy` | Proxy container name, also the proxy host jobs use |
+| `SOOTHFAST_RUNNER_PROXY_IMAGE` | Squid image pinned by digest | Proxy image |
+| `SOOTHFAST_RUNNER_PROXY_CONF` | `runner/proxy/squid.conf` | Squid config. The shipped file's private-range denial is what keeps jobs off the LAN, so a replacement must keep it. Its `dns_nameservers` line may need changing on networks that block public resolvers. `smoke.sh` always tests the shipped file |
+| `SOOTHFAST_RUNNER_DRY_RUN` | unset | Skip the GitHub API and run `true` in the container |
+| `SOOTHFAST_RUNNER_CONFIG_DIR` | `~/.config/soothfast-runner` | Holds `env` and `pools/<name>.env` |
+
+The number of slots is the number of enabled systemd template instances
+(`soothfast-runner@default-pr-1`, `soothfast-runner@big-pr-1`, and so on); nothing else sets it. Size it so slots times CPUs stays within the
+host's threads and slots times memory within its RAM, leaving headroom for the
+host itself. For example, on a 32-thread, 60 GB machine, four slots at the default
+8 CPUs and 13g use 32 threads and 52 GB; three slots leave 8 threads for the host.
+
+`/tmp` and the runner's diagnostics are tmpfs and count against the memory
+limit. The job's work directory and home are anonymous volumes on disk, removed
+with the container, and the cache is a named volume. None of them has a size
+limit: Podman's volume `size` option needs project quotas on the storage
+filesystem (XFS), so it is not enforceable on most setups (it failed on btrfs).
+The limit is the host filesystem, so watch it, for example with
+`podman system df` and `df -h ~/.local/share/containers/storage`.
+
+### Delegating cgroup controllers
+
+`SOOTHFAST_RUNNER_CPUSET`, `_CPU_WEIGHT` and `_IO_WEIGHT` need the user session to
+own the matching cgroup controller. The launcher refuses to start rather than run
+unpinned. Check with
+`cat /sys/fs/cgroup/user.slice/user-$UID.slice/user@$UID.service/cgroup.controllers`;
+if `cpuset`, `cpu` or `io` is missing, create
+`/etc/systemd/system/user@.service.d/delegate.conf`:
+
+```ini
+[Service]
+Delegate=cpuset cpu io memory pids
+```
+
+and log in again (or reboot).
+
+Deliberately fixed:
+
+- The sandbox flags (`--read-only`, `--cap-drop=all`, `no-new-privileges`, no host
+  mounts, the internal network): they are the security model, so a setting would
+  only be a way to switch it off.
+- The fork refusal and the trusted-pool rule in `job-started.sh`, for the same
+  reason.
+- The cache mounted read-only for `pr`, so a pull request cannot poison what
+  default-branch runs trust.
+- The cache path `/cache`, the `runner` user and the `_work` folder: the image and
+  the workflow side depend on them.
+- The `SOOTHFAST_RUNNERS` variable name and its format: the workflow reads them.
+- The proxy port (3128) and the allowed ports (80, 443), which live in `squid.conf`.
+- The x86_64 runner build and the base image, pinned for measurement
+  comparability.
+
+## Heartbeat and systemd
+
+`heartbeat.sh` checks the runners API for online runners of this host (names
+starting with `SOOTHFAST_RUNNER_NAME_PREFIX`), across the default pool and every
+pool with a file, then writes the repository Actions variable
+`SOOTHFAST_RUNNER_HEARTBEAT_VAR` (default `SOOTHFAST_RUNNERS`):
+
+```json
+{"t":1760000000,"labels":[["self-hosted","soothfast"],["self-hosted","soothfast-trusted"]]}
+```
+
+Only label sets with an online runner are listed, each as configured. Consumers treat it as valid for 180
+seconds, so run it every 60. `heartbeat.sh stop` writes `t` as `0`.
+
+`systemd/` holds example user units: `soothfast-runner@.service` (instance
+`<slot>-<pool>`, for example `soothfast-runner@1-pr`), the heartbeat service
+and timer, and a stop unit whose `ExecStop` writes the `stop` heartbeat on
+shutdown. Replace `/path/to/soothfast` with the checkout path and create the env file
+(at least `SOOTHFAST_RUNNER_TOKEN_FILE` and `SOOTHFAST_RUNNER_IMAGE`).
+
+## Security model
+
+- A job runs in a rootless container: `--rm --read-only`, all capabilities
+  dropped, `no-new-privileges`, no host mounts, CPU, memory and pid limits.
+  Writable paths are tmpfs or per-container volumes. The only mount is the cache volume, read-only for
+  `pr` and read-write for `trusted`, so a pull request cannot poison the cache
+  that default-branch runs trust.
+- There is no LAN access. Runner containers sit on an `--internal` Podman
+  network with no route out. Their only way out is a Squid proxy attached to
+  that network and the default one. The proxy refuses private, loopback,
+  link-local, CGNAT and ULA destinations (after its own DNS lookup), allows
+  only ports 80 and 443, and keeps no cache or access log. After editing
+  `proxy/squid.conf`, run `podman rm -f soothfast-runner-proxy` so the next
+  launch recreates it.
+- The token lives on the host only. The launcher exchanges it for a
+  single-use JIT config, and only that config enters the container. A leaked
+  config registers one runner for one job.
+- The job-started hook is the pool gate: `pr` refuses fork pull requests and
+  unexpected events, `trusted` refuses anything but a push to the default branch.
+- Not covered: the container shares the host kernel, so a kernel escape
+  defeats the sandbox. Jobs can reach any public host on ports 80 and 443.

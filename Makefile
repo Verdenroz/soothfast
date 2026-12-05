@@ -40,7 +40,7 @@ check: ## fmt + clippy (-D warnings) + docs without broken links + tests (--all-
 bot-check: ## Type-check + test the soothfast-bot Worker, shellcheck and test the action scripts
 	npm --prefix bot run check
 	npm --prefix bot test
-	shellcheck action/*.sh
+	shellcheck -x action/*.sh runner/*.sh runner/proxy/*.sh
 	action/test-target-cache.sh
 	action/test-pick-runner.sh
 	action/test-local-cache.sh
