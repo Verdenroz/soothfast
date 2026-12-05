@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Run one ephemeral runner container for a single job, then return.
 # Usage: launch.sh <slot> <pr|trusted>
-# Inputs: SOOTHFAST_RUNNER_TOKEN_FILE, SOOTHFAST_RUNNER_REPO, SOOTHFAST_RUNNER_DRY_RUN
+# Inputs: SOOTHFAST_RUNNER_IMAGE, SOOTHFAST_RUNNER_TOKEN_FILE, SOOTHFAST_RUNNER_REPO, SOOTHFAST_RUNNER_DRY_RUN
 # (skip the GitHub API, run `true` in the container), plus the sizing variables in lib.sh.
 set -euo pipefail
 
+# shellcheck source=runner/lib.sh
 source "$(dirname "$0")/lib.sh"
 
 [ $# -eq 2 ] || { echo "usage: $0 <slot> <pr|trusted>" >&2; exit 2; }
@@ -20,6 +21,7 @@ esac
 ensure_proxy
 podman volume exists "$CACHE_VOLUME" || podman volume create "$CACHE_VOLUME" >/dev/null
 
+IMAGE=${SOOTHFAST_RUNNER_IMAGE:-soothfast-runner:latest}
 name=sf-$(hostname -s)-$slot-$mode
 command=()
 if [ -n "${SOOTHFAST_RUNNER_DRY_RUN:-}" ]; then

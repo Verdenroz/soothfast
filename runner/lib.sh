@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Shared by launch.sh, heartbeat.sh and smoke.sh; source it, do not run it.
-# Inputs (all optional): SOOTHFAST_RUNNER_{IMAGE,CACHE,CPUS,MEMORY,PIDS,NETWORK,PROXY}.
+# Inputs (all optional): SOOTHFAST_RUNNER_{CACHE,CPUS,MEMORY,PIDS,NETWORK,PROXY}.
 
 RUNNER_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-IMAGE=${SOOTHFAST_RUNNER_IMAGE:-soothfast-runner:latest}
 CACHE_VOLUME=${SOOTHFAST_RUNNER_CACHE:-soothfast-cache}
 CPUS=${SOOTHFAST_RUNNER_CPUS:-8}
 MEMORY=${SOOTHFAST_RUNNER_MEMORY:-13g}
