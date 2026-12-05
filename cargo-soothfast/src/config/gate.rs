@@ -18,6 +18,9 @@ pub struct GateConfig {
     /// `walltime = "advisory"`: a walltime overrun prints as SOFT and never
     /// fails the gate. Deterministic counters gate as usual.
     pub walltime_advisory: bool,
+    /// Paths that can never change a bench binary, for the merge-base build
+    /// decision and `pull_requests = "own"`.
+    pub ignore: Vec<String>,
 }
 
 /// Parse the `[gate]` section of a `soothfast.toml`.
@@ -54,7 +57,28 @@ fn set(cfg: &mut GateConfig, key: &str, value: TomlValue) -> Result<(), String> 
             cfg.walltime_advisory = s == "advisory"
         }
         ("walltime", _) => return Err("`walltime` under [gate] is \"hard\" or \"advisory\"".into()),
+        ("ignore", TomlValue::StrArray(v)) => {
+            check_ignore(&v)?;
+            cfg.ignore = v
+        }
         (k, _) => return Err(format!("unknown or mistyped `{k}` under [gate]")),
+    }
+    Ok(())
+}
+
+/// Each `ignore` entry is a workspace-relative path glob that names specific paths.
+pub(super) fn check_ignore(list: &[String]) -> Result<(), String> {
+    for entry in list {
+        if entry.is_empty() || entry.starts_with('/') || entry.contains('\\') {
+            return Err(format!(
+                "`ignore` entry \"{entry}\" is not a path glob relative to the workspace root"
+            ));
+        }
+        if entry.chars().all(|c| c == '*' || c == '/') {
+            return Err(format!(
+                "`ignore` entry \"{entry}\" matches every file; the list must name specific paths"
+            ));
+        }
     }
     Ok(())
 }
@@ -140,6 +164,31 @@ mod tests {
     fn an_invalid_cpu_is_an_error() {
         for bad in ["3", "\"fast\"", "[\"AVX2;\"]", "[\"AVX512F\"]", "[3]"] {
             assert!(parse(&format!("[gate]\ncpu = {bad}\n")).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn reads_ignore() {
+        let cfg = parse("[gate]\nignore = [\"v1/**\", \"Makefile\"]\n").unwrap();
+        assert_eq!(cfg.ignore, ["v1/**", "Makefile"]);
+        assert!(GateConfig::default().ignore.is_empty());
+    }
+
+    #[test]
+    fn a_malformed_ignore_is_an_error() {
+        for bad in ["\"v1/**\"", "[\"\"]", "[\"/abs\"]", "[\"a\\\\b\"]", "[3]"] {
+            assert!(
+                parse(&format!("[gate]\nignore = {bad}\n")).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_ignore_entry_matching_everything_is_an_error() {
+        for bad in ["**", "*", "**/*"] {
+            let e = parse(&format!("[gate]\nignore = [\"v1/**\", \"{bad}\"]\n")).unwrap_err();
+            assert!(e.contains("specific paths"), "{bad}: {e}");
         }
     }
 

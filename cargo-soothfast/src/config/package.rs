@@ -52,7 +52,7 @@ impl Group {
             "cpu" => self == Group::Gate,
             "target" => self != Group::Test,
             "baseline" => matches!(self, Group::Gate | Group::Docs),
-            "pull_requests" => self == Group::Gate,
+            "pull_requests" | "ignore" => self == Group::Gate,
             "paths" | "coverage" => self == Group::Docs,
             _ => key.starts_with("coverage_min.") && self == Group::Docs,
         }
@@ -84,6 +84,9 @@ pub struct Settings {
     /// Which pull-request changes gate the package. Only the `gate` group
     /// sets it, and only `plan` reads it, through [`PackageTable::pull_requests`].
     pub pull_requests: Option<PullRequests>,
+    /// Paths that never change the package's bench binary, added to
+    /// `[gate] ignore`. Only the `gate` group sets it.
+    pub ignore: Option<Vec<String>>,
     /// The PATHS `docs` commands scan when none are given, in place of
     /// `[docs] paths`.
     pub paths: Option<Vec<String>>,
@@ -124,6 +127,7 @@ impl Settings {
             cpu,
             baseline,
             pull_requests,
+            ignore,
             paths,
             coverage,
             minimums,
@@ -134,6 +138,7 @@ impl Settings {
             ("cpu", *cpu != other.cpu),
             ("baseline", *baseline != other.baseline),
             ("pull_requests", *pull_requests != other.pull_requests),
+            ("ignore", *ignore != other.ignore),
             ("paths", *paths != other.paths),
             ("coverage", *coverage != other.coverage),
             ("coverage_min", *minimums != other.minimums),
@@ -151,6 +156,7 @@ impl Settings {
             cpu: self.cpu.or(lower.cpu),
             baseline: self.baseline.or(lower.baseline),
             pull_requests: self.pull_requests.or(lower.pull_requests),
+            ignore: self.ignore.or(lower.ignore),
             paths: self.paths.or(lower.paths),
             coverage: self.coverage.or(lower.coverage),
             minimums: lower.minimums.into_iter().chain(self.minimums).collect(),
@@ -167,10 +173,12 @@ pub struct PackageTable {
 
 impl PackageTable {
     /// The group's overrides over the package's own defaults. The pull-request
-    /// scope is not a flag default, so commands never see it.
+    /// scope and the ignore list are not flag defaults, so commands never see
+    /// them.
     pub fn settings(&self, group: Group) -> Settings {
         Settings {
             pull_requests: None,
+            ignore: None,
             ..self
                 .groups
                 .get(&group)
@@ -178,6 +186,14 @@ impl PackageTable {
                 .unwrap_or_default()
                 .or(self.base.clone())
         }
+    }
+
+    /// The package's own `[package.NAME.gate] ignore` entries.
+    pub fn gate_ignore(&self) -> &[String] {
+        self.groups
+            .get(&Group::Gate)
+            .and_then(|gate| gate.ignore.as_deref())
+            .unwrap_or_default()
     }
 
     /// Which pull-request changes gate the package.
@@ -215,6 +231,11 @@ pub fn parse(text: &str) -> Result<BTreeMap<String, PackageTable>, String> {
             return Err(format!("line {lineno}: expected `key = value`"));
         };
         let value = parse_value(value.trim()).map_err(|e| format!("line {lineno}: {e}"))?;
+        if let (Some(Group::Gate), "ignore", TomlValue::StrArray(list)) =
+            (open.group, key.trim(), &value)
+        {
+            super::gate::check_ignore(list).map_err(|e| format!("line {lineno}: {e}"))?;
+        }
         if let Some((dimension, n)) = super::docs::coverage_min(key.trim(), &value)
             && dimension == "documented"
         {
@@ -308,6 +329,7 @@ fn set(
                 _ => return Err(()),
             })
         }
+        ("ignore", TomlValue::StrArray(v)) if group.is_some() => settings.ignore = Some(v),
         ("paths", TomlValue::StrArray(v)) => settings.paths = Some(v),
         _ => return Err(()),
     }
@@ -447,6 +469,28 @@ mod tests {
         assert!(parse("[package.a]\npull_requests = \"own\"\n").is_err());
         assert!(parse("[package.a.docs]\npull_requests = \"own\"\n").is_err());
         assert!(parse("[package.a.gate]\npull_requests = \"some\"\n").is_err());
+    }
+
+    #[test]
+    fn ignore_is_a_gate_group_key_commands_do_not_see() {
+        let tables = parse("[package.a.gate]\nignore = [\"v1/**\"]\n").unwrap();
+        assert_eq!(tables["a"].gate_ignore(), ["v1/**"]);
+        assert_eq!(tables["a"].settings(Group::Gate), Settings::default());
+        assert!(
+            parse("[package.b.gate]\nfeatures = \"x\"\n").unwrap()["b"]
+                .gate_ignore()
+                .is_empty()
+        );
+        assert!(parse("[package.a]\nignore = [\"x\"]\n").is_err());
+        assert!(parse("[package.a.docs]\nignore = [\"x\"]\n").is_err());
+        assert!(parse("[package.a.gate]\nignore = \"x\"\n").is_err());
+    }
+
+    #[test]
+    fn a_bad_package_ignore_entry_is_an_error() {
+        let e = parse("[package.a.gate]\nignore = [\"**\"]\n").unwrap_err();
+        assert!(e.contains("specific paths"), "{e}");
+        assert!(parse("[package.a.gate]\nignore = [\"\"]\n").is_err());
     }
 
     #[test]

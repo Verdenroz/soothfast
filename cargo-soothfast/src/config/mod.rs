@@ -266,6 +266,22 @@ impl Config {
             .collect())
     }
 
+    /// The paths that never change `pkg`'s bench binary: `[gate] ignore` and
+    /// the package's own `[package.NAME.gate] ignore`.
+    pub fn gate_ignore(&self, pkg: &str) -> Result<Vec<String>, String> {
+        let tables = package::parse(&self.text).map_err(|e| self.located(e))?;
+        let own = tables
+            .get(pkg)
+            .map(package::PackageTable::gate_ignore)
+            .unwrap_or_default();
+        Ok(self
+            .gate()?
+            .ignore
+            .into_iter()
+            .chain(own.iter().cloned())
+            .collect())
+    }
+
     /// What each of `pkgs` resolves to in `group`, in the order given.
     pub fn resolve_each(
         &self,
@@ -384,6 +400,15 @@ mod tests {
         assert_eq!(cfg.gate().unwrap(), gate::GateConfig::default());
         assert_eq!(cfg.docs().unwrap(), docs::DocsConfig::default());
         assert_eq!(cfg.test().unwrap(), test::TestConfig::default());
+    }
+
+    #[test]
+    fn a_package_adds_its_ignore_entries_to_the_global_list() {
+        let cfg =
+            config("[gate]\nignore = [\"v1/**\"]\n\n[package.a.gate]\nignore = [\"docs/**\"]\n");
+        assert_eq!(cfg.gate_ignore("a").unwrap(), ["v1/**", "docs/**"]);
+        assert_eq!(cfg.gate_ignore("b").unwrap(), ["v1/**"]);
+        assert!(config("").gate_ignore("a").unwrap().is_empty());
     }
 
     #[test]
