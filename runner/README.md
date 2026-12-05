@@ -10,8 +10,13 @@ Two pools:
 | `pr` | `self-hosted, soothfast` | same-repo pull requests |
 | `trusted` | `self-hosted, soothfast-trusted` | pushes to the default branch |
 
-Fork pull requests must never be routed to either pool; the workflow's plan
-job enforces that, not this kit.
+Fork pull requests must never run here. The workflow's plan job keeps them off
+the labels, but a fork's workflow file can name any label itself, so the
+job-started hook is the enforcement: on `pr` it fails any job that is not a
+same-repository `pull_request` (checked against the event payload) or a
+`push`, `workflow_dispatch` or `schedule`, and it fails closed when the payload
+is missing. Also turn on the repository setting "Require approval for all
+external contributors".
 
 ## Host prerequisites
 
@@ -65,8 +70,9 @@ Settings, all optional:
 | `SOOTHFAST_RUNNER_PIDS` | `4096` |
 | `CARGO_BUILD_JOBS` | the CPU count |
 
-Four default containers fit a 32-thread, 60 GB machine. Writable paths are
-tmpfs and count against the container's memory limit.
+Four default containers fit a 32-thread, 60 GB machine. `/tmp` and the runner's
+diagnostics are tmpfs and count against the memory limit; the job's work
+directory and home are anonymous volumes on disk, removed with the container.
 
 ## Heartbeat and systemd
 
@@ -92,7 +98,7 @@ shutdown. Replace `/path/to/soothfast` with the checkout path and create
 
 - A job runs in a rootless container: `--rm --read-only`, all capabilities
   dropped, `no-new-privileges`, no host mounts, CPU, memory and pid limits.
-  Writable paths are tmpfs. The only mount is the cache volume, read-only for
+  Writable paths are tmpfs or per-container volumes. The only mount is the cache volume, read-only for
   `pr` and read-write for `trusted`, so a pull request cannot poison the cache
   that default-branch runs trust.
 - There is no LAN access. Runner containers sit on an `--internal` Podman
@@ -105,7 +111,7 @@ shutdown. Replace `/path/to/soothfast` with the checkout path and create
 - The token lives on the host only. The launcher exchanges it for a
   single-use JIT config, and only that config enters the container. A leaked
   config registers one runner for one job.
-- The `trusted` pool refuses any job that is not a push to the default branch:
-  the job-started hook fails it otherwise.
+- The job-started hook is the pool gate: `pr` refuses fork pull requests and
+  unexpected events, `trusted` refuses anything but a push to the default branch.
 - Not covered: the container shares the host kernel, so a kernel escape
   defeats the sandbox. Jobs can reach any public host on ports 80 and 443.
