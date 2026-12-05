@@ -162,6 +162,7 @@ override the process environment, and a pool file overrides the shared one.
 | `SOOTHFAST_LOCAL_CACHE_MAX_AGE_DAYS` | unset (the cache script defaults to 30) | Passed to the job when set: cache names whose newest generation is older than this are removed after a save; `0` disables |
 | `SOOTHFAST_RUNNER_NETWORK` | `soothfast-runner-net` | Internal Podman network the jobs attach to |
 | `SOOTHFAST_RUNNER_PROXY` | `soothfast-runner-proxy` | Proxy container name, also the proxy host jobs use |
+| `SOOTHFAST_RUNNER_NO_PROXY` | empty | Comma-separated extra hosts added to `NO_PROXY` (`localhost`, `127.0.0.1`, `::1` and the proxy are always there). It only decides which requests skip the proxy: the container has no route except through the proxy, so a bypassed name that is not loopback fails to connect |
 | `SOOTHFAST_RUNNER_PROXY_IMAGE` | Squid image pinned by digest | Proxy image |
 | `SOOTHFAST_RUNNER_PROXY_CONF` | `runner/proxy/squid.conf` | Squid config. The shipped file's private-range denial is what keeps jobs off the LAN, so a replacement must keep it. Its `dns_nameservers` line may need changing on networks that block public resolvers. `smoke.sh` always tests the shipped file |
 | `SOOTHFAST_RUNNER_DRY_RUN` | unset | Skip the GitHub API and run `true` in the container |
@@ -283,6 +284,7 @@ nothing and works rootless (it reads volumes through `podman unshare`).
   only ports 80 and 443, and keeps no cache or access log. After editing
   `proxy/squid.conf`, run `podman rm -f soothfast-runner-proxy` so the next
   launch recreates it.
+- Loopback inside the container is the job's own, so `NO_PROXY` lists `localhost`, `127.0.0.1` and `::1` and a job can talk to a server it started itself. `NO_PROXY` (and `SOOTHFAST_RUNNER_NO_PROXY`) only changes which requests go to the proxy; it opens no route, so a bypassed outside or LAN host is unreachable.
 - The token lives on the host only. The launcher exchanges it for a
   single-use JIT config, and only that config enters the container. A leaked
   config registers one runner for one job.

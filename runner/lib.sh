@@ -127,6 +127,7 @@ ensure_proxy() {
 # Prints the flags shared by every sandboxed container of the loaded pool: mode is pr or trusted.
 sandbox_args() {
   local mode=$1 slot=${2:-} cache_mode=ro cpus_set
+  local no_proxy=$PROXY,localhost,127.0.0.1,::1${SOOTHFAST_RUNNER_NO_PROXY:+,$SOOTHFAST_RUNNER_NO_PROXY}
   [ "$mode" = trusted ] && cache_mode=rw
   cpus_set=$(cpuset "$slot")
   if [ -n "$cpus_set" ]; then require_controller cpuset "SOOTHFAST_RUNNER_CPUSET" || return 1; fi
@@ -150,7 +151,7 @@ sandbox_args() {
     -e CARGO_BUILD_JOBS="${SOOTHFAST_RUNNER_BUILD_JOBS:-$CPUS}" \
     -e "HTTP_PROXY=$PROXY_URL" -e "HTTPS_PROXY=$PROXY_URL" \
     -e "http_proxy=$PROXY_URL" -e "https_proxy=$PROXY_URL" \
-    -e "NO_PROXY=$PROXY" -e "no_proxy=$PROXY" \
+    -e "NO_PROXY=$no_proxy" -e "no_proxy=$no_proxy" \
     -e "RUNNER_POOL=$mode"
 }
 
