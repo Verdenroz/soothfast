@@ -12,6 +12,7 @@
 
 ### ✨ Features
 
+- runner: Opt-in per-pull-request compile cache (#629)
 - Add a local cache overlay root (#625)
 - runner: Bound disk use on long-lived hosts (#623)
 - runner: Serve several repositories from one host (#620)
@@ -22,6 +23,7 @@
 
 ### 🐛 Fixes
 
+- runner: Stop the runner tests hanging and bound every test case (#633)
 - Age pool heartbeats from the run start (#622)
 - runner: Bypass the proxy for loopback (#626)
 
