@@ -114,7 +114,8 @@ ensure_proxy() {
       podman run -d --name "$PROXY" --network "$NETWORK" --network podman \
         --read-only --cap-drop=all --cap-add=setuid --cap-add=setgid \
         --security-opt no-new-privileges \
-        --tmpfs /var/spool/squid --tmpfs /var/log/squid --tmpfs /run --tmpfs /tmp \
+        --memory 512m --memory-swap 512m --pids-limit 256 \
+        --tmpfs /var/spool/squid:size=16m --tmpfs /var/log/squid:size=16m --tmpfs /run:size=4m --tmpfs /tmp:size=16m \
         -v "$PROXY_CONF:/etc/squid/squid.conf:ro" \
         "$PROXY_IMAGE" >/dev/null 9>&-
     else
@@ -139,12 +140,13 @@ sandbox_args() {
     ${SOOTHFAST_RUNNER_CPU_WEIGHT:+--cpu-shares "$SOOTHFAST_RUNNER_CPU_WEIGHT"} \
     ${SOOTHFAST_RUNNER_IO_WEIGHT:+--blkio-weight "$SOOTHFAST_RUNNER_IO_WEIGHT"} \
     --tmpfs /tmp:rw,exec,nosuid,size="$TMP_SIZE" \
-    --mount type=volume,destination=/home/runner \
-    --mount type=volume,destination=/opt/runner \
+    --mount "type=volume${VOLUME_PREFIX:+,source=$VOLUME_PREFIX-home},destination=/home/runner" \
+    --mount "type=volume${VOLUME_PREFIX:+,source=$VOLUME_PREFIX-runner},destination=/opt/runner" \
     --mount type=tmpfs,destination=/opt/runner/_diag,tmpfs-size="$DIAG_SIZE",U=true \
     -v "$CACHE_VOLUME:/cache:$cache_mode" \
     -e SOOTHFAST_LOCAL_CACHE=/cache \
     ${SOOTHFAST_LOCAL_CACHE_KEEP:+-e "SOOTHFAST_LOCAL_CACHE_KEEP=$SOOTHFAST_LOCAL_CACHE_KEEP"} \
+    ${SOOTHFAST_LOCAL_CACHE_MAX_AGE_DAYS:+-e "SOOTHFAST_LOCAL_CACHE_MAX_AGE_DAYS=$SOOTHFAST_LOCAL_CACHE_MAX_AGE_DAYS"} \
     -e CARGO_BUILD_JOBS="${SOOTHFAST_RUNNER_BUILD_JOBS:-$CPUS}" \
     -e "HTTP_PROXY=$PROXY_URL" -e "HTTPS_PROXY=$PROXY_URL" \
     -e "http_proxy=$PROXY_URL" -e "https_proxy=$PROXY_URL" \
