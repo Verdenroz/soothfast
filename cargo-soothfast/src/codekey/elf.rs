@@ -265,13 +265,10 @@ pub(super) enum Marker {
 pub(super) fn parse_markers(listing: &str, sections: &[Section]) -> HashMap<u64, Marker> {
     let mut named: Vec<(u64, String)> = unsized_symbols(listing)
         .filter_map(|(addr, _, name)| {
-            if !in_data(sections, addr) {
-                return None;
-            }
             if name.starts_with("__stop_") {
                 return Some((addr, format!("bound:{name}")));
             }
-            (name.starts_with("_R") || name.starts_with("_ZN"))
+            (in_data(sections, addr) && (name.starts_with("_R") || name.starts_with("_ZN")))
                 .then(|| (addr, format!("zst:{}", strip_llvm(name))))
         })
         .collect();
@@ -432,6 +429,31 @@ Idx Name          Size      VMA               LMA               File off  Algn
                 (0x2008, end("bound:__stop_linkme_X", 0)),
                 (0x2018, end("bound:__stop_linkme_A", 2)),
             ])
+        );
+    }
+
+    #[test]
+    fn a_stop_symbol_is_kept_where_several_empty_sections_share_its_address() {
+        let sections = loaded(
+            "\
+Idx Name          Size      VMA               LMA               File off  Algn
+  0 linkme_X      00000008  0000000000002000  0000000000002000  00002000  2**3
+                  CONTENTS, ALLOC, LOAD, DATA
+  1 linkme_E      00000000  0000000000002008  0000000000002008  00002008  2**3
+                  CONTENTS, ALLOC, LOAD, DATA
+  2 linkme_F      00000000  0000000000002008  0000000000002008  00002008  2**3
+                  CONTENTS, ALLOC, LOAD, DATA
+",
+        );
+        assert_eq!(
+            parse_markers("0000000000002008 r __stop_linkme_X\n", &sections),
+            HashMap::from([(
+                0x2008,
+                Marker::End {
+                    name: "bound:__stop_linkme_X".to_string(),
+                    section: 0
+                }
+            )])
         );
     }
 

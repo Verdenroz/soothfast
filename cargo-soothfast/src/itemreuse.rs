@@ -259,6 +259,7 @@ impl Reuse {
             return self.stored_nothing(bin, "the binary could not be hashed");
         };
         let mut kept = 0;
+        let mut first_unhashed = None;
         for (id, functions) in functions {
             let Some(metrics) = run.items.get(id) else {
                 continue;
@@ -266,6 +267,7 @@ impl Reuse {
             let Some(functions) = binary.name_addresses(functions) else {
                 continue;
             };
+            first_unhashed = first_unhashed.or_else(|| binary.first_unhashed(&functions));
             let assertions: Vec<AssertionOutcome> = run
                 .assertions
                 .iter()
@@ -287,7 +289,13 @@ impl Reuse {
             }
         }
         if kept == 0 {
-            self.stored_nothing(bin, "no item's functions could be named and hashed");
+            let reason = match first_unhashed {
+                Some(function) => format!(
+                    "no item's functions could be named and hashed; first unhashed: {function}"
+                ),
+                None => "no item's functions could be named and hashed".to_string(),
+            };
+            self.stored_nothing(bin, &reason);
         }
         self.items.prune();
     }

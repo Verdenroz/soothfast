@@ -9,6 +9,8 @@
 //! the caller sees as a miss. aarch64 `adrp`+`add` immediates carry layout and
 //! only ever cause misses.
 
+#[cfg(test)]
+mod benchbin;
 mod disasm;
 mod elf;
 mod exits;
@@ -152,6 +154,8 @@ pub struct Binary {
     hashes: HashMap<String, u64>,
     /// Code the wanted set named by address, to its `at:` name.
     labels: HashMap<String, String>,
+    /// Why each function left without a hash has none.
+    why: HashMap<String, String>,
     /// Folded into every key: a thread-local's initial value is data no
     /// instruction names by address.
     tls: u64,
@@ -205,10 +209,18 @@ impl Binary {
             .ok()?;
         let stdout = child.stdout.take()?;
         let mut labels = HashMap::new();
-        let hashes = hash_functions(&resolver, wanted, BufReader::new(stdout), &mut labels);
+        let mut why = HashMap::new();
+        let hashes = hash_functions(
+            &resolver,
+            wanted,
+            BufReader::new(stdout),
+            &mut labels,
+            &mut why,
+        );
         child.wait().ok()?.success().then_some(Binary {
             hashes,
             labels,
+            why,
             tls,
         })
     }
@@ -218,6 +230,7 @@ impl Binary {
         Binary {
             hashes,
             labels: HashMap::new(),
+            why: HashMap::new(),
             tls: 0,
         }
     }
@@ -261,6 +274,19 @@ impl Binary {
             .filter(|(ob, sym)| ob == EXE && !self.hashes.contains_key(sym))
             .map(|(ob, sym)| format!("{ob} {sym}"))
             .collect()
+    }
+
+    /// The first bench-binary function of `functions` with no hash here, and
+    /// why.
+    pub fn first_unhashed(&self, functions: &[(String, String)]) -> Option<String> {
+        let (_, sym) = functions
+            .iter()
+            .find(|(ob, sym)| ob == EXE && !self.hashes.contains_key(sym))?;
+        let why = self
+            .why
+            .get(sym)
+            .map_or("not found in the symbol table", String::as_str);
+        Some(format!("{sym} ({why})"))
     }
 
     /// Each bench-binary function of `functions` whose hash here differs
@@ -385,6 +411,26 @@ mod tests {
                 .name_addresses(vec![(EXE.into(), "0x0000000000000001".into())])
                 .is_none()
         );
+    }
+
+    #[test]
+    fn the_first_unhashed_function_is_named_with_its_reason() {
+        let mut binary = Binary::with_hashes(HashMap::from([("ok".to_string(), 1)]));
+        binary.why.insert(
+            "bad".into(),
+            "unresolved instruction 10: lea (%rip),%rax".into(),
+        );
+        let function = |name: &str| (EXE.to_string(), name.to_string());
+        let functions = [function("ok"), function("bad"), function("gone")];
+        assert_eq!(
+            binary.first_unhashed(&functions).as_deref(),
+            Some("bad (unresolved instruction 10: lea (%rip),%rax)")
+        );
+        assert_eq!(
+            binary.first_unhashed(&functions[2..]).as_deref(),
+            Some("gone (not found in the symbol table)")
+        );
+        assert_eq!(binary.first_unhashed(&functions[..1]), None);
     }
 
     #[test]
