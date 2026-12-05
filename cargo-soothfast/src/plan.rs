@@ -37,6 +37,7 @@ struct Args {
     /// Run only the first shard, which records every item for the others.
     first_shard_only: bool,
     pr: PullRequest,
+    trigger: Trigger,
     /// The revision of the soothfast checkout the jobs run.
     rev: String,
     /// An identifier of the stable channel the jobs install.
@@ -45,6 +46,35 @@ struct Args {
     lanes: Option<PathBuf>,
     /// Where to write the baselines of the gates a run carries for the docs job.
     baselines: Option<PathBuf>,
+}
+
+/// The event that started the run.
+#[derive(Default)]
+struct Trigger {
+    /// `github.event_name`.
+    event: Option<String>,
+    /// Whether the ref is the repository's default branch.
+    default_branch: bool,
+}
+
+impl Trigger {
+    /// The labels the heavy jobs try: `[runner] heavy` for a pull request
+    /// from the repository itself, `heavy_trusted` for a default-branch push,
+    /// and none for a fork or anything else.
+    fn heavy_want(&self, ci: &Ci, pr: &PullRequest) -> Vec<String> {
+        let Some(heavy) = &ci.heavy else {
+            return Vec::new();
+        };
+        match self.event.as_deref() {
+            Some("pull_request") if pr.head_repo.is_some() && pr.head_repo == pr.repo => {
+                heavy.clone()
+            }
+            Some("push") if self.default_branch => {
+                ci.heavy_trusted.as_ref().unwrap_or(heavy).clone()
+            }
+            _ => Vec::new(),
+        }
+    }
 }
 
 fn parse_args(args: &[String]) -> Result<Args, String> {
@@ -93,6 +123,8 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
             "--head-repo" => out.pr.head_repo = given(value),
             "--repo" => out.pr.repo = given(value),
             "--verified-commits" => out.pr.verified_commits = value == "true",
+            "--event" => out.trigger.event = given(value),
+            "--default-branch" => out.trigger.default_branch = value == "true",
             "--java" => out.pins.java = Some(value),
             "--node" => out.pins.node = Some(value),
             other => return Err(format!("unknown plan arg {other:?}")),
@@ -121,6 +153,7 @@ pub fn run(args: &[String]) -> i32 {
         args.shards,
         args.first_shard_only,
         &args.pr,
+        &args.trigger,
         CiEnv::from_process(&Flags::default()).bot_regenerates(),
     ) {
         Ok(plan) => plan,
@@ -159,6 +192,8 @@ struct Plan {
     rust: Option<RustPlan>,
     projects: Vec<Project>,
     ci: Ci,
+    /// The labels the heavy jobs try, none for a fork or an unset `heavy`.
+    heavy_want: Vec<String>,
     docs: bool,
     /// Whether `docs check` builds rustdoc, so needs a nightly at all.
     docs_binds_rust: bool,
@@ -212,6 +247,7 @@ fn build(
     shards: u64,
     first_shard_only: bool,
     pr: &PullRequest,
+    trigger: &Trigger,
     capture_regenerated: bool,
 ) -> Result<Plan, String> {
     let mut rust = root
@@ -260,6 +296,7 @@ fn build(
         pins.runner = Some(ci.runs_on_json());
     }
     let landing = landing::detect(root, base, pr);
+    let heavy_want = trigger.heavy_want(&ci, pr);
     let skipped = match (&mut rust, &changed) {
         (Some(rust), Some(touched)) if !landing && !labels.iter().any(|l| l == TEST_ALL_LABEL) => {
             own::leave_out(root, &config, rust, docs, touched)?
@@ -270,6 +307,7 @@ fn build(
         rust,
         projects,
         ci,
+        heavy_want,
         docs,
         docs_binds_rust,
         suites,
@@ -570,6 +608,20 @@ impl Plan {
         json!({ "include": legs })
     }
 
+    fn heavy_want(&self) -> String {
+        if self.heavy_want.is_empty() {
+            return String::new();
+        }
+        json!(self.heavy_want).to_string()
+    }
+
+    fn heavy_image(&self) -> &str {
+        match (&self.ci.heavy, &self.ci.image) {
+            (Some(_), Some(image)) => image,
+            _ => "",
+        }
+    }
+
     /// `key=value` lines for `$GITHUB_OUTPUT`. The matrix holds only the
     /// non-Rust projects: the cargo workspace gates through its own job.
     fn outputs(&self) -> String {
@@ -581,7 +633,7 @@ impl Plan {
         let packages = self.packages().join(" ");
         let tests = self.test_matrix();
         format!(
-            "matrix={}\nprojects={}\nrust={}\ntest={}\npackages={packages}\ndocs={}\ndocs_package={docs_package}\ndocs_binds_rust={}\ntest_matrix={}\ntest_projects={}\ntest_all={}\ntest_expect={}\nshards={}\nruns_on={}\nlanding={}\nchecks={}\nchecks_any={}\nchecks_docs={}\nchecks_docs_any={}\nchecks_expect={}\nsite_in_docs={}\nsite_job={}\nsite_deploy={}\ntrend_url={}\n",
+            "matrix={}\nprojects={}\nrust={}\ntest={}\npackages={packages}\ndocs={}\ndocs_package={docs_package}\ndocs_binds_rust={}\ntest_matrix={}\ntest_projects={}\ntest_all={}\ntest_expect={}\nshards={}\nruns_on={}\nheavy_want={}\nheavy_image={}\nlanding={}\nchecks={}\nchecks_any={}\nchecks_docs={}\nchecks_docs_any={}\nchecks_expect={}\nsite_in_docs={}\nsite_job={}\nsite_deploy={}\ntrend_url={}\n",
             self.matrix(false),
             !self.matrix(false)["include"]
                 .as_array()
@@ -596,6 +648,8 @@ impl Plan {
             self.test_expect(),
             self.shard_legs(),
             self.ci.runs_on_json(),
+            self.heavy_want(),
+            self.heavy_image(),
             self.landing,
             self.check_matrix(self.matrix_checks()),
             self.matrix_checks().next().is_some(),
@@ -678,6 +732,7 @@ pub(in crate::plan) mod tests {
             }),
             projects,
             ci: Ci::default(),
+            heavy_want: Vec::new(),
             docs: false,
             docs_binds_rust: false,
             suites: Vec::new(),
@@ -902,6 +957,74 @@ pub(in crate::plan) mod tests {
             out.contains("runs_on=[\"self-hosted\",\"linux\"]\n"),
             "{out}"
         );
+    }
+
+    fn heavy_ci() -> Ci {
+        Ci::parse(
+            "[runner]\nheavy = [\"self-hosted\", \"h\"]\nheavy_trusted = [\"self-hosted\", \"t\"]\nimage = \"i:1\"\n",
+        )
+        .unwrap()
+    }
+
+    fn trigger(event: &str, default_branch: bool) -> Trigger {
+        Trigger {
+            event: Some(event.into()),
+            default_branch,
+        }
+    }
+
+    #[test]
+    fn heavy_jobs_go_to_the_pool_only_for_the_repos_own_changes() {
+        let ci = heavy_ci();
+        let pr = |head_repo: Option<&str>| PullRequest {
+            head_repo: head_repo.map(String::from),
+            repo: Some("acme/items".into()),
+            ..PullRequest::default()
+        };
+        let want = |t: &Trigger, ci: &Ci, pr: &PullRequest| t.heavy_want(ci, pr);
+        let pull = trigger("pull_request", false);
+        assert_eq!(
+            want(&pull, &ci, &pr(Some("acme/items"))),
+            ["self-hosted", "h"]
+        );
+        assert!(want(&pull, &ci, &pr(Some("mallory/items"))).is_empty());
+        assert!(want(&pull, &ci, &pr(None)).is_empty());
+        let push = trigger("push", true);
+        assert_eq!(want(&push, &ci, &pr(None)), ["self-hosted", "t"]);
+        assert!(want(&trigger("push", false), &ci, &pr(None)).is_empty());
+        assert!(want(&Trigger::default(), &ci, &pr(None)).is_empty());
+        let unset = Ci::default();
+        assert!(want(&pull, &unset, &pr(Some("acme/items"))).is_empty());
+        let no_trusted = Ci::parse("[runner]\nheavy = [\"h\"]\n").unwrap();
+        assert_eq!(want(&push, &no_trusted, &pr(None)), ["h"]);
+    }
+
+    #[test]
+    fn the_heavy_outputs_keep_the_light_runner_labels() {
+        let mut p = plan(Some(&["a"]), vec![]);
+        p.ci = heavy_ci();
+        p.heavy_want = vec!["self-hosted".into(), "h".into()];
+        let out = p.outputs();
+        assert!(
+            out.contains(
+                "runs_on=\"ubuntu-latest\"\nheavy_want=[\"self-hosted\",\"h\"]\nheavy_image=i:1\n"
+            ),
+            "{out}"
+        );
+        let unset = plan(Some(&["a"]), vec![]).outputs();
+        assert!(unset.contains("heavy_want=\nheavy_image=\n"), "{unset}");
+        p.ci.image = None;
+        assert!(p.outputs().contains("heavy_image=\n"));
+    }
+
+    #[test]
+    fn the_trigger_flags_are_parsed() {
+        let argv = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let args = parse_args(&argv(&["--event", "push", "--default-branch", "true"])).unwrap();
+        assert_eq!(args.trigger.event.as_deref(), Some("push"));
+        assert!(args.trigger.default_branch);
+        let none = parse_args(&argv(&["--event", "", "--default-branch", ""])).unwrap();
+        assert!(none.trigger.event.is_none() && !none.trigger.default_branch);
     }
 
     fn testable(ecosystem: Ecosystem, dir: &str, watch: &[&str]) -> Project {

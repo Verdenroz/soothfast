@@ -63,6 +63,8 @@ jobs:
       rust: ${{ steps.plan.outputs.rust }}
       test: ${{ steps.plan.outputs.test }}
       runs_on: ${{ steps.plan.outputs.runs_on }}
+      heavy_want: ${{ steps.plan.outputs.heavy_want }}
+      heavy_image: ${{ steps.plan.outputs.heavy_image }}
       packages: ${{ steps.plan.outputs.packages }}
       docs: ${{ steps.plan.outputs.docs }}
       docs_package: ${{ steps.plan.outputs.docs_package }}
@@ -212,6 +214,8 @@ jobs:
           HEAD_REF: ${{ github.head_ref }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           VERIFIED: ${{ steps.commits.outputs.verified }}
+          EVENT: ${{ github.event_name }}
+          DEFAULT_BRANCH: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
           SOOTHFAST_REGEN: ${{ inputs.bot && 'true' || '' }}
         run: |
           cargo soothfast plan --github --java "$JAVA" --node "$NODE" \
@@ -220,6 +224,7 @@ jobs:
             ${LANES:+--lanes "$LANES"} --baselines "$CARRIED_BASELINES" \
             --pr-author "$PR_AUTHOR" --head-ref "$HEAD_REF" --head-repo "$HEAD_REPO" \
             --repo "$GITHUB_REPOSITORY" --verified-commits "$VERIFIED" \
+            --event "$EVENT" --default-branch "$DEFAULT_BRANCH" \
             ${BASE_REF:+--base "origin/$BASE_REF"} ${LABELS:+--labels "$LABELS"} >> "$GITHUB_OUTPUT"
       # Fails open: no answer reads as not a landing.
       - name: Check whether the push is the bot's landing
