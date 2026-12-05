@@ -36,7 +36,7 @@ name=$NAME_PREFIX-$pool-$mode-$slot
 command=()
 if [ -n "${SOOTHFAST_RUNNER_DRY_RUN:-}" ]; then
   jitconfig=dry-run
-  echo "dry run: would register $name in group $GROUP_ID with labels $labels" >&2
+  echo "dry run: would register $name in ${REPO:-<no repository set>}, group $GROUP_ID, labels $labels" >&2
   default_branch=${DEFAULT_BRANCH:-master}
   command=(--entrypoint true)
 else

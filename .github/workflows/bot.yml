@@ -34,6 +34,7 @@ jobs:
         working-directory: bot
       - run: shellcheck -x action/*.sh runner/*.sh runner/proxy/*.sh
       - run: action/test-target-cache.sh
+      - run: runner/test.sh
       - run: action/test-pick-runner.sh
 
   # The Worker holds the App private key; the deploy token is the only

@@ -107,12 +107,18 @@ config=$(mktemp -d)
 trap 'rm -rf -- "$config"' EXIT
 mkdir "$config/pools"
 cat >"$config/pools/small.env" <<'POOL'
+SOOTHFAST_RUNNER_REPO=o/small
 SOOTHFAST_RUNNER_LABELS_PR=self-hosted,smoke-small
 SOOTHFAST_RUNNER_LABELS_TRUSTED=self-hosted,smoke-small-trusted
 SOOTHFAST_RUNNER_CPUS=2
 SOOTHFAST_RUNNER_MEMORY=2g
 SOOTHFAST_RUNNER_PIDS=512
 SOOTHFAST_RUNNER_CPUSET_smoke=0-1
+POOL
+cat >"$config/pools/twin.env" <<'POOL'
+SOOTHFAST_RUNNER_REPO=o/twin
+SOOTHFAST_RUNNER_LABELS_PR=self-hosted,smoke-small
+SOOTHFAST_RUNNER_LABELS_TRUSTED=self-hosted,smoke-small-trusted
 POOL
 mkdir -p "$config/clash/pools"
 cat >"$config/clash/pools/clash.env" <<'POOL'
@@ -134,6 +140,8 @@ launch_dry() {
   echo "== second pool"
   check "dry run registers the pool's labels" test "$(launch_dry "$config" 1 pr small | grep -c 'small-pr-1 .* labels \["self-hosted","smoke-small"\]')" = 1
   check "dry run registers the pool's trusted labels" test "$(launch_dry "$config" 1 trusted small | grep -c 'small-trusted-1 .* labels \["self-hosted","smoke-small-trusted"\]')" = 1
+  check "dry run registers a pool to its own repository" test "$(launch_dry "$config" 1 pr small | grep -c 'small-pr-1 in o/small, ')" = 1
+  check "a pool of another repository may reuse the labels" test "$(launch_dry "$config" 1 pr twin | grep -c 'twin-pr-1 in o/twin, group 1, labels \["self-hosted","smoke-small"\]')" = 1
   check "two pools sharing labels are refused" test "$(launch_dry "$config/clash" 1 pr clash | grep -c 'share the labels')" = 1
   box_pool=small
   for mode in "${modes[@]}"; do

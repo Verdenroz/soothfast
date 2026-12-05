@@ -82,16 +82,16 @@ labels_json() {
   jq -cn --arg csv "$csv" '[$csv | split(",")[] | gsub("^\\s+|\\s+$"; "") | select(. != "")]'
 }
 
-# check_labels: fail when two pool and mode pairs on this host share a label set.
+# check_labels: fail when two pool and mode pairs of one repository on this host share a label set.
 check_labels() {
   local pool mode
   for pool in $(pool_names); do
     for mode in pr trusted; do
-      printf '%s\t%s/%s\n' "$( (load_pool "$pool"; labels_json "$mode" | jq -c sort) )" "$pool" "$mode"
+      ( load_pool "$pool"; printf '%s\t%s\t%s/%s\n' "$REPO" "$(labels_json "$mode" | jq -c sort)" "$pool" "$mode" )
     done
   done | sort | awk -F'\t' '
-    $1 == prev { printf "%s and %s share the labels %s; give each pool and mode its own label set\n", prevname, $2, $1 > "/dev/stderr"; bad = 1 }
-    { prev = $1; prevname = $2 }
+    $1 == prevrepo && $2 == prevlabels { printf "%s and %s share the labels %s in %s; give each pool and mode of a repository its own label set\n", prevname, $3, $2, ($1 == "" ? "the unset repository" : $1) > "/dev/stderr"; bad = 1 }
+    { prevrepo = $1; prevlabels = $2; prevname = $3 }
     END { exit bad }'
 }
 
