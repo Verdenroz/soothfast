@@ -309,7 +309,14 @@ jobs:
           toolchain: stable
       # The registry only: rust-cache drops workspace members from a target, so
       # the target is cached below, with source mtimes restored to match.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Read the local cache directory
+        id: local
+        run: echo "dir=${SOOTHFAST_LOCAL_CACHE:-}" >>"$GITHUB_OUTPUT"
+      - name: Restore the cargo registry from the local cache
+        if: steps.local.outputs.dir != ''
+        run: .soothfast-action/action/local-cache.sh restore registry ~/.cargo/registry
+      - if: steps.local.outputs.dir == ''
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: bench-registry
           cache-targets: "false"
@@ -362,11 +369,18 @@ jobs:
           rm -rf target/release/examples target/release/incremental
           DIR=target/release STAMP="$RUNNER_TEMP/build-start" .soothfast-action/action/prune-target.sh
           git rev-parse HEAD >target/release/.soothfast-base
-      - if: steps.rebuilt.outputs.rebuilt == 'true'
+      - if: steps.rebuilt.outputs.rebuilt == 'true' && steps.local.outputs.dir == ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/release
           key: ${{ steps.target-cache.outputs.prefix }}-${{ github.sha }}
+      - name: Save the bench target and cargo registry to the local cache
+        if: steps.rebuilt.outputs.rebuilt == 'true' && steps.local.outputs.dir != ''
+        env:
+          PREFIX: ${{ steps.target-cache.outputs.prefix }}
+        run: |
+          .soothfast-action/action/local-cache.sh save "$PREFIX" target/release
+          .soothfast-action/action/local-cache.sh save registry ~/.cargo/registry
       # After a failed build too: the gate then compiles for itself and reports the error.
       - name: Gate
         if: ${{ !cancelled() && env.GATES_HERE == 'true' }}
