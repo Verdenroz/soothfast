@@ -10,6 +10,24 @@ use super::ecosystem::table_name;
 /// build and the gate shards, which measure and compare, so they move together.
 pub const HEAVY_CLASSES: [&str; 5] = ["bench", "test", "check", "docs", "site"];
 
+/// The events `[runner] heavy_events` selects from.
+pub const HEAVY_EVENTS: [&str; 5] = [
+    "pull_request",
+    "push",
+    "workflow_dispatch",
+    "schedule",
+    "merge_group",
+];
+
+/// The events that use the pool when `heavy_events` is unset.
+const DEFAULT_HEAVY_EVENTS: [&str; 2] = ["pull_request", "push"];
+
+/// Seconds a pool heartbeat stays fresh unless `heartbeat_ttl` says otherwise.
+const DEFAULT_HEARTBEAT_TTL: u64 = 180;
+
+/// The least a `heartbeat_ttl` may be, so a pool's usual beat interval fits.
+const MIN_HEARTBEAT_TTL: u64 = 60;
+
 /// Each field is set or left to its default.
 #[derive(Default, Debug, PartialEq, Clone)]
 pub struct Ci {
@@ -17,6 +35,8 @@ pub struct Ci {
     pub heavy: Option<Vec<String>>,
     pub heavy_trusted: Option<Vec<String>>,
     pub heavy_jobs: Option<Vec<String>>,
+    pub heavy_events: Option<Vec<String>>,
+    pub heartbeat_ttl: Option<u64>,
     pub image: Option<String>,
     pub test: Option<bool>,
     pub docs: Option<Vec<String>>,
@@ -60,6 +80,26 @@ impl Ci {
                     }
                     ci.heavy_jobs = Some(jobs);
                 }
+                ("runner", "heavy_events") => {
+                    let events = label_list(lineno, "heavy_events", value)?;
+                    if let Some(bad) = events.iter().find(|e| !HEAVY_EVENTS.contains(&e.as_str())) {
+                        return Err(format!(
+                            "line {lineno}: unknown event {bad:?} in `heavy_events` under [runner]; valid: {}",
+                            HEAVY_EVENTS.join(", ")
+                        ));
+                    }
+                    ci.heavy_events = Some(events);
+                }
+                ("runner", "heartbeat_ttl") => match parse_value(value.trim()) {
+                    Ok(TomlValue::Int(secs)) if secs >= MIN_HEARTBEAT_TTL as i64 => {
+                        ci.heartbeat_ttl = Some(secs as u64)
+                    }
+                    _ => {
+                        return Err(format!(
+                            "line {lineno}: `heartbeat_ttl` under [runner] is a whole number of seconds, at least {MIN_HEARTBEAT_TTL}"
+                        ));
+                    }
+                },
                 ("runner", "image") => match parse_value(value.trim()) {
                     Ok(TomlValue::Str(image)) if pinned(&image) => ci.image = Some(image),
                     _ => {
@@ -89,6 +129,8 @@ impl Ci {
             heavy: self.heavy.or(base.heavy),
             heavy_trusted: self.heavy_trusted.or(base.heavy_trusted),
             heavy_jobs: self.heavy_jobs.or(base.heavy_jobs),
+            heavy_events: self.heavy_events.or(base.heavy_events),
+            heartbeat_ttl: self.heartbeat_ttl.or(base.heartbeat_ttl),
             image: self.image.or(base.image),
             test: self.test.or(base.test),
             docs: self.docs.or(base.docs),
@@ -106,7 +148,22 @@ impl Ci {
             || self.heavy.is_some()
             || self.heavy_trusted.is_some()
             || self.heavy_jobs.is_some()
+            || self.heavy_events.is_some()
+            || self.heartbeat_ttl.is_some()
             || self.image.is_some()
+    }
+
+    /// Whether `event` may use the pool.
+    pub fn heavy_event(&self, event: &str) -> bool {
+        match &self.heavy_events {
+            Some(events) => events.iter().any(|e| e == event),
+            None => DEFAULT_HEAVY_EVENTS.contains(&event),
+        }
+    }
+
+    /// Seconds a pool heartbeat stays fresh.
+    pub fn heartbeat_ttl(&self) -> u64 {
+        self.heartbeat_ttl.unwrap_or(DEFAULT_HEARTBEAT_TTL)
     }
 
     pub fn runs_test(&self) -> bool {
@@ -137,12 +194,16 @@ impl Ci {
             ("heavy", &self.heavy),
             ("heavy_trusted", &self.heavy_trusted),
             ("heavy_jobs", &self.heavy_jobs),
+            ("heavy_events", &self.heavy_events),
         ];
         let mut text = String::from("[runner]\n");
         for (key, labels) in lists {
             if let Some(labels) = labels {
                 text.push_str(&format!("{key} = {}\n", serde_json::json!(labels)));
             }
+        }
+        if let Some(ttl) = self.heartbeat_ttl {
+            text.push_str(&format!("heartbeat_ttl = {ttl}\n"));
         }
         if let Some(image) = &self.image {
             text.push_str(&format!("image = {}\n", serde_json::json!(image)));
@@ -198,6 +259,8 @@ mod tests {
             heavy: Some(vec!["self-hosted".into(), "big".into()]),
             heavy_trusted: Some(vec!["self-hosted".into(), "trusted".into()]),
             heavy_jobs: Some(vec!["bench".into(), "site".into()]),
+            heavy_events: Some(vec!["push".into()]),
+            heartbeat_ttl: Some(90),
             image: Some(format!("ghcr.io/o/runner@sha256:{}", "a".repeat(64))),
             test: None,
             docs: None,
@@ -211,16 +274,29 @@ mod tests {
     fn the_heavy_keys_are_read_and_leave_the_defaults() {
         let image = format!("i@sha256:{}", "0".repeat(64));
         let text = format!(
-            "[runner]\nheavy = [\"self-hosted\",\"x\"]\nheavy_jobs = [\"test\"]\nimage = \"{image}\"\n"
+            "[runner]\nheavy = [\"self-hosted\",\"x\"]\nheavy_jobs = [\"test\"]\nheavy_events = [\"schedule\"]\nheartbeat_ttl = 90\nimage = \"{image}\"\n"
         );
         let ci = Ci::parse(&text).unwrap();
         assert_eq!(ci.heavy, Some(vec!["self-hosted".into(), "x".into()]));
         assert_eq!(ci.heavy_trusted, None);
         assert_eq!(ci.heavy_jobs, Some(vec!["test".into()]));
+        assert_eq!(ci.heartbeat_ttl(), 90);
         assert_eq!(ci.image.as_deref(), Some(image.as_str()));
         assert!(!ci.is_default());
         assert_eq!(ci.runner_section(), text);
         assert_eq!(ci.runs_on_json(), "\"ubuntu-latest\"");
+    }
+
+    #[test]
+    fn the_defaults_use_the_pool_for_pull_requests_and_pushes_for_three_minutes() {
+        let ci = Ci::default();
+        assert!(ci.heavy_event("pull_request") && ci.heavy_event("push"));
+        assert!(!ci.heavy_event("workflow_dispatch") && !ci.heavy_event("merge_group"));
+        assert_eq!(ci.heartbeat_ttl(), 180);
+        let only =
+            Ci::parse("[runner]\nheavy_events = [\"schedule\"]\nheartbeat_ttl = 60\n").unwrap();
+        assert!(only.heavy_event("schedule") && !only.heavy_event("push"));
+        assert_eq!(only.heartbeat_ttl(), 60);
     }
 
     #[test]
@@ -243,6 +319,14 @@ mod tests {
         assert!(Ci::parse("[runner]\nheavy_jobs = []\n").is_err());
         let unknown = Ci::parse("[runner]\nheavy_jobs = [\"bench\", \"nope\"]\n").unwrap_err();
         assert!(unknown.contains("\"nope\"") && unknown.contains("bench, test, check, docs, site"));
+        assert!(Ci::parse("[runner]\nheavy_events = []\n").is_err());
+        let event =
+            Ci::parse("[runner]\nheavy_events = [\"pull_request\", \"tag\"]\n").unwrap_err();
+        assert!(event.contains("\"tag\"") && event.contains("workflow_dispatch"));
+        for ttl in ["59", "\"90\"", "1.5", "-1"] {
+            let text = format!("[runner]\nheartbeat_ttl = {ttl}\n");
+            assert!(Ci::parse(&text).is_err(), "{ttl}");
+        }
         assert!(Ci::parse("[runner]\nimage = [\"x\"]\n").is_err());
         assert!(Ci::parse("[runner]\nimage = \"\"\n").is_err());
         assert!(Ci::parse("[runner]\nimage = \"ghcr.io/o/r:1\"\n").is_err());

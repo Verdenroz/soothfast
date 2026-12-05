@@ -58,21 +58,21 @@ struct Trigger {
 }
 
 impl Trigger {
-    /// The labels the heavy jobs try: `[runner] heavy` for a pull request
-    /// from the repository itself, `heavy_trusted` for a default-branch push,
-    /// and none for a fork or anything else.
+    /// The labels the heavy jobs try: none for an event `[runner]
+    /// heavy_events` leaves out, a fork pull request or a push off the
+    /// default branch; `heavy_trusted` for a default-branch push; else `heavy`.
     fn heavy_want(&self, ci: &Ci, pr: &PullRequest) -> Vec<String> {
-        let Some(heavy) = &ci.heavy else {
+        let (Some(heavy), Some(event)) = (&ci.heavy, self.event.as_deref()) else {
             return Vec::new();
         };
-        match self.event.as_deref() {
-            Some("pull_request") if pr.head_repo.is_some() && pr.head_repo == pr.repo => {
-                heavy.clone()
-            }
-            Some("push") if self.default_branch => {
-                ci.heavy_trusted.as_ref().unwrap_or(heavy).clone()
-            }
-            _ => Vec::new(),
+        if !ci.heavy_event(event) {
+            return Vec::new();
+        }
+        match event {
+            "pull_request" if pr.head_repo.is_none() || pr.head_repo != pr.repo => Vec::new(),
+            "push" if !self.default_branch => Vec::new(),
+            "push" => ci.heavy_trusted.as_ref().unwrap_or(heavy).clone(),
+            _ => heavy.clone(),
         }
     }
 }
@@ -624,7 +624,7 @@ impl Plan {
             let on = selected(class);
             let want = (on && !self.heavy_want.is_empty()).then_some(&self.heavy_want);
             let image = self.ci.image.as_deref().filter(|_| on).unwrap_or("");
-            json!({ "want": want, "image": image })
+            json!({ "want": want, "image": image, "ttl": self.ci.heartbeat_ttl() })
         };
         let mut map: serde_json::Map<String, Value> = HEAVY_CLASSES
             .iter()
@@ -632,7 +632,7 @@ impl Plan {
             .collect();
         map.insert(
             "regen".into(),
-            json!({ "want": null, "image": map["bench"]["image"] }),
+            json!({ "want": null, "image": map["bench"]["image"], "ttl": self.ci.heartbeat_ttl() }),
         );
         Value::Object(map)
     }
@@ -1016,6 +1016,67 @@ pub(in crate::plan) mod tests {
         assert_eq!(want(&push, &no_trusted, &pr(None)), ["h"]);
     }
 
+    #[test]
+    fn heavy_events_choose_which_events_use_the_pool() {
+        let pr = PullRequest {
+            head_repo: Some("acme/items".into()),
+            repo: Some("acme/items".into()),
+            ..PullRequest::default()
+        };
+        let fork = PullRequest {
+            head_repo: Some("mallory/items".into()),
+            ..pr.clone()
+        };
+        let with = |events: &str| {
+            let mut ci = heavy_ci();
+            ci.heavy_events = Ci::parse(&format!("[runner]\nheavy_events = {events}\n"))
+                .unwrap()
+                .heavy_events;
+            ci
+        };
+        let dispatch = trigger("workflow_dispatch", false);
+        assert!(dispatch.heavy_want(&heavy_ci(), &pr).is_empty());
+        let allowed = with("[\"workflow_dispatch\", \"schedule\", \"merge_group\"]");
+        for event in ["workflow_dispatch", "schedule", "merge_group"] {
+            let want = trigger(event, false).heavy_want(&allowed, &pr);
+            assert_eq!(want, ["self-hosted", "h"], "{event}");
+        }
+        assert!(
+            trigger("pull_request", false)
+                .heavy_want(&allowed, &pr)
+                .is_empty()
+        );
+        assert!(trigger("push", true).heavy_want(&allowed, &pr).is_empty());
+        let listed = with("[\"pull_request\", \"push\"]");
+        assert!(
+            trigger("pull_request", false)
+                .heavy_want(&listed, &fork)
+                .is_empty()
+        );
+        assert_eq!(
+            trigger("push", true).heavy_want(&listed, &pr),
+            ["self-hosted", "t"]
+        );
+        assert!(trigger("push", false).heavy_want(&listed, &pr).is_empty());
+        let pushes = with("[\"push\"]");
+        assert!(
+            trigger("pull_request", false)
+                .heavy_want(&pushes, &pr)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn every_placement_entry_carries_the_heartbeat_ttl() {
+        let mut p = plan(Some(&["a"]), vec![]);
+        p.ci = heavy_ci();
+        p.ci.heartbeat_ttl = Some(90);
+        let map = placement(&p);
+        for class in HEAVY_CLASSES.into_iter().chain(["regen"]) {
+            assert_eq!(map[class]["ttl"], 90, "{class}");
+        }
+    }
+
     fn placement(p: &Plan) -> Value {
         let out = p.outputs();
         let line = out
@@ -1035,7 +1096,10 @@ pub(in crate::plan) mod tests {
             assert_eq!(map[class]["want"], json!(["self-hosted", "h"]), "{class}");
             assert_eq!(map[class]["image"], IMAGE, "{class}");
         }
-        assert_eq!(map["regen"], json!({ "want": null, "image": IMAGE }));
+        assert_eq!(
+            map["regen"],
+            json!({ "want": null, "image": IMAGE, "ttl": 180 })
+        );
         assert!(p.outputs().contains("runs_on=\"ubuntu-latest\"\n"));
     }
 
@@ -1046,9 +1110,16 @@ pub(in crate::plan) mod tests {
         p.ci.heavy_jobs = Some(vec!["site".into()]);
         p.heavy_want = vec!["h".into()];
         let map = placement(&p);
-        assert_eq!(map["site"], json!({ "want": ["h"], "image": IMAGE }));
+        assert_eq!(
+            map["site"],
+            json!({ "want": ["h"], "image": IMAGE, "ttl": 180 })
+        );
         for class in ["bench", "test", "check", "docs"] {
-            assert_eq!(map[class], json!({ "want": null, "image": "" }), "{class}");
+            assert_eq!(
+                map[class],
+                json!({ "want": null, "image": "", "ttl": 180 }),
+                "{class}"
+            );
         }
         assert_eq!(map["regen"]["image"], "");
         p.ci.heavy_jobs = Some(vec!["bench".into()]);
@@ -1063,7 +1134,7 @@ pub(in crate::plan) mod tests {
         for class in HEAVY_CLASSES {
             assert_eq!(
                 map[class],
-                json!({ "want": null, "image": IMAGE }),
+                json!({ "want": null, "image": IMAGE, "ttl": 180 }),
                 "{class}"
             );
         }
@@ -1080,7 +1151,11 @@ pub(in crate::plan) mod tests {
         p.heavy_want = vec!["h".into()];
         let map = placement(&p);
         for class in HEAVY_CLASSES {
-            assert_eq!(map[class], json!({ "want": null, "image": "" }), "{class}");
+            assert_eq!(
+                map[class],
+                json!({ "want": null, "image": "", "ttl": 180 }),
+                "{class}"
+            );
         }
     }
 

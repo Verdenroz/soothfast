@@ -240,24 +240,34 @@ the caller passes as `runs_on` (written when `[runner]` sets them); every
 other job runs on the labels `[runner]` names, except the heavy jobs below. `init --check` compares the whole set,
 so a flagless check after a flagged init is clean.
 
-`[runner]` can also send the heavy jobs to a self-hosted pool. `heavy` is its
-label list, used for pull requests from the repository itself; `heavy_trusted`
-(default `heavy`) is used for pushes to the default branch. Fork pull requests
-and every other event stay on the `labels` runners. `heavy_jobs` picks the job
-classes that move, from `bench` (the bench build and the gate shards, which
-move together), `test`, `check` (the check matrix), `docs` (the docs check)
-and `site`; without it every class moves, and without `heavy` none does.
-`image` is the container a moved class runs in when it lands on the `labels`
-runners instead. It must be pinned by digest (`name@sha256:` and 64 hex
-digits), and init rejects it otherwise. The caller passes the pool's
-heartbeat, `{"t": <unix seconds>, "labels": [[...]]}`, as the `runners` input
-from the `SOOTHFAST_RUNNERS` variable. The plan prints each class's wanted
-labels and image as `placement_want`, and a script resolves them against the
-heartbeat into a `placement` map the jobs read: a class uses the pool only
-while `t` is under three minutes old (and not more than a minute ahead) and
-one advertised label set holds every wanted label, else it falls back to
-`labels`. The regen job, which holds the bot's token, always runs on `labels`,
-in the `bench` image when `bench` moves.
+`[runner]` can also send the heavy jobs to a self-hosted pool. Every key:
+
+| Key | Type | Default | What it does |
+|---|---|---|---|
+| `labels` | non-empty list of strings | `["ubuntu-latest"]` | Runner labels of the light jobs and the fallback for the heavy ones. |
+| `heavy` | non-empty list of strings | unset | Pool labels for the heavy jobs. Unset sends every job to `labels`, and the keys below have no effect. |
+| `heavy_trusted` | non-empty list of strings | `heavy` | Pool labels for a push to the default branch, so that run can use a more trusted pool. |
+| `heavy_jobs` | list of `bench`, `test`, `check`, `docs`, `site` | all five | The job classes that move. `bench` is the bench build and the gate shards, which move together. |
+| `heavy_events` | list of `pull_request`, `push`, `workflow_dispatch`, `schedule`, `merge_group` | `["pull_request", "push"]` | The events that use the pool; any other event runs on `labels`. |
+| `heartbeat_ttl` | integer seconds, at least 60 | `180` | How old the pool's heartbeat may be before the jobs fall back. |
+| `image` | string pinned by digest | unset | The container a moved class runs in when it falls back to `labels`. It must read `name@sha256:` and 64 hex digits, and init rejects it otherwise. |
+
+Some rules are fixed on purpose. A fork pull request never uses the pool,
+even when `pull_request` is listed, because its code is untrusted and the pool
+keeps state between runs. A `push` uses the pool only on the default branch,
+and only that push uses `heavy_trusted`; every other listed event uses
+`heavy`. The regen job holds the bot's token, so it always runs on `labels`
+(in the `bench` image when `bench` moves). The 60 second tolerance for a
+heartbeat dated ahead of the runner's clock, the class names, and the image
+digest rule are fixed too, as is the `SOOTHFAST_RUNNERS` variable the caller
+reads the heartbeat from.
+
+The caller passes the pool's heartbeat, `{"t": <unix seconds>, "labels":
+[[...]]}`, as the `runners` input from that variable. The plan prints each
+class's wanted labels, image and ttl as `placement_want`, and a script
+resolves them against the heartbeat into the `placement` map the jobs read: a
+class uses the pool only while the heartbeat is fresh and one advertised
+label set holds every wanted label, else it falls back to `labels`.
 
 Init warns about any other workflow in `.github/workflows` that calls
 soothfast, since its jobs run twice next to the generated ones. A plain init

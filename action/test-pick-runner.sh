@@ -11,10 +11,10 @@ sets='[["self-hosted","soothfast"],["self-hosted","soothfast-trusted"]]'
 failed=0
 host='"ubuntu-latest"'
 
-# class WANT IMAGE
-class() { printf '{"want":%s,"image":"%s"}' "$1" "$2"; }
-# want LABELS_FOR_BENCH: bench selected, test hosted, regen on its image
-want() { printf '{"bench":%s,"test":%s,"regen":%s}' "$(class "$1" img:1)" "$(class null '')" "$(class null img:1)"; }
+# class WANT IMAGE [TTL]
+class() { printf '{"want":%s,"image":"%s"%s}' "$1" "$2" "${3:+,\"ttl\":$3}"; }
+# want LABELS_FOR_BENCH [TTL]: bench selected, test hosted, regen on its image
+want() { printf '{"bench":%s,"test":%s,"regen":%s}' "$(class "$1" img:1 "${2:-}")" "$(class null '')" "$(class null img:1)"; }
 # placed BENCH_RUNS_ON BENCH_CONTAINER
 placed() {
   printf '{"bench":{"container":"%s","runs_on":%s},"regen":{"container":"img:1","runs_on":%s},"test":{"container":"","runs_on":%s}}' "$2" "$1" "$host" "$host"
@@ -50,6 +50,13 @@ pick "labels missing" "{\"t\":$now}" "$(want "$soth")" "$(placed "$host" img:1)"
 pick "labels not lists" "{\"t\":$now,\"labels\":[\"self-hosted\"]}" "$(want "$soth")" "$(placed "$host" img:1)"
 pick "empty heartbeat" "" "$(want "$soth")" "$(placed "$host" img:1)"
 pick "nothing wanted" "$fresh" "$(want null)" "$(placed "$host" img:1)"
+
+pick "a longer ttl keeps a stale beat" "{\"t\":$((now - 200)),\"labels\":$sets}" "$(want "$soth" 300)" "$(placed "$soth" '')"
+pick "a shorter ttl drops an older beat" "{\"t\":$((now - 70)),\"labels\":$sets}" "$(want "$soth" 60)" "$(placed "$host" img:1)"
+pick "the default ttl holds below 180" "{\"t\":$((now - 179)),\"labels\":$sets}" "$(want "$soth")" "$(placed "$soth" '')"
+mixed='{"bench":{"want":["self-hosted","soothfast"],"image":"img:1","ttl":300},"test":{"want":["self-hosted","soothfast"],"image":"img:2","ttl":60}}'
+mixed_out='{"bench":{"runs_on":["self-hosted","soothfast"],"container":""},"test":{"runs_on":"ubuntu-latest","container":"img:2"}}'
+pick "each class reads its own ttl" "{\"t\":$((now - 100)),\"labels\":$sets}" "$mixed" "$mixed_out"
 
 fallback=$(jq -cn --argjson h "$host" '["bench","test","check","docs","site","regen"] | map({key: ., value: {runs_on: $h, container: ""}}) | from_entries')
 pick "malformed want" "$fresh" "{oops" "$fallback"
