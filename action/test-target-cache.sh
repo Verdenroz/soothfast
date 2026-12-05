@@ -121,3 +121,32 @@ else
   DIR=$CARGO_TARGET_DIR/release STAMP=$work/stamp "$here/prune-target.sh" >/dev/null
   expect "the layout with a .fingerprint dir is not pruned" "$([ -d "$old" ] && echo kept || echo gone)" kept
 fi
+
+# A pull request's temporary merge commit does not exist on the next run, so
+# BASE names nothing there; the saved tree still finds the changed file.
+rm -rf "$CARGO_TARGET_DIR"
+checkout "$later"
+built >/dev/null
+git -C "$src" ls-tree -r -z HEAD >"$work/manifest"
+cp -a "$CARGO_TARGET_DIR" "$work/target-at-later"
+GIT_AUTHOR_DATE=2020-01-04T00:00:00 GIT_COMMITTER_DATE=2020-01-04T00:00:00 git -C "$origin" commit -q --allow-empty -m "merge one"
+echo "pub fn leaf() -> u32 { 3 }" >"$origin/leaf/src/lib.rs"
+commit "merge two" 2020-01-05T00:00:00
+merged=$(git -C "$origin" rev-parse HEAD)
+gone=0000000000000000000000000000000000000000
+
+checkout "$merged"
+BASE=$gone DIR=$src "$here/restore-mtimes.sh"
+expect "a base commit that does not exist rebuilds every member" "$(built)" "app leaf mid side "
+
+rm -rf "$CARGO_TARGET_DIR"
+cp -a "$work/target-at-later" "$CARGO_TARGET_DIR"
+checkout "$merged"
+MANIFEST=$work/manifest BASE=$gone DIR=$src "$here/restore-mtimes.sh"
+expect "a manifest rebuilds only the changed member and its dependents" "$(built)" "app leaf mid "
+
+rm -rf "$CARGO_TARGET_DIR"
+cp -a "$work/target-at-later" "$CARGO_TARGET_DIR"
+checkout "$later"
+MANIFEST=$work/manifest BASE=$gone DIR=$src "$here/restore-mtimes.sh"
+expect "an unchanged tree under another commit is skipped" "$(built)" ""
