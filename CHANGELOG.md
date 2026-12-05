@@ -12,12 +12,17 @@
 
 ### ✨ Features
 
+- Add a local cache overlay root (#625)
 - runner: Bound disk use on long-lived hosts (#623)
 - runner: Serve several repositories from one host (#620)
 - Let [gate] ignore name paths that never reach a bench (#618)
 - runner: Add sandboxed self-hosted runner kit (#615)
 - Place job classes on named self-hosted pools (#614)
 - Use a local dir for compile caches (#613)
+
+### 🐛 Fixes
+
+- runner: Bypass the proxy for loopback (#626)
 
 
 ## 0.14.3 - 2026-12-03
