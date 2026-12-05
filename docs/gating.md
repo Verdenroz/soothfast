@@ -72,8 +72,11 @@ These always win over the list: build-wide files (`Cargo.lock`, the root
 `Cargo.toml`, `soothfast.toml`, the toolchain and `.cargo/` files), files that
 configure the build, `[ci] inputs` and `[test] inputs` matches, the calling
 workflow and the workflows and actions it uses, and, once HEAD has a stored
-build, any file that build read. For the last case the gate prints `[gate] ignore
-entry for FILE overridden, the build read it`, so a wrong entry shows. When
+build, any file that build read. For a file one of the first exceptions keeps, the
+gate prints `[gate] ignore does not apply to FILE, REASON` (for example `a
+workflow this run uses`); for a file the build read it prints `[gate] ignore
+entry for FILE overridden, the build read it`. Either way a wrong entry shows,
+for the first few files. When
 the list skips files the gate would otherwise have counted, it prints how many
 and the first few names. An empty list, the default, changes nothing. An
 entry that is not a workspace-relative glob, or that matches every file (`**`,
