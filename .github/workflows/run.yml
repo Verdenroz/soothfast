@@ -20,6 +20,11 @@ on:
         required: false
         type: string
         default: '"ubuntu-latest"'
+      runners:
+        description: "The self-hosted pool's heartbeat, a JSON object of the unix time `t` and the advertised `labels` sets; the heavy jobs use the pool only while it is fresh"
+        required: false
+        type: string
+        default: ""
       java:
         description: "Java version for Gradle and Maven projects"
         required: false
@@ -65,6 +70,8 @@ jobs:
       runs_on: ${{ steps.plan.outputs.runs_on }}
       heavy_want: ${{ steps.plan.outputs.heavy_want }}
       heavy_image: ${{ steps.plan.outputs.heavy_image }}
+      runs_on_heavy: ${{ steps.pick.outputs.runs_on_heavy }}
+      heavy_container: ${{ steps.pick.outputs.heavy_container }}
       packages: ${{ steps.plan.outputs.packages }}
       docs: ${{ steps.plan.outputs.docs }}
       docs_package: ${{ steps.plan.outputs.docs_package }}
@@ -226,6 +233,14 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --verified-commits "$VERIFIED" \
             --event "$EVENT" --default-branch "$DEFAULT_BRANCH" \
             ${BASE_REF:+--base "origin/$BASE_REF"} ${LABELS:+--labels "$LABELS"} >> "$GITHUB_OUTPUT"
+      - name: Pick the runner for the heavy jobs
+        id: pick
+        env:
+          HEAVY_WANT: ${{ steps.plan.outputs.heavy_want }}
+          HEAVY_IMAGE: ${{ steps.plan.outputs.heavy_image }}
+          RUNS_ON: ${{ steps.plan.outputs.runs_on }}
+          RUNNERS: ${{ inputs.runners }}
+        run: .soothfast-action/action/pick-runner.sh
       # Fails open: no answer reads as not a landing.
       - name: Check whether the push is the bot's landing
         id: push
@@ -267,7 +282,8 @@ jobs:
     name: ${{ github.event_name == 'pull_request' && inputs.shard == 1 && 'Build and gate' || 'Build (bench)' }}
     needs: plan
     if: github.event_name != 'schedule' && needs.plan.outputs.packages != ''
-    runs-on: ${{ fromJSON(needs.plan.outputs.runs_on) }}
+    runs-on: ${{ fromJSON(needs.plan.outputs.runs_on_heavy) }}
+    container: ${{ needs.plan.outputs.heavy_container }}
     permissions:
       contents: read
       pull-requests: read
@@ -500,7 +516,8 @@ jobs:
     name: Test
     needs: plan
     if: github.event_name != 'schedule' && needs.plan.outputs.test == 'true'
-    runs-on: ${{ fromJSON(needs.plan.outputs.runs_on) }}
+    runs-on: ${{ fromJSON(needs.plan.outputs.runs_on_heavy) }}
+    container: ${{ needs.plan.outputs.heavy_container }}
     permissions:
       contents: read
     steps:
@@ -714,7 +731,8 @@ jobs:
     if: >-
       ${{ !cancelled() && needs.plan.result == 'success' && github.event_name != 'schedule'
       && needs.plan.outputs.packages != '' && (github.event_name != 'pull_request' || inputs.shard != 1) }}
-    runs-on: ${{ fromJSON(needs.plan.outputs.runs_on) }}
+    runs-on: ${{ fromJSON(needs.plan.outputs.runs_on_heavy) }}
+    container: ${{ needs.plan.outputs.heavy_container }}
     permissions:
       contents: read
       pull-requests: read
@@ -856,6 +874,7 @@ jobs:
       && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
       && needs.plan.outputs.generated != 'true' }}
     runs-on: ${{ fromJSON(needs.plan.outputs.runs_on) }}
+    container: ${{ needs.plan.outputs.heavy_image }}
     environment: soothfast-bot
     concurrency:
       # A push that regenerates nothing must not cancel a real regeneration.
@@ -1316,7 +1335,8 @@ jobs:
     name: site
     needs: [plan, docs, claims, check-docs]
     if: ${{ !cancelled() && github.event_name != 'schedule' && github.event_name != 'pull_request' && needs.plan.outputs.site_job == 'true' }}
-    runs-on: ${{ fromJSON(needs.plan.outputs.runs_on) }}
+    runs-on: ${{ fromJSON(needs.plan.outputs.runs_on_heavy) }}
+    container: ${{ needs.plan.outputs.heavy_container }}
     permissions:
       contents: read
     steps:
@@ -1474,7 +1494,8 @@ jobs:
     name: site
     needs: [plan, build-rustdoc, check-docs]
     if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.plan.outputs.site_job == 'true' }}
-    runs-on: ${{ fromJSON(needs.plan.outputs.runs_on) }}
+    runs-on: ${{ fromJSON(needs.plan.outputs.runs_on_heavy) }}
+    container: ${{ needs.plan.outputs.heavy_container }}
     permissions:
       contents: read
     steps:
@@ -1618,7 +1639,8 @@ jobs:
     name: ${{ matrix.slug }}
     needs: plan
     if: github.event_name != 'schedule' && needs.plan.outputs.checks_any == 'true'
-    runs-on: ${{ fromJSON(needs.plan.outputs.runs_on) }}
+    runs-on: ${{ fromJSON(needs.plan.outputs.runs_on_heavy) }}
+    container: ${{ needs.plan.outputs.heavy_container }}
     permissions:
       contents: read
     strategy:
@@ -1662,7 +1684,8 @@ jobs:
     name: ${{ matrix.slug }}
     needs: plan
     if: github.event_name != 'schedule' && needs.plan.outputs.checks_docs_any == 'true'
-    runs-on: ${{ fromJSON(needs.plan.outputs.runs_on) }}
+    runs-on: ${{ fromJSON(needs.plan.outputs.runs_on_heavy) }}
+    container: ${{ needs.plan.outputs.heavy_container }}
     permissions:
       contents: read
     strategy:

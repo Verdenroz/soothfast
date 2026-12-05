@@ -34,6 +34,7 @@ jobs:
         working-directory: bot
       - run: shellcheck action/*.sh
       - run: action/test-target-cache.sh
+      - run: action/test-pick-runner.sh
 
   # The Worker holds the App private key; the deploy token is the only
   # credential this repo keeps for it.
