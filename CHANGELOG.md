@@ -1,13 +1,20 @@
 # Changelog
 
-## Unreleased (draft vs v0.15.0)
+## 0.15.1 - 2026-12-05
 
 <!-- soothfast:notes -->
-<!-- ### Overview -->
-<!-- What this release means for someone using it. One paragraph. -->
+### Overview
+A fix for repositories that place some job classes on a self-hosted pool and
+leave others on hosted runners. Both kinds of runner shared one cache entry for
+the released `cargo-soothfast`. An entry saved on one restored to a different
+path on the other, the cache reported a hit, and the job failed with
+`cargo-soothfast is missing or not executable after setup`. The cache key now
+names the runner environment, and the action downloads the CLI whenever the
+restored binary is not at the path it expects.
 
-<!-- ### Upgrade notes -->
-<!-- What a consumer has to do. "Nothing" is a useful answer. -->
+### Upgrade notes
+Bump the `uses:` pins and `soothfast_ref` together as usual. Nothing else
+changes. A repository with pools on 0.15.0 should move to this release.
 <!-- /soothfast:notes -->
 
 ### 🐛 Fixes

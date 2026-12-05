@@ -47,7 +47,7 @@ permissions: {}
 env:
   CARGO_TERM_COLOR: never
   # The workspace version this file ships in; a test holds the two equal.
-  SOOTHFAST_WORKFLOW_VERSION: "0.15.0"
+  SOOTHFAST_WORKFLOW_VERSION: "0.15.1"
 
 # Steps default to bash without pipefail otherwise, and a `| tee` would hide
 # the failing command's exit status.
