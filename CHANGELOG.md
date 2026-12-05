@@ -12,6 +12,8 @@
 
 ### ✨ Features
 
+- Let [gate] ignore name paths that never reach a bench (#618)
+- runner: Add sandboxed self-hosted runner kit (#615)
 - Place job classes on named self-hosted pools (#614)
 - Use a local dir for compile caches (#613)
 
