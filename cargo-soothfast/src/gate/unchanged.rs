@@ -5,6 +5,7 @@ use std::path::Path;
 
 use crate::benchexe;
 use crate::config::Config;
+use crate::glob;
 use crate::invoke::{self, CommonArgs};
 use crate::lanes::graph::Graph;
 use crate::lanes::inputs::{Inputs, LOCK_FILE, Lane, Setup};
@@ -64,53 +65,162 @@ pub(crate) fn bench_inputs_untouched(
         } else {
             "read by the lane, no dep-info of the HEAD build"
         };
-        let forcing = forcing_file(
-            &inputs,
-            &lane,
-            &pkgs,
-            &test,
-            calling_workflow()
-                .and_then(|caller| workflow_closure(&root, &caller))
-                .as_ref(),
-            built.as_ref(),
-            touched,
-        );
-        Some(forcing.map_or(Ok(()), |file| Err(format!("{file} is {basis}"))))
+        let workflows = calling_workflow().and_then(|caller| workflow_closure(&root, &caller));
+        let ignore = config.gate_ignore(package).ok()?;
+        let forcing = Reading {
+            inputs: &inputs,
+            lane: &lane,
+            pkgs: &pkgs,
+            test: &test,
+            workflows: workflows.as_ref(),
+            built: built.as_ref(),
+            ignore: &ignore,
+        }
+        .forcing(touched);
+        forcing.report();
+        Some(
+            forcing
+                .file
+                .map_or(Ok(()), |file| Err(format!("{file} is {basis}"))),
+        )
     };
     read().unwrap_or_else(|| Err("the project cannot be read".into()))
 }
 
-/// The first touched file that can change the binary `lane` builds. `built` is
+/// What the gate knows about the build of the package under gate. `built` is
 /// what the build of HEAD's binary read: a file it does not list cannot
 /// change the binary unless it configures the build. Without it, `[test]
 /// ignore` hides files a build may embed, so only unused workflows, scratch
 /// and other packages' files pass. `workflows` holds what the calling
-/// workflow runs.
-fn forcing_file<'a>(
-    inputs: &Inputs,
-    lane: &Lane,
-    pkgs: &[Package],
-    test: &TestConfig,
-    workflows: Option<&BTreeSet<String>>,
-    built: Option<&store::Inputs>,
-    touched: &'a BTreeSet<String>,
-) -> Option<&'a String> {
-    touched.iter().find(|file| !match built {
-        Some(built) => {
-            !build_wide(file)
-                && !inputs.declared(file)
-                && (!file.starts_with(".github/") || unused_workflow(file, workflows))
-                && (is_scratch(Path::new(file))
-                    || !(configures_build(Path::new(file)) || built.reads(file)))
+/// workflow runs. `ignore` is the adopter's list of paths that never reach
+/// the binary.
+struct Reading<'a> {
+    inputs: &'a Inputs<'a>,
+    lane: &'a Lane,
+    pkgs: &'a [Package],
+    test: &'a TestConfig,
+    workflows: Option<&'a BTreeSet<String>>,
+    built: Option<&'a store::Inputs>,
+    ignore: &'a [String],
+}
+
+/// The touched files that can change the binary, and the ones `ignore` acted
+/// on.
+#[derive(Default)]
+struct Forcing {
+    file: Option<String>,
+    skipped: Vec<String>,
+    overridden: Vec<String>,
+    kept: Vec<(String, &'static str)>,
+}
+
+impl Reading<'_> {
+    fn forcing(&self, touched: &BTreeSet<String>) -> Forcing {
+        let mut forcing = Forcing::default();
+        for file in touched {
+            let forces = self.forces(file);
+            let forced = if !ignored(self.ignore, file, self.keeps(file).is_some()) {
+                if let Some(reason) = self.keeps(file).filter(|_| self.matches(file)) {
+                    forcing.kept.push((file.clone(), reason));
+                }
+                forces
+            } else if self.built.is_some_and(|built| built.reads(file)) {
+                forcing.overridden.push(file.clone());
+                forces
+            } else {
+                if forces {
+                    forcing.skipped.push(file.clone());
+                }
+                false
+            };
+            if forced && forcing.file.is_none() {
+                forcing.file = Some(file.clone());
+            }
         }
-        None => {
-            !build_wide(file)
-                && !inputs.reads(lane, file)
-                && (unused_workflow(file, workflows)
-                    || is_scratch(Path::new(file))
-                    || matches!(reach(pkgs, test, file), Scope::Package(_)))
+        forcing
+    }
+
+    fn matches(&self, file: &str) -> bool {
+        self.ignore.iter().any(|g| glob::matches(g, file))
+    }
+
+    /// Why `file` stays a build input whatever `ignore` says.
+    fn keeps(&self, file: &str) -> Option<&'static str> {
+        if build_wide(file) {
+            Some("a build-wide file")
+        } else if configures_build(Path::new(file)) {
+            Some("a file that configures the build")
+        } else if self.inputs.declared(file) {
+            Some("a [ci] input")
+        } else if self.test.inputs.iter().any(|g| glob::matches(g, file)) {
+            Some("a [test] input")
+        } else if used_workflow(file, self.workflows) {
+            Some("a workflow this run uses")
+        } else {
+            None
         }
-    })
+    }
+
+    fn forces(&self, file: &str) -> bool {
+        !match self.built {
+            Some(built) => {
+                !build_wide(file)
+                    && !self.inputs.declared(file)
+                    && (!file.starts_with(".github/") || unused_workflow(file, self.workflows))
+                    && (is_scratch(Path::new(file))
+                        || !(configures_build(Path::new(file)) || built.reads(file)))
+            }
+            None => {
+                !build_wide(file)
+                    && !self.inputs.reads(self.lane, file)
+                    && (unused_workflow(file, self.workflows)
+                        || is_scratch(Path::new(file))
+                        || matches!(reach(self.pkgs, self.test, file), Scope::Package(_)))
+            }
+        }
+    }
+}
+
+impl Forcing {
+    fn report(&self) {
+        for (file, reason) in self.kept.iter().take(3) {
+            println!("bench inputs: [gate] ignore does not apply to {file}, {reason}");
+        }
+        if self.kept.len() > 3 {
+            println!(
+                "bench inputs: [gate] ignore does not apply to {} more files",
+                self.kept.len() - 3
+            );
+        }
+        for file in &self.overridden {
+            println!("bench inputs: [gate] ignore entry for {file} overridden, the build read it");
+        }
+        if !self.skipped.is_empty() {
+            let shown = self.skipped.iter().take(3).map(|f| f.as_str());
+            println!(
+                "bench inputs: [gate] ignore skipped {} files: {}{}",
+                self.skipped.len(),
+                shown.collect::<Vec<_>>().join(", "),
+                if self.skipped.len() > 3 { ", ..." } else { "" }
+            );
+        }
+    }
+}
+
+/// Whether `file` is a workflow, composite action or other `.github/` file the
+/// calling run uses.
+pub(crate) fn used_workflow(file: &str, workflows: Option<&BTreeSet<String>>) -> bool {
+    file.starts_with(".github/") && !unused_workflow(file, workflows)
+}
+
+/// Whether the `[gate] ignore` list covers `file`. Build-wide files, files
+/// that configure the build and `exempt` ones (declared inputs, used
+/// workflows) are never ignored.
+pub(crate) fn ignored(ignore: &[String], file: &str, exempt: bool) -> bool {
+    ignore.iter().any(|g| glob::matches(g, file))
+        && !build_wide(file)
+        && !configures_build(Path::new(file))
+        && !exempt
 }
 
 /// Whether `file` is a workflow the calling run does not use. `workflows`
@@ -207,6 +317,16 @@ mod tests {
     }
 
     fn check(tag: &str, touched: &[&str], test: TestConfig, built: Option<&store::Inputs>) -> bool {
+        verdict(tag, touched, test, &[], built).file.is_none()
+    }
+
+    fn verdict(
+        tag: &str,
+        touched: &[&str],
+        test: TestConfig,
+        ignore: &[&str],
+        built: Option<&store::Inputs>,
+    ) -> Forcing {
         let repo = TempRepo::new(tag);
         for f in [
             "app/src/lib.rs",
@@ -249,16 +369,17 @@ mod tests {
         .unwrap();
         let lane = inputs.rust("rust:app", "app").unwrap();
         let touched = touched.iter().map(|f| f.to_string()).collect();
-        forcing_file(
-            &inputs,
-            &lane,
-            pkgs.packages(),
-            &test,
-            workflow_closure(&repo.root, CALLER).as_ref(),
+        let ignore: Vec<String> = ignore.iter().map(|g| g.to_string()).collect();
+        Reading {
+            inputs: &inputs,
+            lane: &lane,
+            pkgs: pkgs.packages(),
+            test: &test,
+            workflows: workflow_closure(&repo.root, CALLER).as_ref(),
             built,
-            &touched,
-        )
-        .is_none()
+            ignore: &ignore,
+        }
+        .forcing(&touched)
     }
 
     #[test]
@@ -287,16 +408,18 @@ mod tests {
             .map(String::from)
             .into();
         let known = built(&["app/src/lib.rs", "z/last.rs"]);
-        let forcing = forcing_file(
-            &inputs,
-            &lane,
-            pkgs.packages(),
-            &ignoring(),
-            None,
-            Some(&known),
-            &touched,
-        );
-        assert_eq!(forcing.map(String::as_str), Some("app/src/lib.rs"));
+        let forcing = Reading {
+            inputs: &inputs,
+            lane: &lane,
+            pkgs: pkgs.packages(),
+            test: &ignoring(),
+            workflows: None,
+            built: Some(&known),
+            ignore: &[],
+        }
+        .forcing(&touched)
+        .file;
+        assert_eq!(forcing.as_deref(), Some("app/src/lib.rs"));
     }
 
     fn ignoring() -> TestConfig {
@@ -461,6 +584,208 @@ mod tests {
     #[test]
     fn a_deleted_file_of_a_lane_package_does_not() {
         assert!(!alone("gate-unchanged-deleted", &["lib/build.rs"]));
+    }
+
+    fn ignoring_paths(tag: &str, touched: &[&str], ignore: &[&str], listed: &[&str]) -> Forcing {
+        let known = built(&[&LISTED[..], listed].concat());
+        verdict(tag, touched, ignoring(), ignore, Some(&known))
+    }
+
+    fn blind(tag: &str, touched: &[&str], ignore: &[&str]) -> Forcing {
+        verdict(tag, touched, ignoring(), ignore, None)
+    }
+
+    #[test]
+    fn an_empty_ignore_list_changes_nothing() {
+        let got = blind("gate-ignore-none", &["README.md"], &[]);
+        assert_eq!(got.file.as_deref(), Some("README.md"));
+        assert!(got.skipped.is_empty() && got.overridden.is_empty());
+    }
+
+    #[test]
+    fn an_ignored_file_does_not_force_without_dep_info() {
+        let got = blind("gate-ignore-blind", &["README.md"], &["README.md"]);
+        assert_eq!(got.file, None);
+        assert_eq!(got.skipped, ["README.md"]);
+    }
+
+    #[test]
+    fn an_ignored_file_the_build_did_not_read_does_not_force() {
+        let got = ignoring_paths(
+            "gate-ignore-unread",
+            &["app/probes.toml"],
+            &["app/probes.toml"],
+            &[],
+        );
+        assert_eq!(got.file, None);
+        assert!(got.overridden.is_empty());
+    }
+
+    #[test]
+    fn an_ignored_file_the_build_read_still_forces() {
+        let got = ignoring_paths(
+            "gate-ignore-read",
+            &["app/data/x.json"],
+            &["app/data/*"],
+            &["app/data/x.json"],
+        );
+        assert_eq!(got.file.as_deref(), Some("app/data/x.json"));
+        assert_eq!(got.overridden, ["app/data/x.json"]);
+        assert!(got.skipped.is_empty());
+    }
+
+    #[test]
+    fn an_ignore_entry_cannot_hide_a_build_wide_or_configuring_file() {
+        for (n, file) in [
+            "Cargo.lock",
+            "soothfast.toml",
+            ".cargo/config.toml",
+            "app/build.rs",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let got = blind(
+                &format!("gate-ignore-wide-{n}"),
+                &[file],
+                &["**/*.*", "Cargo.*", ".cargo/**", "app/**"],
+            );
+            assert_eq!(got.file.as_deref(), Some(file), "{file}");
+        }
+    }
+
+    #[test]
+    fn an_ignore_entry_cannot_hide_a_declared_input() {
+        let test = TestConfig {
+            inputs: vec!["app/data/*".into()],
+            ..ignoring()
+        };
+        let repo = TempRepo::new("gate-ignore-declared");
+        repo.write("app/data/x.json", "1");
+        let files = Files::read(&repo.root).unwrap().ids().clone();
+        let setup = Setup {
+            tool: "t".into(),
+            rust_stable: "1".into(),
+            runner: "\"r\"".into(),
+            shards: 1,
+            pins: Pins::default(),
+        };
+        let inputs = Inputs::new(
+            &files,
+            Some(graph(&repo.root)),
+            test,
+            vec!["app/data/*".into()],
+            setup,
+        )
+        .unwrap();
+        assert!(inputs.declared("app/data/x.json"));
+        assert!(!ignored(&["app/data/*".into()], "app/data/x.json", true));
+    }
+
+    #[test]
+    fn an_ignore_entry_cannot_hide_a_used_workflow_or_action() {
+        for (n, file) in [
+            CALLER,
+            ".github/workflows/build.yml",
+            ".github/actions/setup/action.yml",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let got = blind(&format!("gate-ignore-used-{n}"), &[file], &[".github/**"]);
+            assert_eq!(got.file.as_deref(), Some(file), "{file}");
+        }
+        let got = blind(
+            "gate-ignore-unused",
+            &[".github/workflows/labeler.yml"],
+            &[".github/**"],
+        );
+        assert_eq!(got.file, None);
+    }
+
+    #[test]
+    fn an_ignore_entry_cannot_hide_a_test_input() {
+        let test = TestConfig {
+            inputs: vec!["app/data/*".into()],
+            ..ignoring()
+        };
+        let got = verdict(
+            "gate-ignore-test-input",
+            &["app/data/x.json"],
+            test,
+            &["app/data/*"],
+            None,
+        );
+        assert_eq!(got.file.as_deref(), Some("app/data/x.json"));
+        assert!(got.skipped.is_empty());
+    }
+
+    #[test]
+    fn an_ignore_entry_that_an_exception_keeps_says_why() {
+        let test = TestConfig {
+            inputs: vec!["app/data/*".into()],
+            ..ignoring()
+        };
+        let why = |tag: &str, file: &str, ignore: &str| {
+            let got = verdict(tag, &[file], test.clone(), &[ignore], None);
+            assert!(got.skipped.is_empty(), "{file}");
+            got.kept
+        };
+        assert_eq!(
+            why("gate-kept-wide", "Cargo.lock", "Cargo.*"),
+            [("Cargo.lock".to_string(), "a build-wide file")]
+        );
+        assert_eq!(
+            why("gate-kept-build", "app/build.rs", "app/*"),
+            [(
+                "app/build.rs".to_string(),
+                "a file that configures the build"
+            )]
+        );
+        assert_eq!(
+            why("gate-kept-test", "app/data/x.json", "app/data/*"),
+            [("app/data/x.json".to_string(), "a [test] input")]
+        );
+        assert_eq!(
+            why("gate-kept-workflow", CALLER, ".github/**"),
+            [(CALLER.to_string(), "a workflow this run uses")]
+        );
+        assert!(why("gate-kept-unmatched", "Cargo.lock", "v1/**").is_empty());
+    }
+
+    #[test]
+    fn a_ci_input_that_an_entry_matches_is_kept_with_its_reason() {
+        let repo = TempRepo::new("gate-kept-ci");
+        repo.write("app/data/x.json", "1");
+        let files = Files::read(&repo.root).unwrap().ids().clone();
+        let setup = Setup {
+            tool: "t".into(),
+            rust_stable: "1".into(),
+            runner: "\"r\"".into(),
+            shards: 1,
+            pins: Pins::default(),
+        };
+        let inputs = Inputs::new(
+            &files,
+            Some(graph(&repo.root)),
+            ignoring(),
+            vec!["app/data/*".into()],
+            setup,
+        )
+        .unwrap();
+        let lane = inputs.rust("rust:app", "app").unwrap();
+        let ignore = ["app/data/*".to_string()];
+        let got = Reading {
+            inputs: &inputs,
+            lane: &lane,
+            pkgs: graph(&repo.root).packages(),
+            test: &ignoring(),
+            workflows: None,
+            built: None,
+            ignore: &ignore,
+        }
+        .forcing(&["app/data/x.json".to_string()].into());
+        assert_eq!(got.kept, [("app/data/x.json".to_string(), "a [ci] input")]);
     }
 
     #[test]

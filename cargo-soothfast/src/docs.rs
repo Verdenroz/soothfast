@@ -1135,6 +1135,7 @@ mod tests {
             target: Some("t".into()),
             baseline: Some("main".into()),
             pull_requests: None,
+            ignore: None,
             paths: Some(vec!["book".into()]),
             coverage: None,
             cpu: None,

@@ -7,7 +7,9 @@ use std::path::Path;
 
 use crate::benchexe;
 use crate::config::Config;
-use crate::gate::unchanged::{build_wide, calling_workflow, unused_workflow, workflow_closure};
+use crate::gate::unchanged::{
+    build_wide, calling_workflow, ignored, unused_workflow, used_workflow, workflow_closure,
+};
 use crate::glob;
 use crate::init::RustPlan;
 use crate::invoke::CommonArgs;
@@ -48,27 +50,62 @@ pub(super) fn leave_out(
     } else {
         Vec::new()
     };
-    let (left, kept): (Vec<String>, Vec<String>) = std::mem::take(&mut rust.packages)
-        .into_iter()
-        .partition(|p| {
-            own.contains(p)
-                && !coverage::names_package(p, &claims)
-                && !own_files_changed(
-                    p,
-                    graph.packages(),
-                    &test,
-                    &ci_inputs,
-                    workflows.as_ref(),
-                    benchexe::stored_inputs(&CommonArgs {
-                        pkg: Some(p.clone()),
-                        ..CommonArgs::default()
-                    })
-                    .as_ref(),
-                    touched,
-                )
+    let mut left = Vec::new();
+    let mut kept = Vec::new();
+    for p in std::mem::take(&mut rust.packages) {
+        let built = benchexe::stored_inputs(&CommonArgs {
+            pkg: Some(p.clone()),
+            ..CommonArgs::default()
         });
+        let touched = unignored(
+            touched,
+            &config.gate_ignore(&p)?,
+            &ci_inputs,
+            &test,
+            workflows.as_ref(),
+            built.as_ref(),
+        );
+        let leaves = own.contains(&p)
+            && !coverage::names_package(&p, &claims)
+            && !own_files_changed(
+                &p,
+                graph.packages(),
+                &test,
+                &ci_inputs,
+                workflows.as_ref(),
+                built.as_ref(),
+                &touched,
+            );
+        if leaves { &mut left } else { &mut kept }.push(p);
+    }
     rust.packages = kept;
     Ok(left)
+}
+
+/// The touched files `[gate] ignore` does not skip. A file the HEAD build
+/// read stays, as in the merge-base decision.
+fn unignored(
+    touched: &BTreeSet<String>,
+    ignore: &[String],
+    ci_inputs: &[String],
+    test: &TestConfig,
+    workflows: Option<&BTreeSet<String>>,
+    built: Option<&store::Inputs>,
+) -> BTreeSet<String> {
+    let exempt = |file: &str| {
+        declared(ci_inputs, file)
+            || test.inputs.iter().any(|g| glob::matches(g, file))
+            || used_workflow(file, workflows)
+    };
+    touched
+        .iter()
+        .filter(|file| !ignored(ignore, file, exempt(file)) || built.is_some_and(|b| b.reads(file)))
+        .cloned()
+        .collect()
+}
+
+fn declared(ci_inputs: &[String], file: &str) -> bool {
+    ci_inputs.iter().any(|g| glob::matches(g, file))
 }
 
 /// Whether a touched file is one of `package`'s own, or one that shapes every
@@ -85,7 +122,6 @@ fn own_files_changed(
     built: Option<&store::Inputs>,
     touched: &BTreeSet<String>,
 ) -> bool {
-    let declared = |file: &str| ci_inputs.iter().any(|g| glob::matches(g, file));
     let read =
         |file: &str| built.is_none_or(|b| configures_build(Path::new(file)) || b.reads(file));
     touched
@@ -93,7 +129,7 @@ fn own_files_changed(
         .filter(|file| !is_scratch(Path::new(file)))
         .any(|file| {
             build_wide(file)
-                || declared(file)
+                || declared(ci_inputs, file)
                 || (file.starts_with(".github/") && !unused_workflow(file, workflows))
                 || (matches!(reach(pkgs, test, file), Scope::Package(p) if p == package)
                     && read(file))
@@ -210,7 +246,12 @@ mod tests {
         assert!(changed(&["server/probes.toml"], &test, &[]));
     }
 
-    fn workspace(tag: &str, own: bool) -> (crate::test::fixture::TempRepo, Config) {
+    fn workspace(
+        tag: &str,
+        own: bool,
+        gate: &str,
+        server_gate: &str,
+    ) -> (crate::test::fixture::TempRepo, Config) {
         let repo = crate::test::fixture::TempRepo::new(tag);
         repo.write(
             "Cargo.toml",
@@ -233,14 +274,24 @@ mod tests {
         let mode = if own { "own" } else { "closure" };
         repo.write(
             "soothfast.toml",
-            &format!("[package.server.gate]\npull_requests = \"{mode}\"\n"),
+            &format!("{gate}\n[package.server.gate]\npull_requests = \"{mode}\"\n{server_gate}"),
         );
         let config = Config::load(&repo.root).unwrap();
         (repo, config)
     }
 
     fn left_out(tag: &str, own: bool, docs: bool, touched: &[&str]) -> (Vec<String>, Vec<String>) {
-        let (repo, config) = workspace(tag, own);
+        left_out_with(tag, own, ("", ""), docs, touched)
+    }
+
+    fn left_out_with(
+        tag: &str,
+        own: bool,
+        (gate, server_gate): (&str, &str),
+        docs: bool,
+        touched: &[&str],
+    ) -> (Vec<String>, Vec<String>) {
+        let (repo, config) = workspace(tag, own, gate, server_gate);
         let mut rust = RustPlan {
             packages: vec!["lib".into(), "server".into()],
             docs_packages: Vec::new(),
@@ -296,6 +347,106 @@ mod tests {
         assert_eq!(
             left_out("plan-own-claim-off", true, false, &["lib/src/lib.rs"]).0,
             ["server"]
+        );
+    }
+
+    fn ignoring(tag: &str, ignore: (&str, &str), touched: &[&str]) -> bool {
+        left_out_with(
+            &format!("plan-own-ignore-{tag}"),
+            true,
+            ignore,
+            false,
+            touched,
+        )
+        .0
+        .contains(&"server".to_string())
+    }
+
+    #[test]
+    fn an_ignored_own_file_does_not_keep_the_package() {
+        let global = ("[gate]\nignore = [\"server/data/**\"]\n", "");
+        assert!(!ignoring("t1", ("", ""), &["server/data/a.json"]));
+        assert!(ignoring("t2", global, &["server/data/a.json"]));
+        assert!(!ignoring(
+            "t3",
+            global,
+            &["server/data/a.json", "server/src/lib.rs"]
+        ));
+    }
+
+    #[test]
+    fn a_package_ignore_list_applies_only_to_that_package() {
+        let own = ("", "ignore = [\"server/data/**\"]\n");
+        let other = ("\n[package.lib.gate]\nignore = [\"server/data/**\"]\n", "");
+        assert!(ignoring("t4", own, &["server/data/a.json"]));
+        assert!(!ignoring("t5", other, &["server/data/a.json"]));
+    }
+
+    #[test]
+    fn an_ignore_entry_cannot_hide_a_build_wide_file() {
+        let global = ("[gate]\nignore = [\"Cargo.*\"]\n", "");
+        assert!(!ignoring("t6", global, &["Cargo.lock"]));
+    }
+
+    #[test]
+    fn a_file_the_build_read_is_not_skipped_by_ignore() {
+        let touched: BTreeSet<String> = ["server/a.rs", "server/b.rs"].map(String::from).into();
+        let ignore = vec!["server/**".to_string()];
+        let built = store::testing::inputs(&["server/a.rs"]);
+        let kept = unignored(
+            &touched,
+            &ignore,
+            &[],
+            &TestConfig::default(),
+            None,
+            Some(&built),
+        );
+        assert_eq!(kept.into_iter().collect::<Vec<_>>(), ["server/a.rs"]);
+        assert!(unignored(&touched, &ignore, &[], &TestConfig::default(), None, None).is_empty());
+    }
+
+    #[test]
+    fn a_declared_input_is_not_skipped_by_ignore() {
+        let touched: BTreeSet<String> = ["server/a.rs"].map(String::from).into();
+        let kept = unignored(
+            &touched,
+            &["server/**".into()],
+            &["server/a.*".into()],
+            &TestConfig::default(),
+            None,
+            None,
+        );
+        assert_eq!(kept, touched);
+    }
+
+    #[test]
+    fn a_test_input_is_not_skipped_by_ignore() {
+        let touched: BTreeSet<String> = ["server/a.rs"].map(String::from).into();
+        let test = TestConfig {
+            inputs: vec!["server/a.*".into()],
+            ..TestConfig::default()
+        };
+        let kept = unignored(&touched, &["server/**".into()], &[], &test, None, None);
+        assert_eq!(kept, touched);
+    }
+
+    #[test]
+    fn a_used_workflow_is_not_skipped_by_ignore() {
+        let touched: BTreeSet<String> = [".github/workflows/ci.yml", ".github/workflows/x.yml"]
+            .map(String::from)
+            .into();
+        let used: BTreeSet<String> = [".github/workflows/ci.yml".to_string()].into();
+        let kept = unignored(
+            &touched,
+            &[".github/**".into()],
+            &[],
+            &TestConfig::default(),
+            Some(&used),
+            None,
+        );
+        assert_eq!(
+            kept.into_iter().collect::<Vec<_>>(),
+            [".github/workflows/ci.yml"]
         );
     }
 }
