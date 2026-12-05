@@ -12,6 +12,7 @@
 
 ### ✨ Features
 
+- Place job classes on named self-hosted pools (#614)
 - Use a local dir for compile caches (#613)
 
 
