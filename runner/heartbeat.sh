@@ -51,6 +51,10 @@ heartbeat_repo() {
       done | jq -sc 'add | unique'
     ) || exit 1
     if [ "$labels" = '[]' ]; then
+      if [ "$(cut -d. -f1 /proc/uptime)" -lt "$START_GRACE" ]; then
+        echo "heartbeat: no runner of this host is online for $repo yet; the host booted less than ${START_GRACE}s ago, so nothing is published"
+        exit 0
+      fi
       echo "no runner of this host is online for $repo" >&2
       exit 1
     fi
@@ -58,6 +62,9 @@ heartbeat_repo() {
     echo "heartbeat: $repo $variable $labels"
   )
 }
+
+START_GRACE=${SOOTHFAST_RUNNER_HEARTBEAT_START_GRACE:-300}
+[[ $START_GRACE =~ ^[0-9]{1,9}$ ]] || { echo "SOOTHFAST_RUNNER_HEARTBEAT_START_GRACE must be seconds, got $START_GRACE" >&2; exit 1; }
 
 mode=publish
 if [ "${1:-}" = stop ]; then

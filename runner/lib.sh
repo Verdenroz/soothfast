@@ -83,6 +83,7 @@ load_pool() {
   NAME_PREFIX=${SOOTHFAST_RUNNER_NAME_PREFIX:-sf-$(hostname -s)}
   API_URL=${SOOTHFAST_RUNNER_API_URL:-https://api.github.com}
   API_TIMEOUT=${SOOTHFAST_RUNNER_API_TIMEOUT:-30}
+  TIDY=${SOOTHFAST_RUNNER_TIDY:-1}
   PROXY_LOG=${SOOTHFAST_RUNNER_PROXY_LOG:-0}
   PROXY_LOG_MAX_SIZE=${SOOTHFAST_RUNNER_PROXY_LOG_MAX_SIZE:-20m}
   DIAG_DIR=${SOOTHFAST_RUNNER_DIAG_DIR:-}
@@ -114,6 +115,7 @@ load_pool() {
 # check_keep: fail when a setting of the proxy log, the kept diagnostics or the held volumes is malformed.
 check_keep() {
   local setting value
+  [[ $TIDY =~ ^[01]$ ]] || { echo "SOOTHFAST_RUNNER_TIDY must be 0 or 1, got $TIDY" >&2; return 1; }
   [[ $PROXY_LOG =~ ^[01]$ ]] || { echo "SOOTHFAST_RUNNER_PROXY_LOG must be 0 or 1, got $PROXY_LOG" >&2; return 1; }
   case $HOLD in
     never | failed | always) ;;

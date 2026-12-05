@@ -139,12 +139,11 @@ enable() {
   local label probe overlay_volume=$2-probe helper_owner=$2
   setup "$1" || return 2
   [ -n "$REPO" ] || { log "off: no repository set"; return 1; }
-  if podman volume exists "$PR_CACHE_VOLUME"; then
-    label=$(podman volume inspect --format '{{index .Labels "soothfast-runner.prcache"}}' "$PR_CACHE_VOLUME") || { log "off: cannot inspect $PR_CACHE_VOLUME"; return 1; }
-    [ "$label" = 1 ] || { log "off: volume $PR_CACHE_VOLUME exists and was not created for the cache"; return 1; }
-  else
-    podman volume create --label soothfast-runner.prcache=1 "$PR_CACHE_VOLUME" >/dev/null || { log "off: cannot create $PR_CACHE_VOLUME"; return 1; }
-  fi
+  # Slots start together, and the loser of the create race finds the volume the winner made.
+  podman volume exists "$PR_CACHE_VOLUME" || podman volume create --label soothfast-runner.prcache=1 "$PR_CACHE_VOLUME" >/dev/null 2>&1 ||
+    podman volume exists "$PR_CACHE_VOLUME" || { log "off: cannot create $PR_CACHE_VOLUME"; return 1; }
+  label=$(podman volume inspect --format '{{index .Labels "soothfast-runner.prcache"}}' "$PR_CACHE_VOLUME") || { log "off: cannot inspect $PR_CACHE_VOLUME"; return 1; }
+  [ "$label" = 1 ] || { log "off: volume $PR_CACHE_VOLUME exists and was not created for the cache"; return 1; }
   podman volume create --label soothfast-runner=1 --label "soothfast-runner.container=$2" "$overlay_volume" >/dev/null || { log "off: cannot create a probe volume"; return 1; }
   probe=$(helper rw rw probe 2>/dev/null) || probe=
   podman volume rm "$overlay_volume" >/dev/null 2>&1 || true

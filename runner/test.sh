@@ -64,6 +64,7 @@ if [ -n "${API_DIR:-}" ]; then
   path=${lower#*/repos/o/a}
   path=${path%%\?*}
   echo "$path" >>"$API_DIR/requests"
+  grep -oE -- '-X [A-Z]+' <<<"$*" | sed "s|^-X ||; s|$| $path|" >>"$API_DIR/calls"
   file=$API_DIR/$(tr / _ <<<"${path:-/}")
   if [ -f "$file.err" ]; then echo '{"message":"Server Error"}'; exit 22; fi
   [ -f "$file" ] || { echo '{"message":"Not Found"}'; exit 22; }
@@ -102,7 +103,8 @@ case $1 in
           [ "$1" != --label ] || labels+=("$2")
           shift
         done
-        mkdir -p "$PV/v/$1"
+        [ -z "${CREATE_DELAY:-}" ] || sleep "$CREATE_DELAY"
+        mkdir "$PV/v/$1" 2>/dev/null || { echo "Error: volume with name $1 already exists. Please use a different name" >&2; exit 125; }
         printf '%s\n' "${labels[@]}" >"$PV/l/$1"
         ;;
       inspect)
@@ -200,9 +202,16 @@ failing_repository_is_named() {
 
 empty_repository_is_named() {
   local out
-  out=$(EMPTY_B=1 heartbeat 2>&1) && return 1
+  out=$(SOOTHFAST_RUNNER_HEARTBEAT_START_GRACE=0 EMPTY_B=1 heartbeat 2>&1) && return 1
   grep -q 'failed for: o/b' <<<"$out" &&
     grep -q '^o/a ' "$work/log"
+}
+
+no_runner_yet_at_startup_is_not_a_failure() {
+  local out
+  out=$(SOOTHFAST_RUNNER_HEARTBEAT_START_GRACE=999999999 EMPTY_B=1 heartbeat 2>&1) || return 1
+  grep -q 'no runner of this host is online for o/b yet' <<<"$out" && grep -q '^o/a ' "$work/log" && ! grep -q '^o/b ' "$work/log" &&
+    ! SOOTHFAST_RUNNER_HEARTBEAT_START_GRACE=999999999 FAIL_B=1 heartbeat >/dev/null 2>&1
 }
 
 stop_writes_every_repository() {
@@ -288,6 +297,7 @@ check "api sends the token header and a body piped on stdin" api_sends_header_an
 check "heartbeat publishes each repository's own label sets" publishes_each_repository
 check "a failing repository does not stop the others and is named" failing_repository_is_named
 check "a repository with no runner online is named and the others still publish" empty_repository_is_named
+check "no online runner right after boot exits 0 and an API error still fails" no_runner_yet_at_startup_is_not_a_failure
 check "stop writes the stop value to every repository" stop_writes_every_repository
 check "a missing variable is created without an error line" creates_a_missing_variable_quietly
 check "the cache volume defaults to one per repository" cache_defaults_per_repository
@@ -1498,7 +1508,7 @@ diag_mount_is_a_volume_only_when_kept() {
 proxy_conf_replaces_only_the_access_log_line() {
   fresh_pc
   local conf
-  conf=$(bash -c "source $dir/lib.sh; export SOOTHFAST_RUNNER_STATE_DIR=$work/pc/state; load_pool default; PROXY_LOG=0; proxy_conf")
+  conf=$(SOOTHFAST_RUNNER_CONFIG_DIR=$work/pcfg bash -c "source $dir/lib.sh; export SOOTHFAST_RUNNER_STATE_DIR=$work/pc/state; load_pool default; PROXY_LOG=0; proxy_conf")
   [ "$conf" = "$dir/proxy/squid.conf" ] || return 1
   conf=$(bash -c "source $dir/lib.sh; export SOOTHFAST_RUNNER_STATE_DIR=$work/pc/state; load_pool default; PROXY_LOG=1; PROXY=tproxy; proxy_conf")
   [ "$conf" = "$work/pc/state/proxy/tproxy.conf" ] &&
@@ -1512,8 +1522,8 @@ proxy_conf_replaces_only_the_access_log_line() {
 proxy_is_created_with_a_bounded_log_only_when_asked() {
   fresh_pc
   local off on
-  off=$(PATH=$work/bin:$PATH PV=$work/pc/pv XDG_RUNTIME_DIR=$work/pc bash -c "source $dir/lib.sh; export SOOTHFAST_RUNNER_STATE_DIR=$work/pc/state; load_pool default; PROXY=tproxy; ensure_proxy; grep 'run -d' \$PV/log")
-  on=$(PATH=$work/bin:$PATH PV=$work/pc/pv XDG_RUNTIME_DIR=$work/pc SOOTHFAST_RUNNER_PROXY_LOG=1 SOOTHFAST_RUNNER_PROXY_LOG_MAX_SIZE=5m bash -c "source $dir/lib.sh; export SOOTHFAST_RUNNER_STATE_DIR=$work/pc/state; load_pool default; PROXY=tproxy; ensure_proxy; grep 'run -d' \$PV/log | tail -n 1")
+  off=$(SOOTHFAST_RUNNER_CONFIG_DIR=$work/pcfg PATH=$work/bin:$PATH PV=$work/pc/pv XDG_RUNTIME_DIR=$work/pc bash -c "source $dir/lib.sh; export SOOTHFAST_RUNNER_STATE_DIR=$work/pc/state; load_pool default; PROXY=tproxy; ensure_proxy; grep 'run -d' \$PV/log")
+  on=$(SOOTHFAST_RUNNER_CONFIG_DIR=$work/pcfg PATH=$work/bin:$PATH PV=$work/pc/pv XDG_RUNTIME_DIR=$work/pc SOOTHFAST_RUNNER_PROXY_LOG=1 SOOTHFAST_RUNNER_PROXY_LOG_MAX_SIZE=5m bash -c "source $dir/lib.sh; export SOOTHFAST_RUNNER_STATE_DIR=$work/pc/state; load_pool default; PROXY=tproxy; ensure_proxy; grep 'run -d' \$PV/log | tail -n 1")
   ! grep -q -e '--log' <<<"$off" && grep -q -e '--log-driver k8s-file --log-opt max-size=5m' <<<"$on" && grep -q 'proxy/tproxy.conf:/etc/squid/squid.conf:ro' <<<"$on" &&
     grep -q "$dir/proxy/squid.conf:/etc/squid/squid.conf:ro" <<<"$off"
 }
@@ -1627,10 +1637,9 @@ held_set_is_recorded_and_a_failed_rename_falls_back_to_removal() {
 
 proxy_conf_is_safe_under_concurrent_slots() {
   fresh_pc
-  export SOOTHFAST_RUNNER_CONFIG_DIR=$work/pcfg
   local i out
   for i in $(seq 40); do
-    ( SOOTHFAST_RUNNER_STATE_DIR=$work/pc/state bash -c "source $dir/lib.sh; load_pool default; PROXY_LOG=1; PROXY=tproxy; proxy_conf" >"$work/conf.$i" 2>&1 ) &
+    ( SOOTHFAST_RUNNER_CONFIG_DIR=$work/pcfg SOOTHFAST_RUNNER_STATE_DIR=$work/pc/state bash -c "source $dir/lib.sh; load_pool default; PROXY_LOG=1; PROXY=tproxy; proxy_conf" >"$work/conf.$i" 2>&1 ) &
   done
   wait
   for i in $(seq 40); do
@@ -1701,9 +1710,8 @@ diag_helper_copies_hard_links_sparse_and_odd_files_safely() {
 launch_arguments_with_the_settings_off_match_the_recorded_ones() {
   local mode got want
   mkdir -p "$work/emptycfg"
-  export SOOTHFAST_RUNNER_CONFIG_DIR=$work/emptycfg
   for mode in pr trusted; do
-    got=$(bash -c "source $dir/lib.sh; load_pool default; VOLUME_PREFIX=sf-x; PR_CACHE_ACTIVE=; sandbox_args $mode 1")
+    got=$(SOOTHFAST_RUNNER_CONFIG_DIR=$work/emptycfg bash -c "source $dir/lib.sh; load_pool default; VOLUME_PREFIX=sf-x; PR_CACHE_ACTIVE=; sandbox_args $mode 1")
     want=$(recorded_launch_arguments)
     [ "$mode" = pr ] || want=$(sed -e 's|^soothfast-cache:/cache:ro$|soothfast-cache:/cache:rw|' -e 's|^RUNNER_POOL=pr$|RUNNER_POOL=trusted|' <<<"$want")
     [ "$got" = "$want" ] || { diff <(echo "$want") <(echo "$got") >&2; return 1; }
@@ -1771,6 +1779,119 @@ check "logs.sh prints a read-only, no-network inspect command for a held volume"
 check "the diagnostics helper stops listing at ten times the file cap" diag_helper_bounds_its_listing
 check "the diagnostics helper handles hard links, sparse, oversized, unreadable and odd names" diag_helper_copies_hard_links_sparse_and_odd_files_safely
 check "launch arguments with the settings off equal the recorded ones" launch_arguments_with_the_settings_off_match_the_recorded_ones
+
+concurrent_launches_share_one_cache_volume() {
+  fresh_pc
+  local i
+  for i in 1 2 3 4 5 6; do
+    ( CREATE_DELAY=0.3 pc enable default "c$i" >"$work/en.$i" 2>&1; echo $? >"$work/en.$i.rc" ) &
+  done
+  wait
+  for i in 1 2 3 4 5 6; do
+    [ "$(cat "$work/en.$i.rc")" = 0 ] || { cat "$work/en.$i" >&2; return 1; }
+  done
+  [ "$(PATH=$work/bin:$PATH PV=$work/pc/pv podman volume ls -q --filter label=soothfast-runner.prcache=1 | wc -l)" = 1 ]
+}
+
+concurrent_launch_does_not_fail_on_the_cache_volume() {
+  fresh_pc
+  echo '{"encoded_jit_config":"abc","runner":{"id":4242}}' >"$work/pc/api/_actions_runners_generate-jitconfig"
+  local i
+  for i in 1 2 3 4; do
+    ( CREATE_DELAY=0.2 launch "$i" trusted >"$work/ln.$i" 2>&1; echo $? >"$work/ln.$i.rc" ) &
+  done
+  wait
+  for i in 1 2 3 4; do
+    [ "$(cat "$work/ln.$i.rc")" = 0 ] || { cat "$work/ln.$i" >&2; return 1; }
+  done
+}
+
+stale_runners() {
+  cat <<'JSON'
+{"runners":[
+{"id":101,"name":"sf-h-default-pr-1-a1b2c3","status":"offline","busy":false},
+{"id":102,"name":"sf-h-default-pr-1-d4e5f6","status":"offline","busy":true},
+{"id":103,"name":"sf-h-default-pr-1-0a0a0a","status":"online","busy":false},
+{"id":104,"name":"sf-h-default-pr-2-a1b2c3","status":"offline","busy":false},
+{"id":105,"name":"sf-h-other-pr-1-a1b2c3","status":"offline","busy":false},
+{"id":106,"name":"sf-h-default-pr-1-zzzzzz","status":"offline","busy":false},
+{"id":107,"name":"sf-h-default-big-pr-1-a1b2c3","status":"offline","busy":false},
+{"id":108,"name":"someone-else","status":"offline","busy":false}
+]}
+JSON
+}
+
+tidy() {
+  PATH=$work/bin:$PATH PV=$work/pc/pv API_DIR=$work/pc/api SOOTHFAST_RUNNER_CONFIG_DIR=$work/pcfg SOOTHFAST_RUNNER_STATE_DIR=$work/pc/state "$dir/tidy.sh" "$@"
+}
+
+tidy_setup() {
+  fresh_pc "${1:-}"
+  stale_runners >"$work/pc/api/_actions_runners"
+  : >"$work/pc/api/_actions_runners_101" && : >"$work/pc/api/_actions_runners_104"
+}
+
+tidy_removes_only_this_slots_offline_idle_runners() {
+  tidy_setup
+  tidy default pr 1 >/dev/null 2>&1 || return 1
+  [ "$(grep -c '^DELETE ' "$work/pc/api/calls")" = 1 ] && grep -qx 'DELETE /actions/runners/101' "$work/pc/api/calls"
+}
+
+tidy_for_a_pool_covers_its_slots_only() {
+  tidy_setup
+  tidy default >/dev/null 2>&1 || return 1
+  [ "$(grep '^DELETE ' "$work/pc/api/calls" | sort | tr '\n' ' ')" = 'DELETE /actions/runners/101 DELETE /actions/runners/104 ' ]
+}
+
+tidy_can_be_turned_off_and_survives_a_failed_delete() {
+  tidy_setup 'SOOTHFAST_RUNNER_TIDY=0
+'
+  tidy default >/dev/null 2>&1 || return 1
+  ! grep -q '^DELETE ' "$work/pc/api/calls" 2>/dev/null || return 1
+  tidy_setup
+  : >"$work/pc/api/_actions_runners_101.err"
+  tidy default >"$work/out" 2>&1 || return 1
+  grep -qx 'DELETE /actions/runners/104' "$work/pc/api/calls" && grep -q 'could not remove runner 101' "$work/out"
+}
+
+tidy_listing_failure_is_reported() {
+  tidy_setup
+  rm "$work/pc/api/_actions_runners"
+  ! tidy default pr 1 >/dev/null 2>"$work/err" && grep -q 'cannot list' "$work/err"
+}
+
+launch_tidies_its_slot_and_a_failure_never_blocks_it() {
+  tidy_setup
+  echo '{"encoded_jit_config":"abc","runner":{"id":4242}}' >"$work/pc/api/_actions_runners_generate-jitconfig"
+  : >"$work/pc/api/_actions_runners_101.err"
+  launch 1 pr >/dev/null 2>&1 || return 1
+  grep -qx 'DELETE /actions/runners/101' "$work/pc/api/calls" && grep -qx 'POST /actions/runners/generate-jitconfig' "$work/pc/api/calls"
+}
+
+launch_without_tidy_makes_no_delete_call() {
+  tidy_setup 'SOOTHFAST_RUNNER_TIDY=0
+'
+  echo '{"encoded_jit_config":"abc","runner":{"id":4242}}' >"$work/pc/api/_actions_runners_generate-jitconfig"
+  launch 1 pr >/dev/null 2>&1 || return 1
+  ! grep -q '^DELETE ' "$work/pc/api/calls"
+}
+
+job_container_output_is_not_also_sent_to_the_journal_driver() {
+  fresh_pc
+  echo '{"encoded_jit_config":"abc","runner":{"id":4242}}' >"$work/pc/api/_actions_runners_generate-jitconfig"
+  launch 1 trusted >/dev/null 2>&1 || return 1
+  [ "$(grep -c '^run --name sf-h-default-trusted-1 --log-driver none ' "$work/pc/pv/log")" = 1 ]
+}
+
+check "slots starting together all get the pull request cache" concurrent_launches_share_one_cache_volume
+check "launches starting together all survive creating the shared volumes" concurrent_launch_does_not_fail_on_the_cache_volume
+check "tidy deletes only this slot's offline, idle runners" tidy_removes_only_this_slots_offline_idle_runners
+check "tidy for a pool covers its slots and not another pool's" tidy_for_a_pool_covers_its_slots_only
+check "tidy can be turned off and carries on past a failed delete" tidy_can_be_turned_off_and_survives_a_failed_delete
+check "tidy fails when the runner list cannot be read" tidy_listing_failure_is_reported
+check "a launch tidies its slot and a failure does not block it" launch_tidies_its_slot_and_a_failure_never_blocks_it
+check "a launch with tidy off deletes nothing" launch_without_tidy_makes_no_delete_call
+check "the job container does not also log through the journal driver" job_container_output_is_not_also_sent_to_the_journal_driver
 
 guard_finish || failed=1
 exit "$failed"

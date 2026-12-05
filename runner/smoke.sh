@@ -63,6 +63,7 @@ smoke_names() {
   PROXY=$smoke_proxy
   PROXY_URL=http://$PROXY:3128
   PROXY_CONF=$shipped_conf
+  PROXY_LOG=0
   CACHE_VOLUME=$smoke_cache
 }
 
