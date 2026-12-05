@@ -24,6 +24,7 @@
 
 ### 🐛 Fixes
 
+- runner: Run the shared proxy outside any runner unit and check that it answers (#638)
 - runner: Shared volume race, stale runner cleanup, duplicate journal lines, start-up heartbeat (#636)
 - Bound a wall-time measurement past its pilot (#632)
 - Resolve a stop marker beside empty sections (#631)
