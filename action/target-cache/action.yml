@@ -38,7 +38,7 @@ runs:
       if: env.SOOTHFAST_LOCAL_CACHE != ''
       shell: bash
       run: |
-        "$GITHUB_ACTION_PATH/../local-cache.sh" restore target-bench target/release
+        "$GITHUB_ACTION_PATH/../local-cache.sh" restore "${{ steps.key.outputs.prefix }}" target/release
     # BASE is the commit the restored target was built at, which is not the
     # pull request's merge-base: the entry is the newest one by prefix.
     - name: Restore source mtimes

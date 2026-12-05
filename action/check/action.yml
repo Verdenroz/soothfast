@@ -49,7 +49,8 @@ runs:
         LOCAL_CACHE: ${{ github.action_path }}/../local-cache.sh
         SLUG: ${{ inputs.slug }}
       run: |
-        "$LOCAL_CACHE" restore "target-check-$SLUG" target
+        name=target-check-$SLUG-$(rustc -vV | sed -n 's/^commit-hash: //p')
+        "$LOCAL_CACHE" restore "$name" target
         "$LOCAL_CACHE" restore registry ~/.cargo/registry
     - if: env.SOOTHFAST_LOCAL_CACHE == ''
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -102,7 +103,8 @@ runs:
         LOCAL_CACHE: ${{ github.action_path }}/../local-cache.sh
         SLUG: ${{ inputs.slug }}
       run: |
-        "$LOCAL_CACHE" save "target-check-$SLUG" target
+        name=target-check-$SLUG-$(rustc -vV | sed -n 's/^commit-hash: //p')
+        "$LOCAL_CACHE" save "$name" target
         "$LOCAL_CACHE" save registry ~/.cargo/registry
     # Both lanes are store hits after the check, so this only copies what
     # the site's routes pages and the regeneration read.

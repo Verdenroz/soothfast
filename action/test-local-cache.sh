@@ -57,3 +57,11 @@ for _ in 1 2 3 4; do "$cache" save t "$work/src" >/dev/null & done
 wait
 expect "concurrent saves leave a valid current" "$(cat "$store/current/sub/b")" two
 expect "concurrent saves leave two generations" "$(generations)" 2
+
+mkdir -p "$work/big"
+for i in $(seq 200); do head -c 100000 /dev/zero >"$work/big/$i"; done
+"$cache" save t "$work/big" >/dev/null
+"$cache" restore t "$work/restored" >/dev/null &
+for _ in 1 2; do "$cache" save t "$work/src" >/dev/null & done
+wait
+expect "a restore racing two saves is complete" "$(find "$work/restored" -type f | wc -l)" 200

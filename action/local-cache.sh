@@ -12,6 +12,10 @@ restore)
     echo "no local cache $2 to restore"
     exit 0
   fi
+  if [ -e "$root/lock" ]; then
+    exec 9<"$root/lock"
+    flock -s 9
+  fi
   mkdir -p "$3"
   cp -a --reflink=auto "$root/current/." "$3"
   echo "restored local cache $2"

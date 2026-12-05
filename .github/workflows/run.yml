@@ -358,7 +358,7 @@ jobs:
       - name: Save the bench target and cargo registry to the local cache
         if: steps.rebuilt.outputs.rebuilt == 'true' && env.SOOTHFAST_LOCAL_CACHE != ''
         run: |
-          .soothfast-action/action/local-cache.sh save target-bench target/release
+          .soothfast-action/action/local-cache.sh save "${{ steps.target-cache.outputs.prefix }}" target/release
           .soothfast-action/action/local-cache.sh save registry ~/.cargo/registry
       # After a failed build too: the gate then compiles for itself and reports the error.
       - name: Gate
