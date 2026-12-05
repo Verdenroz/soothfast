@@ -661,6 +661,32 @@ fails naming the tool:</p>
 </ul>
 <p><code>step-security/harden-runner</code> is the first step of every job; it targets
 hosted runners and its network audit may not apply on yours.</p>
+<h3 id="local-compile-cache">Local compile cache<a class="anchor" href="#local-compile-cache" aria-label="Link to this section">#</a></h3>
+<p>A runner that mounts a persistent directory can serve the large compile
+caches from it instead of <code>actions/cache</code>, which is slow and capped at 10 GB.
+Set <code>SOOTHFAST_LOCAL_CACHE</code> in the runner's environment to the absolute path
+of the mount. When it is unset or empty every job uses <code>actions/cache</code> as on
+a hosted runner.</p>
+<p>Three caches use it, under <code>&lt;dir&gt;/&lt;owner&gt;/&lt;repo&gt;/&lt;name&gt;</code>:</p>
+<ul>
+<li>The cargo registry, named <code>registry</code>.</li>
+<li>The bench target, named <code>soothfast-target-bench-&lt;os&gt;-&lt;arch&gt;-&lt;rustc commit&gt;</code>.</li>
+<li>The check job's target, named <code>target-check-&lt;slug&gt;-&lt;rustc commit&gt;</code>.</li>
+</ul>
+<p>The small stores (measured runs, bench executables, lanes, rustdoc JSON and
+test passes) stay on <code>actions/cache</code>, so hosted and self-hosted runs share
+measurements.</p>
+<p>Each name holds generation directories and a <code>current</code> symlink to the newest.
+A save copies into a new generation, swaps <code>current</code> under a lock, and keeps
+the newest <code>SOOTHFAST_LOCAL_CACHE_KEEP</code> generations (default 2, at least 1; a
+value that is not a positive integer is ignored with a notice). A restore
+holds a shared lock while it copies, so a concurrent save cannot delete the
+generation it reads.</p>
+<p>A read-only mount restores without saving, which is how to keep pull request
+jobs from writing. Both targets save only on a push to the default branch, and the bench target
+only when a build recompiled something.
+Nothing deletes the names an older toolchain left behind, so clear them from
+the host.</p>
 <h2 id="one-build">One build<a class="anchor" href="#one-build" aria-label="Link to this section">#</a></h2>
 <p>Every job that gates, checks docs or runs <code>spec</code> commands used to compile for
 itself on a cold runner, and many of them compiled the same crates in
@@ -1543,6 +1569,8 @@ installs the release matching your <code>Cargo.lock</code>.</p>
     <li><a class="toc-l2" href="#bringing-your-own-token">Bringing your own token</a></li>
   
     <li><a class="toc-l2" href="#self-hosted-runners">Self-hosted runners</a></li>
+  
+    <li><a class="toc-l3" href="#local-compile-cache">Local compile cache</a></li>
   
     <li><a class="toc-l2" href="#one-build">One build</a></li>
   
