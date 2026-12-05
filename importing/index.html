@@ -343,8 +343,87 @@ to read <code>soothfast.toml</code>, then runs a test job, a gate for the cargo
 workspace, one gate job per other project and a docs check when tracked
 markdown carries <code>&lt;!-- soothfast:</code> markers. The plan job runs on the labels
 the caller passes as <code>runs_on</code> (written when <code>[runner]</code> sets them); every
-other job runs on the labels <code>[runner]</code> names. <code>init --check</code> compares the whole set,
+other job runs on the labels <code>[runner]</code> names, except the pooled classes below. <code>init --check</code> compares the whole set,
 so a flagless check after a flagged init is clean.</p>
+<p><code>[runner]</code> can also send job classes to named self-hosted pools, each with its
+own labels, so classes can go to pools of different sizes. Every table and key:</p>
+<div class="tablewrap"><table>
+<thead><tr><th>Table</th><th>Key</th><th>Type</th><th>Default</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>[runner]</code></td><td><code>labels</code></td><td>non-empty list of strings</td><td><code>[&quot;ubuntu-latest&quot;]</code></td><td>Runner labels of the light jobs, and of every class with no pool or whose pool is unavailable.</td></tr>
+<tr><td><code>[runner]</code></td><td><code>image</code></td><td>string pinned by digest</td><td>unset</td><td>The container a pooled class runs in when it falls back to <code>labels</code>; the default for every pool. It must be one reference without whitespace that ends in <code>@sha256:</code> and exactly 64 lowercase hex digits, and init rejects it otherwise.</td></tr>
+<tr><td><code>[runner]</code></td><td><code>events</code></td><td>list of <code>pull_request</code>, <code>push</code>, <code>workflow_dispatch</code>, <code>merge_group</code></td><td><code>[&quot;pull_request&quot;, &quot;push&quot;]</code></td><td>The events that use a pool; any other event runs on <code>labels</code>. The default for every pool.</td></tr>
+<tr><td><code>[runner]</code></td><td><code>heartbeat_ttl</code></td><td>integer seconds, 60 to 3600</td><td><code>180</code></td><td>How old a heartbeat may be before the class falls back. The default for every pool.</td></tr>
+<tr><td><code>[runner.pools.NAME]</code></td><td><code>labels</code></td><td>non-empty list of strings</td><td>required</td><td>The pool's runner labels. <code>NAME</code> is lowercase letters, digits and <code>-</code>.</td></tr>
+<tr><td><code>[runner.pools.NAME]</code></td><td><code>trusted</code></td><td>non-empty list of strings</td><td><code>labels</code></td><td>The labels for a push to the default branch only, so that run can use a more trusted pool.</td></tr>
+<tr><td><code>[runner.pools.NAME]</code></td><td><code>image</code>, <code>events</code>, <code>heartbeat_ttl</code></td><td>as in <code>[runner]</code></td><td>the <code>[runner]</code> value</td><td>Overrides for this pool.</td></tr>
+<tr><td><code>[runner.jobs]</code></td><td><code>bench</code>, <code>test</code>, <code>check</code>, <code>docs</code>, <code>site</code></td><td>pool name</td><td>unset</td><td>The pool a class runs on. A class left out runs on <code>labels</code>. <code>bench</code> is the bench build and the gate shards, which move together; <code>check</code> is the check matrix and <code>docs</code> the docs check.</td></tr>
+</tbody>
+</table></div>
+<p>A class naming an undefined pool, an unknown class, a pool without <code>labels</code>,
+a bad pool name, a pool no class uses, an unknown <code>[runner.*]</code> table, a
+repeated table or key, and a bad value are config errors. The reader takes
+the plain forms only: write the pools and jobs as <code>[runner.pools.NAME]</code> and
+<code>[runner.jobs]</code> tables, not as dotted keys or inline tables, and write the
+class names unquoted. The <code>schedule</code> event is not selectable because none of
+the placed jobs run on it. One pool:</p>
+<figure class="code"><figcaption class="code-bar"><span class="code-lang">toml</span><button class="code-copy" type="button" data-copy>Copy</button></figcaption><pre><code><span class="tok-kw">[runner.pools.big]</span>
+<span class="tok-ty">labels </span>=<span class="tok-str"> [&quot;self-hosted&quot;, &quot;big&quot;]</span>
+
+<span class="tok-kw">[runner.jobs]</span>
+<span class="tok-ty">bench </span>=<span class="tok-str"> &quot;big&quot;</span>
+<span class="tok-ty">test </span>=<span class="tok-str"> &quot;big&quot;</span></code></pre></figure>
+<p>Two pools of different sizes, with a default image and a longer heartbeat for
+the small one:</p>
+<figure class="code"><figcaption class="code-bar"><span class="code-lang">toml</span><button class="code-copy" type="button" data-copy>Copy</button></figcaption><pre><code><span class="tok-kw">[runner]</span>
+<span class="tok-ty">image </span>=<span class="tok-str"> &quot;ghcr.io/o/runner@sha256:&lt;64 hex digits&gt;&quot;</span>
+
+<span class="tok-kw">[runner.pools.big]</span>
+<span class="tok-ty">labels </span>=<span class="tok-str"> [&quot;self-hosted&quot;, &quot;big&quot;]</span>
+<span class="tok-ty">trusted </span>=<span class="tok-str"> [&quot;self-hosted&quot;, &quot;big-trusted&quot;]</span>
+
+<span class="tok-kw">[runner.pools.small]</span>
+<span class="tok-ty">labels </span>=<span class="tok-str"> [&quot;self-hosted&quot;, &quot;small&quot;]</span>
+<span class="tok-ty">heartbeat_ttl </span>=<span class="tok-num"> 300</span>
+
+<span class="tok-kw">[runner.jobs]</span>
+<span class="tok-ty">bench </span>=<span class="tok-str"> &quot;big&quot;</span>
+<span class="tok-ty">test </span>=<span class="tok-str"> &quot;big&quot;</span>
+<span class="tok-ty">check </span>=<span class="tok-str"> &quot;small&quot;</span>
+<span class="tok-ty">docs </span>=<span class="tok-str"> &quot;small&quot;</span></code></pre></figure>
+<p>Some rules are fixed on purpose. A pull request from a fork never uses a
+pool, even when <code>pull_request</code> is listed, because its code is untrusted and a
+pool keeps state between runs. <code>merge_group</code> is the exception to rely on
+with care: a merge-queue run can carry an approved fork pull request's
+commits and has no head repository to test, so it uses a pool whenever
+<code>merge_group</code> is listed in <code>events</code>; leave it out unless the queue only takes
+reviewed changes. A <code>push</code> uses a pool only on the default branch, and only
+that push uses <code>trusted</code>; every other listed event uses <code>labels</code>. The regen
+job holds the bot's token, so it always runs on <code>labels</code>, in the image of the
+pool <code>bench</code> runs on. The 60 second tolerance for a heartbeat dated ahead of
+the runner's clock, the class names, the image digest rule and the
+<code>SOOTHFAST_RUNNERS</code> variable prefix are fixed too.</p>
+<p>A fork pull request also cannot choose its own runners: for one, the plan
+reads <code>[runner]</code>, the pools and the jobs from <code>soothfast.toml</code> at the base
+branch instead of the checkout, and uses <code>ubuntu-latest</code> with no pools, with a
+notice, when the base file cannot be read. This is defence in depth only. The
+workflow file itself still comes from the fork, so the enforcement that holds
+is the runner host's job hook and the repository's approval setting for fork
+workflows. Pull requests from the repository itself read the checkout.</p>
+<p>Each runner host writes its own repository variable, named <code>SOOTHFAST_RUNNERS</code>
+or <code>SOOTHFAST_RUNNERS_&lt;SUFFIX&gt;</code>, holding a heartbeat <code>{&quot;t&quot;: &lt;unix seconds&gt;,
+&quot;labels&quot;: [[...]]}</code>. When pools are set, the generated caller passes all the
+repository variables (<code>toJSON(vars)</code>) as the <code>runners</code> input. The plan prints
+each class's wanted labels, image and ttl as <code>placement_want</code>, and a script
+resolves them into the <code>placement</code> map the jobs read: a class uses its pool
+only while some <code>SOOTHFAST_RUNNERS*</code> heartbeat is within the class's ttl and
+advertises a label set holding every wanted label, else it falls back to
+<code>labels</code>. Variables with other names and malformed values are skipped.</p>
+<p>A heartbeat is checked when the plan runs, so "Re-run failed jobs" reuses the
+earlier placement, and jobs placed on a pool that has died since stay queued
+until GitHub times them out. Use "Re-run all jobs" instead, which plans again.
+The caller's <code>soothfast_ref</code> must be the same commit as the pinned workflow:
+an older commit of the same version lacks the picker script.</p>
 <p>Init warns about any other workflow in <code>.github/workflows</code> that calls
 soothfast, since its jobs run twice next to the generated ones. A plain init
 that would only add a second Rust workflow next to one of those skips the
