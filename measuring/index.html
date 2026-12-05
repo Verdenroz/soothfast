@@ -340,6 +340,21 @@ the filter is a substring match.</p>
 <p><code>measure --no-cache</code> is <code>--no-reuse</code> and <code>--no-item-cache</code> together: it
 measures every item in full instead of reusing stored counts. <code>gate</code> has no
 single flag for this; it takes <code>--no-reuse-base</code> and <code>--no-item-cache</code>.</p>
+<h2 id="how-long-a-walltime-measurement-runs">How long a walltime measurement runs<a class="anchor" href="#how-long-a-walltime-measurement-runs" aria-label="Link to this section">#</a></h2>
+<p>A walltime measurement times one call to choose how many iterations make a
+sample of about 2 ms, then takes 31 samples (<code>--samples</code>) after two warmups. An
+item whose later calls run slower than that one call (a rate limiter with a
+burst allowance, a cache that fills, a pool that drains) would otherwise cost
+many times what the pilot suggested. Two things bound it:</p>
+<ul>
+<li>When two samples in a row take more than eight times the target, the iteration count is derived again from the slow sample and sampling restarts, up to three times. Samples near the target never trigger this, so an item that behaves keeps the iteration and sample counts it always had.</li>
+<li>One item's measurement stops at <code>--walltime-budget SECS</code>, default 30 (<code>0</code> for no limit), once it has at least three samples. The summary is then taken over the samples it has.</li>
+</ul>
+<p>The runner prints <code>walltime: ITEM was cut back: ...</code> on stderr when either
+applies. Such an item usually measures something other than its code, so
+look at what its later calls do. The setting is also <code>walltime-budget</code> under
+<code>[gate]</code> in <code>soothfast.toml</code>, which the flag overrides, and a run measured
+with one set is stored apart from runs measured without.</p>
 <h2 id="what-tests-and-benches-execute">What tests and benches execute<a class="anchor" href="#what-tests-and-benches-execute" aria-label="Link to this section">#</a></h2>
 <p><code>coverage measure</code> counts an item as measured when a bench names it in
 <code>covers</code>. Nothing there checks that the bench runs it. <code>coverage executed</code>
@@ -480,6 +495,8 @@ that keeps every page on this site honest.</p>
     <li><a class="toc-l2" href="#how-benches-are-built">How benches are built</a></li>
   
     <li><a class="toc-l2" href="#running-a-subset">Running a subset</a></li>
+  
+    <li><a class="toc-l2" href="#how-long-a-walltime-measurement-runs">How long a walltime measurement runs</a></li>
   
     <li><a class="toc-l2" href="#what-tests-and-benches-execute">What tests and benches execute</a></li>
   
