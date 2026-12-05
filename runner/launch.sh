@@ -25,9 +25,20 @@ esac
 load_pool "$pool"
 check_labels
 check_caches
+check_stores
 labels=$(labels_json "$mode")
 name=$NAME_PREFIX-$pool-$mode-$slot
 VOLUME_PREFIX=$name
+
+rc=0
+if [ "$mode" = pr ] && [ "$PR_CACHE" = 1 ]; then
+  "$RUNNER_DIR/prcache.sh" enable "$pool" "$name" || rc=$?
+  case $rc in
+    0) PR_CACHE_ACTIVE=1 ;;
+    1) ;;
+    *) exit 1 ;;
+  esac
+fi
 
 flag_lines=$(sandbox_args "$mode" "$slot") || exit 1
 mapfile -t flags <<<"$flag_lines"
@@ -40,6 +51,7 @@ if podman container exists "$name"; then
   [ "$(podman inspect --format '{{.State.Running}}' "$name")" != true ] || { echo "container $name is already running" >&2; exit 1; }
   podman rm "$name" >/dev/null
 fi
+podman ps -aq --filter "label=soothfast-runner.helper=$name" | xargs -r podman rm -f >/dev/null
 podman volume ls -q --filter label=soothfast-runner=1 --filter "label=soothfast-runner.container=$name" |
   xargs -r podman volume rm >/dev/null
 
@@ -50,6 +62,7 @@ fail_api() {
 
 IMAGE=${SOOTHFAST_RUNNER_IMAGE:-soothfast-runner:latest}
 command=()
+runner_id=
 if [ -n "${SOOTHFAST_RUNNER_DRY_RUN:-}" ]; then
   jitconfig=dry-run
   echo "dry run: would register $name in ${REPO:-<no repository set>}, group $GROUP_ID, labels $labels, cache $CACHE_VOLUME" >&2
@@ -66,14 +79,23 @@ else
       api POST /actions/runners/generate-jitconfig -H 'Content-Type: application/json' -d @-
   ) || fail_api "$registration"
   jitconfig=$(jq -r .encoded_jit_config <<<"$registration")
+  runner_id=$(jq -r '.runner.id // empty' <<<"$registration")
 fi
 
-for volume in "$name-runner" "$name-home"; do
+volumes=("$name-runner" "$name-home")
+[ -z "$PR_CACHE_ACTIVE" ] || volumes+=("$name-overlay")
+for volume in "${volumes[@]}"; do
   podman volume create --label soothfast-runner=1 --label "soothfast-runner.container=$name" "$volume" >/dev/null
 done
 
 export JITCONFIG=$jitconfig
-trap 'podman stop --time 10 "$name" >/dev/null 2>&1 || true' TERM INT
+stopped=
+trap 'stopped=1; podman stop --time 10 "$name" >/dev/null 2>&1 || true' TERM INT
+attach_pid=
+if [ -n "$PR_CACHE_ACTIVE" ]; then
+  "$RUNNER_DIR/prcache.sh" attach "$pool" "$name" "$runner_id" 9>&- &
+  attach_pid=$!
+fi
 podman run --name "$name" "${flags[@]}" \
   -e JITCONFIG -e "DEFAULT_BRANCH=$default_branch" \
   "${command[@]}" "$IMAGE" &
@@ -82,5 +104,13 @@ status=0
 while kill -0 "$pid" 2>/dev/null; do
   wait "$pid" || status=$?
 done
-podman volume rm "$name-runner" "$name-home" >/dev/null
+if [ -n "$attach_pid" ]; then
+  kill "$attach_pid" 2>/dev/null || true
+  wait "$attach_pid" 2>/dev/null || true
+  podman ps -aq --filter "label=soothfast-runner.helper=$name" | xargs -r podman rm -f >/dev/null
+  if [ "$status" = 0 ] && [ -z "$stopped" ]; then
+    "$RUNNER_DIR/prcache.sh" harvest "$pool" "$name" || true
+  fi
+fi
+podman volume rm "${volumes[@]}" >/dev/null
 exit "$status"

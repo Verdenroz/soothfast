@@ -7,6 +7,7 @@
 #        harvest REPO PR MAX_BYTES MAX_FILES MAX_NAMES | delete PR | list | gc
 # PRCACHE_STORE, PRCACHE_OVERLAY and PRCACHE_REFLINK exist for the offline tests.
 set -euo pipefail
+shopt -s nullglob
 
 store=${PRCACHE_STORE:-/store}
 overlay=${PRCACHE_OVERLAY:-/overlay}
@@ -47,8 +48,8 @@ case $cmd in
     file=$store/.probe.$$
     head -c 1048576 /dev/urandom >"$file"
     trap 'rm -f "$file" "$overlay/.probe.$$" "$store/.probe-back.$$"' EXIT
-    cp --reflink=always "$file" "$overlay/.probe.$$"
-    cp --reflink=always "$overlay/.probe.$$" "$store/.probe-back.$$"
+    cp --reflink="$reflink" "$file" "$overlay/.probe.$$"
+    cp --reflink="$reflink" "$overlay/.probe.$$" "$store/.probe-back.$$"
     echo ok
     ;;
   watch)
@@ -134,14 +135,11 @@ case $cmd in
   list)
     for pr_dir in "$store"/data/*; do
       pr=${pr_dir##*/}
-      if ! { real_dir "$pr_dir" && [[ $pr =~ $pr_re ]]; }; then
-        echo "junk $pr"
-        continue
-      fi
+      { real_dir "$pr_dir" && [[ $pr =~ $pr_re ]]; } || continue
       echo "pr $pr"
       for dir in "$pr_dir"/*; do
         name=${dir##*/}
-        real_dir "$dir" && [[ $name =~ $name_re ]] && echo "name $pr $name" || echo "junk $pr/$name"
+        if real_dir "$dir" && [[ $name =~ $name_re ]]; then echo "name $pr $name"; fi
       done
     done
     ;;

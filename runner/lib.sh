@@ -40,7 +40,28 @@ load_pool() {
   [ ! -f "$dir/pools/$POOL.env" ] || source "$dir/pools/$POOL.env"
   set +a
   REPO=${SOOTHFAST_RUNNER_REPO:-}
-  CACHE_VOLUME=${SOOTHFAST_RUNNER_CACHE:-soothfast-cache${REPO:+-$(printf '%s' "${REPO,,}" | tr -c 'a-z0-9_.' '-')}}
+  repo_slug=${REPO:+-$(printf '%s' "${REPO,,}" | tr -c 'a-z0-9_.' '-')}
+  CACHE_VOLUME=${SOOTHFAST_RUNNER_CACHE:-soothfast-cache$repo_slug}
+  PR_CACHE=${SOOTHFAST_RUNNER_PR_CACHE:-}
+  PR_CACHE_VOLUME=${SOOTHFAST_RUNNER_PR_CACHE_VOLUME:-soothfast-prcache$repo_slug}
+  # shellcheck disable=SC2034 # read by prcache.sh
+  PR_CACHE_ON_REWRITE=${SOOTHFAST_RUNNER_PR_CACHE_ON_REWRITE:-discard}
+  PR_CACHE_WAIT=${SOOTHFAST_RUNNER_PR_CACHE_WAIT:-60}
+  # shellcheck disable=SC2034 # read by prcache.sh
+  PR_CACHE_MAX_STORE=${SOOTHFAST_RUNNER_PR_CACHE_MAX_STORE:-8g}
+  # shellcheck disable=SC2034 # read by prcache.sh
+  PR_CACHE_MAX_TOTAL=${SOOTHFAST_RUNNER_PR_CACHE_MAX_TOTAL:-40g}
+  # shellcheck disable=SC2034 # read by prcache.sh
+  PR_CACHE_MAX_FILES=${SOOTHFAST_RUNNER_PR_CACHE_MAX_FILES:-500000}
+  # shellcheck disable=SC2034 # read by prcache.sh
+  PR_CACHE_MAX_NAMES=${SOOTHFAST_RUNNER_PR_CACHE_MAX_NAMES:-8}
+  # shellcheck disable=SC2034 # read by prcache.sh
+  PR_CACHE_MAX_AGE_DAYS=${SOOTHFAST_RUNNER_PR_CACHE_MAX_AGE_DAYS:-14}
+  # shellcheck disable=SC2034 # read by prcache.sh
+  PR_CACHE_HELPER_TIMEOUT=${SOOTHFAST_RUNNER_PR_CACHE_HELPER_TIMEOUT:-900}
+  # shellcheck disable=SC2034 # read by prcache.sh
+  STATE_DIR=${SOOTHFAST_RUNNER_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/soothfast-runner}
+  PR_CACHE_ACTIVE=
   NETWORK=${SOOTHFAST_RUNNER_NETWORK:-soothfast-runner-net}
   PROXY=${SOOTHFAST_RUNNER_PROXY:-soothfast-runner-proxy}
   PROXY_IMAGE=${SOOTHFAST_RUNNER_PROXY_IMAGE:-docker.io/ubuntu/squid@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029}
@@ -106,6 +127,22 @@ check_caches() {
     END { exit bad }'
 }
 
+# check_stores: fail when a pull request cache store is also a trusted cache, or is shared by repositories.
+check_stores() {
+  local pool
+  for pool in $(pool_names); do
+    (
+      load_pool "$pool"
+      [ -z "$REPO" ] || printf '%s\t%s\t%s\tcache\n' "$CACHE_VOLUME" "$REPO" "$pool"
+      [ "$PR_CACHE" != 1 ] || printf '%s\t%s\t%s\tstore\n' "$PR_CACHE_VOLUME" "$REPO" "$pool"
+    )
+  done | sort | awk -F'\t' '
+    $1 == prevvolume && ($4 != prevkind || $2 != prevrepo) && ($4 == "store" || prevkind == "store") {
+      printf "pool %s (%s %s) and pool %s (%s %s) use the volume %s; a pull request store belongs to one repository and is never a trusted cache\n", prevpool, prevrepo, prevkind, $3, $2, $4, $1 > "/dev/stderr"; bad = 1 }
+    { prevvolume = $1; prevrepo = $2; prevpool = $3; prevkind = $4 }
+    END { exit bad }'
+}
+
 ensure_proxy() {
   (
     flock 9
@@ -153,6 +190,11 @@ sandbox_args() {
     -e "http_proxy=$PROXY_URL" -e "https_proxy=$PROXY_URL" \
     -e "NO_PROXY=$no_proxy" -e "no_proxy=$no_proxy" \
     -e "RUNNER_POOL=$mode"
+  if [ "$mode" = pr ] && [ -n "$PR_CACHE_ACTIVE" ]; then
+    printf '%s\n' \
+      --mount "type=volume${VOLUME_PREFIX:+,source=$VOLUME_PREFIX-overlay},destination=/overlay,nosuid,nodev" \
+      -e "SOOTHFAST_RUNNER_PR_CACHE_WAIT=$PR_CACHE_WAIT"
+  fi
 }
 
 # api METHOD PATH [curl args]: the token comes from the file named by SOOTHFAST_RUNNER_TOKEN_FILE;
