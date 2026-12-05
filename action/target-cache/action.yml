@@ -25,20 +25,23 @@ runs:
           echo "::warning::target dir is $dir, not $PWD/target: the bench target is not cached"
         fi
     - name: Read the local cache directory
+      id: local
       shell: bash
-      run: echo "SOOTHFAST_LOCAL_CACHE=${SOOTHFAST_LOCAL_CACHE:-}" >>"$GITHUB_ENV"
+      run: echo "dir=${SOOTHFAST_LOCAL_CACHE:-}" >>"$GITHUB_OUTPUT"
     - name: Restore the bench target
-      if: env.SOOTHFAST_LOCAL_CACHE == ''
+      if: steps.local.outputs.dir == ''
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: target/release
         key: ${{ steps.key.outputs.prefix }}-${{ github.sha }}
         restore-keys: ${{ steps.key.outputs.prefix }}-
     - name: Restore the bench target from the local cache
-      if: env.SOOTHFAST_LOCAL_CACHE != ''
+      if: steps.local.outputs.dir != ''
       shell: bash
+      env:
+        PREFIX: ${{ steps.key.outputs.prefix }}
       run: |
-        "$GITHUB_ACTION_PATH/../local-cache.sh" restore "${{ steps.key.outputs.prefix }}" target/release
+        "$GITHUB_ACTION_PATH/../local-cache.sh" restore "$PREFIX" target/release
     # BASE is the commit the restored target was built at, which is not the
     # pull request's merge-base: the entry is the newest one by prefix.
     - name: Restore source mtimes
