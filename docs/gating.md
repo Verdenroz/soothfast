@@ -70,8 +70,9 @@ The entries are the globs `[test] ignore` takes. A touched file they match
 does not force the merge-base build, whether or not HEAD has a stored build.
 These always win over the list: build-wide files (`Cargo.lock`, the root
 `Cargo.toml`, `soothfast.toml`, the toolchain and `.cargo/` files), files that
-configure the build, `[ci] inputs` matches, and, once HEAD has a stored build,
-any file that build read. For the last case the gate prints `[gate] ignore
+configure the build, `[ci] inputs` and `[test] inputs` matches, the calling
+workflow and the workflows and actions it uses, and, once HEAD has a stored
+build, any file that build read. For the last case the gate prints `[gate] ignore
 entry for FILE overridden, the build read it`, so a wrong entry shows. When
 the list skips files the gate would otherwise have counted, it prints how many
 and the first few names. An empty list, the default, changes nothing. An

@@ -1259,7 +1259,8 @@ it as `nothing-to-compare` with the reason. The default, `"closure"`, gates a
 change anywhere in the dependency closure. Paths named by `ignore` under
 `[gate]` or `[package.NAME.gate]` do not count as the package's own files,
 with the same exceptions as the merge-base decision (build-wide files, `[ci]
-inputs` and a file the package's stored build read); see
+inputs` and `[test] inputs`, the calling workflow and what it uses, and a file
+the package's stored build read); see
 [gating](gating.md). A wrong entry leaves the package out of a gate its change
 affects.
 
