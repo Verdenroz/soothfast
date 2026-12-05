@@ -61,6 +61,10 @@ read it with `podman image inspect --format '{{.Digest}}'` after pulling.
 - Age pool heartbeats from the run start (#622)
 - runner: Bypass the proxy for loopback (#626)
 
+### 📝 Documentation
+
+- runner: Connect the adopter path and restructure the kit README (#641)
+
 ---
 
 ### 🔍 API surface

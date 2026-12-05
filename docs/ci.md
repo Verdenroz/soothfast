@@ -612,7 +612,12 @@ then unnecessary.
 
 ## Self-hosted runners
 
-A runner that only has `git`, `bash`, `curl`, `docker` and the runner agent
+To send job classes to a self-hosted pool, with a hosted fallback while the
+pool is down, see `[runner.pools]` in [importing](importing.md). To build a host
+for one, see [runner/README.md](https://github.com/Verdenroz/soothfast/blob/master/runner/README.md). The rest of this section
+lists what any self-hosted runner needs.
+
+A runner that only has `git`, `bash`, `curl` and the runner agent
 can run the reusable `run.yml` workflow (see [importing](importing.md)) if it
 provides the following.
 

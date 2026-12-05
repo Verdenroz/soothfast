@@ -764,7 +764,7 @@ paths = ["README.md", "docs/server"]
 
 | Group | Commands | Keys |
 | --- | --- | --- |
-| `gate` | `gate`, `measure`, `baseline`, `prebuild`, `trend append`, `buildcost` | `features`, `target`, `baseline`, `cpu`, `pull_requests` |
+| `gate` | `gate`, `measure`, `baseline`, `prebuild`, `trend append`, `buildcost` | `features`, `target`, `baseline`, `cpu`, `pull_requests`, `ignore` |
 | `docs` | `docs *`, `coverage`, `report`, `mcp` | `features`, `target`, `baseline`, `paths`, `coverage`, `coverage_min.DIMENSION` |
 | `spec` | `spec *`, `sdk *` | `features`, `target` |
 | `test` | `test` | `features` |

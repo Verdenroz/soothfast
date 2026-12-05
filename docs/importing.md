@@ -293,6 +293,28 @@ check = "small"
 docs = "small"
 ```
 
+To build a host for a pool, see [runner/README.md](https://github.com/Verdenroz/soothfast/blob/master/runner/README.md). The
+labels in `soothfast.toml` and on the host are two copies of one fact:
+`[runner.pools.NAME] labels` must equal the pool's
+`SOOTHFAST_RUNNER_LABELS_PR` and `trusted` must equal its
+`SOOTHFAST_RUNNER_LABELS_TRUSTED`. Without `trusted`, a push to the default
+branch runs on the `pr` runners, whose cache is read-only, so the compile cache
+is never written. With the kit's default labels:
+
+```toml
+[runner.pools.default]
+labels = ["self-hosted", "soothfast"]
+trusted = ["self-hosted", "soothfast-trusted"]
+```
+
+After adding pools, run `cargo soothfast init` again so the caller passes
+`runners: ${{ toJSON(vars) }}`; without it every class falls back to `labels`
+without a message. `[runner] image` takes a digest: after building or pulling
+the image, read it with `podman image inspect --format '{{.Digest}}' IMAGE`
+and write `IMAGE@sha256:...`. The host's token is a fine-grained token that
+expires; when it does, launches fail, the heartbeat stops and every class falls
+back to `labels` with no error in any workflow.
+
 Some rules are fixed on purpose. A pull request from a fork never uses a
 pool, even when `pull_request` is listed, because its code is untrusted and a
 pool keeps state between runs. `merge_group` is the exception to rely on
@@ -326,10 +348,12 @@ advertises a label set holding every wanted label, else it falls back to
 
 The `vars` the caller passes are a snapshot from when the run attempt
 started, so a heartbeat's age is measured from that moment, read from the
-attempt's `run_started_at` with the job's token: a public repository needs no
-permission, and a private one needs `actions: read` on the plan job, without
-which the age is measured from the clock when the pick step runs, which only
-makes a pool look older. The pick step's log has one line per class with the
+attempt's `run_started_at` with the job's token. A public repository answers
+without a permission. The plan job holds only `contents: read` and
+`pull-requests: read`, and the generated caller grants no `actions: read`, so on
+a private repository the age is measured from the clock when the pick step
+runs, which only makes a pool look older: a class can fall back to `labels`
+sooner than its ttl says. The pick step's log has one line per class with the
 heartbeat's age, the window and the outcome. A placement is decided once per
 attempt, so "Re-run failed jobs" reuses the earlier placement, and jobs placed
 on a pool that has died since stay queued until GitHub times them out. Use
