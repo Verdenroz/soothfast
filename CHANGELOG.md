@@ -22,6 +22,7 @@
 
 ### 🐛 Fixes
 
+- Age pool heartbeats from the run start (#622)
 - runner: Bypass the proxy for loopback (#626)
 
 
