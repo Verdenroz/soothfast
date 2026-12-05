@@ -26,7 +26,7 @@ check() {
   fi
 }
 
-# shellcheck disable=SC2329,SC2030,SC2031
+# shellcheck disable=SC2329,SC2317,SC2030,SC2031
 box() {
   local mode=$1 script=$2
   local flags flag_lines

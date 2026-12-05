@@ -8,7 +8,10 @@ set -euo pipefail
 # shellcheck source=runner/lib.sh
 source "$(dirname "$0")/lib.sh"
 
-[ $# -ge 2 ] && [ $# -le 3 ] || { echo "usage: $0 <slot> <pr|trusted> [pool]" >&2; exit 2; }
+if [ $# -lt 2 ] || [ $# -gt 3 ]; then
+  echo "usage: $0 <slot> <pr|trusted> [pool]" >&2
+  exit 2
+fi
 slot=$1
 mode=$2
 pool=${3:-default}

@@ -98,7 +98,8 @@ override the process environment, and a pool file overrides the shared one.
 | `SOOTHFAST_RUNNER_GROUP_ID` | `1` | Runner group the JIT runners join |
 | `SOOTHFAST_RUNNER_LABELS_PR` | `self-hosted,soothfast` | Comma-separated labels of the pool's `pr` runners; registered and advertised by the heartbeat. Match the workflow's `heavy` labels for that pool |
 | `SOOTHFAST_RUNNER_LABELS_TRUSTED` | `self-hosted,soothfast-trusted` | Same for the pool's `trusted` runners. Every pool and mode on a host needs a label set no other one uses; `launch.sh` refuses to start otherwise |
-| `SOOTHFAST_RUNNER_NAME_PREFIX` | `sf-<short hostname>` | Runner names are `<prefix>-<pool>-<mode>-<slot>-<random>`; the heartbeat counts runners with this prefix as this host's |
+| `SOOTHFAST_RUNNER_NAME_PREFIX` | `sf-<short hostname>` | Runner names are `<prefix>-<pool>-<mode>-<slot>-<random>`; the heartbeat counts runners with this prefix as this host's. Per-host identity: two hosts serving one repository must set different values |
+| `SOOTHFAST_RUNNER_HEARTBEAT_VAR` | `SOOTHFAST_RUNNERS` | Repository variable the heartbeat writes; must start with `SOOTHFAST_RUNNERS` (the workflow reads every variable with that prefix as one host's heartbeat). Per-host identity: two hosts serving one repository must set different values, or they overwrite each other |
 | `SOOTHFAST_RUNNER_IMAGE` | `soothfast-runner:latest` | Image to run |
 | `SOOTHFAST_RUNNER_CPUS` | `8` | Container CPU limit |
 | `SOOTHFAST_RUNNER_MEMORY` | `13g` | Memory limit; swap equals memory, so none |
@@ -118,7 +119,6 @@ override the process environment, and a pool file overrides the shared one.
 | `SOOTHFAST_RUNNER_PROXY_CONF` | `runner/proxy/squid.conf` | Squid config. The shipped file's private-range denial is what keeps jobs off the LAN, so a replacement must keep it. Its `dns_nameservers` line may need changing on networks that block public resolvers. `smoke.sh` always tests the shipped file |
 | `SOOTHFAST_RUNNER_DRY_RUN` | unset | Skip the GitHub API and run `true` in the container |
 | `SOOTHFAST_RUNNER_CONFIG_DIR` | `~/.config/soothfast-runner` | Holds `env` and `pools/<name>.env` |
-| `SOOTHFAST_RUNNER_HEARTBEAT_VAR` | `SOOTHFAST_RUNNERS` | Repository variable the heartbeat writes; must start with `SOOTHFAST_RUNNERS`, so each host can use its own (the workflow reads every variable with that prefix) |
 
 The number of slots is the number of enabled systemd template instances
 (`soothfast-runner@default-pr-1`, `soothfast-runner@big-pr-1`, and so on); nothing else sets it. Size it so slots times CPUs stays within the

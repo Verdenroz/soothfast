@@ -52,7 +52,9 @@ load_pool() {
   DIAG_SIZE=${SOOTHFAST_RUNNER_DIAG_SIZE:-256m}
   LABELS_PR=${SOOTHFAST_RUNNER_LABELS_PR:-self-hosted,soothfast}
   LABELS_TRUSTED=${SOOTHFAST_RUNNER_LABELS_TRUSTED:-self-hosted,soothfast-trusted}
+  # shellcheck disable=SC2034 # read by launch.sh
   GROUP_ID=${SOOTHFAST_RUNNER_GROUP_ID:-1}
+  # shellcheck disable=SC2034 # read by launch.sh and heartbeat.sh
   NAME_PREFIX=${SOOTHFAST_RUNNER_NAME_PREFIX:-sf-$(hostname -s)}
   API_URL=${SOOTHFAST_RUNNER_API_URL:-https://api.github.com}
   REPO=${SOOTHFAST_RUNNER_REPO:-}
