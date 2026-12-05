@@ -58,6 +58,25 @@ mixed='{"bench":{"want":["self-hosted","soothfast"],"image":"img:1","ttl":300},"
 mixed_out='{"bench":{"runs_on":["self-hosted","soothfast"],"container":""},"test":{"runs_on":"ubuntu-latest","container":"img:2"}}'
 pick "each class reads its own ttl" "{\"t\":$((now - 100)),\"labels\":$sets}" "$mixed" "$mixed_out"
 
+# The map form: each SOOTHFAST_RUNNERS* variable is a heartbeat on its own.
+other='[["self-hosted","other"]]'
+beat() { printf '{"t":%s,"labels":%s}' "$1" "$2"; }
+vars() { printf '{"SOOTHFAST_RUNNERS":%s,"SOOTHFAST_RUNNERS_B":%s,"UNRELATED":"x"}' "$1" "$2"; }
+fresh_beat=$(beat $((now - 10)) "$sets")
+stale_beat=$(beat $((now - 500)) "$sets")
+pick "map: one fresh host is enough" "$(vars "$fresh_beat" "$stale_beat")" "$(want "$soth")" "$(placed "$soth" '')"
+pick "map: the fresh host is the second" "$(vars "$stale_beat" "$fresh_beat")" "$(want "$soth")" "$(placed "$soth" '')"
+pick "map: both hosts stale" "$(vars "$stale_beat" "$stale_beat")" "$(want "$soth")" "$(placed "$host" img:1)"
+pick "map: fresh host lacks the labels" "$(vars "$(beat $((now - 10)) "$other")" "$stale_beat")" "$(want "$soth")" "$(placed "$host" img:1)"
+pick "map: json string values" "$(vars "$(jq -Rs . <<<"$fresh_beat")" '""')" "$(want "$soth")" "$(placed "$soth" '')"
+pick "map: malformed entries are skipped" "$(vars '"{oops"' "$fresh_beat")" "$(want "$soth")" "$(placed "$soth" '')"
+pick "map: other variables are ignored" "{\"UNRELATED\":$fresh_beat,\"OTHER_SOOTHFAST_RUNNERS\":$fresh_beat}" "$(want "$soth")" "$(placed "$host" img:1)"
+pick "map: no heartbeat variable" '{"A":"1"}' "$(want "$soth")" "$(placed "$host" img:1)"
+two=$(jq -cn --argjson f "$fresh_beat" --argjson o "$(beat $((now - 10)) '[["self-hosted","small"]]')" '{SOOTHFAST_RUNNERS_BIG: $f, SOOTHFAST_RUNNERS_SMALL: $o}')
+split='{"bench":{"want":["self-hosted","soothfast"],"image":"img:1","ttl":180},"docs":{"want":["self-hosted","small"],"image":"img:2","ttl":180},"test":{"want":["self-hosted","gone"],"image":"img:3","ttl":180}}'
+split_out='{"bench":{"runs_on":["self-hosted","soothfast"],"container":""},"docs":{"runs_on":["self-hosted","small"],"container":""},"test":{"runs_on":"ubuntu-latest","container":"img:3"}}'
+pick "classes resolve to different pools in one run" "$two" "$split" "$split_out"
+
 fallback=$(jq -cn --argjson h "$host" '["bench","test","check","docs","site","regen"] | map({key: ., value: {runs_on: $h, container: ""}}) | from_entries')
 pick "malformed want" "$fresh" "{oops" "$fallback"
 pick "empty want" "$fresh" "" "$fallback"

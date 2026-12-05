@@ -21,7 +21,7 @@ on:
         type: string
         default: '"ubuntu-latest"'
       runners:
-        description: "The self-hosted pool's heartbeat, a JSON object of the unix time `t` and the advertised `labels` sets; the heavy jobs use the pool only while it is fresh"
+        description: "Pool heartbeats: one JSON object of the unix time `t` and the advertised `labels` sets, or an object of variables whose SOOTHFAST_RUNNERS* entries hold one; a class uses its pool only while a heartbeat is fresh"
         required: false
         type: string
         default: ""
@@ -231,7 +231,7 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --verified-commits "$VERIFIED" \
             --event "$EVENT" --default-branch "$DEFAULT_BRANCH" \
             ${BASE_REF:+--base "origin/$BASE_REF"} ${LABELS:+--labels "$LABELS"} >> "$GITHUB_OUTPUT"
-      - name: Pick the runner for the heavy jobs
+      - name: Pick the runner for each job class
         id: pick
         env:
           PLACEMENT_WANT: ${{ steps.plan.outputs.placement_want }}

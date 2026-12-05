@@ -259,7 +259,14 @@ fn without_tables(text: &str, names: &[&str]) -> String {
     let mut kept = String::new();
     for line in text.split_inclusive('\n') {
         if line.trim_start().starts_with('[') {
-            skipping = ecosystem::table_name(line).is_some_and(|name| names.contains(&name));
+            skipping = ecosystem::table_name(line).is_some_and(|name| {
+                names.iter().any(|n| {
+                    name == *n
+                        || name
+                            .strip_prefix(n)
+                            .is_some_and(|rest| rest.starts_with('.'))
+                })
+            });
         }
         if !skipping {
             kept.push_str(line);
@@ -459,5 +466,23 @@ mod tests {
         assert_eq!(diff.matches("--- soothfast.toml").count(), 1);
         assert!(diff.contains("+[runner]") && diff.contains("+[[project]]"));
         assert!(diff.contains("+labels = [\"big\"]") && diff.contains("+dir = \".\""));
+    }
+
+    #[test]
+    fn a_runner_rewrite_replaces_the_pool_and_job_tables_too() {
+        let pools = "[runner]\nlabels = [\"a\"]\n\n[runner.pools.big]\nlabels = [\"x\"]\n\n[runner.jobs]\nbench = \"big\"\n";
+        let ws = Workspace {
+            ci: Ci::parse(pools).unwrap(),
+            ..ws(&["a"], None)
+        };
+        let files = scaffold(&ws);
+        let runner = files.iter().find(|f| f.kind == Kind::Runner).unwrap();
+        let held = "[gate]\nwalltime = \"hard\"\n\n[runner.pools.old]\nlabels = [\"y\"]\n\n[runner.jobs]\ntest = \"old\"\n\n[site]\nname = \"s\"\n";
+        assert_eq!(runner.state(Some(held)), State::Differs);
+        let text = runner.updated(held);
+        assert!(
+            !text.contains("old") && text.contains("[site]") && text.contains("[runner.pools.big]")
+        );
+        assert_eq!(runner.state(Some(&text)), State::Current);
     }
 }
