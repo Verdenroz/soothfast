@@ -52,7 +52,7 @@ fi
 flag_lines=$(sandbox_args "$mode" "$slot") || exit 1
 mapfile -t flags <<<"$flag_lines"
 ensure_proxy
-podman volume exists "$CACHE_VOLUME" || podman volume create --label soothfast-runner.cache=1 "$CACHE_VOLUME" >/dev/null
+podman volume exists "$CACHE_VOLUME" || podman volume create --label soothfast-runner.cache=1 "$CACHE_VOLUME" >/dev/null 2>&1 || podman volume exists "$CACHE_VOLUME"
 
 # A crash or kill -9 skips --rm, so reclaim what an earlier run of this slot left; only volumes
 # labelled for this container name are touched.
@@ -80,6 +80,7 @@ if [ -n "${SOOTHFAST_RUNNER_DRY_RUN:-}" ]; then
 else
   : "${SOOTHFAST_RUNNER_REPO:?owner/repo the runners register to}"
   : "${SOOTHFAST_RUNNER_TOKEN_FILE:?path to the token file}"
+  [ "$TIDY" != 1 ] || timeout -k 2 "$API_TIMEOUT" "$RUNNER_DIR/tidy.sh" "$pool" "$mode" "$slot" || true
   repository=$(api GET "") || fail_api "$repository"
   default_branch=$(jq -r .default_branch <<<"$repository")
   registration=$(
@@ -106,7 +107,8 @@ if [ -n "$PR_CACHE_ACTIVE" ]; then
   setsid "$RUNNER_DIR/prcache.sh" attach "$pool" "$name" "$runner_id" "$nonce" 9>&- &
   attach_pid=$!
 fi
-run_args=(--name "$name" "${flags[@]}" -e JITCONFIG -e "DEFAULT_BRANCH=$default_branch" "${command[@]}" "$IMAGE")
+# the attached output already reaches the unit journal; the default journald log driver would print it again
+run_args=(--name "$name" --log-driver none "${flags[@]}" -e JITCONFIG -e "DEFAULT_BRANCH=$default_branch" "${command[@]}" "$IMAGE")
 listener=
 if [ -n "$keep_active" ]; then
   mkdir -p "$STATE_DIR/listener"

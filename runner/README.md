@@ -148,6 +148,8 @@ override the process environment, and a pool file overrides the shared one.
 | `SOOTHFAST_RUNNER_LABELS_PR` | `self-hosted,soothfast` | Comma-separated labels of the pool's `pr` runners; registered and advertised by the heartbeat. Match the workflow's `heavy` labels for that pool |
 | `SOOTHFAST_RUNNER_LABELS_TRUSTED` | `self-hosted,soothfast-trusted` | Same for the pool's `trusted` runners. Every pool and mode on a host needs a label set no other one uses; `launch.sh` refuses to start otherwise |
 | `SOOTHFAST_RUNNER_NAME_PREFIX` | `sf-<short hostname>` | Runner names are `<prefix>-<pool>-<mode>-<slot>-<random>`, so pool names must be unique on the host, which keeps names unique within each repository; the heartbeat counts runners with this prefix as this host's. Per-host identity: two hosts serving one repository must set different values |
+| `SOOTHFAST_RUNNER_TIDY` | `1` | `1` makes each launch delete this host's offline, idle runners of its own slot from GitHub before registering a new one; `0` leaves them to GitHub. See Heartbeat and systemd |
+| `SOOTHFAST_RUNNER_HEARTBEAT_START_GRACE` | `300` | Seconds after the host boots during which a heartbeat that finds no runner online exits 0 with a line saying so, because the runners are still starting; after it, no runner online is an error. `0` always fails |
 | `SOOTHFAST_RUNNER_HEARTBEAT_VAR` | `SOOTHFAST_RUNNERS` | Repository variable the heartbeat writes; must start with `SOOTHFAST_RUNNERS` (the workflow reads every variable with that prefix as one host's heartbeat). Per-host identity: two hosts serving one repository must set different values, or they overwrite each other |
 | `SOOTHFAST_RUNNER_IMAGE` | `soothfast-runner:latest` | Image to run |
 | `SOOTHFAST_RUNNER_CPUS` | `8` | Container CPU limit |
@@ -439,6 +441,17 @@ Only label sets with an online runner are listed, each as configured. Consumers 
 seconds, so run it every 60. `heartbeat.sh stop` writes `t` as `0` to every repository. A failure for one
 repository (API error, no runner online) does not stop the others; the script
 exits non-zero at the end and names the repositories that failed.
+
+A stopped just-in-time runner stays listed as offline until GitHub removes it. GitHub's documentation
+says an ephemeral self-hosted runner is removed when it has not connected for more than a day, and that a
+just-in-time runner that never runs a job is removed automatically; it gives no shorter time. So each
+launch calls `tidy.sh <pool> <mode> <slot>`, which deletes the runners that GitHub reports offline and not
+busy and whose names are exactly this host's name prefix, the pool, the mode, the slot and six hex digits
+(at most 20 per call, bounded by `SOOTHFAST_RUNNER_API_TIMEOUT`; a failure never stops the launch).
+`tidy.sh <pool>` does the same for every slot of a pool, for a stop hook or a cron job; right after a
+stop GitHub may still list the runner as online, so the next launch is what reliably cleans up.
+`SOOTHFAST_RUNNER_TIDY=0` turns it off. The job container's output goes to the unit's journal once: it
+runs with `--log-driver none`, because the default journald driver would print each line a second time.
 
 `systemd/` holds example user units: `soothfast-runner@.service` (instance
 `<pool>-<mode>-<slot>`, for example `soothfast-runner@default-pr-1`), the heartbeat service
