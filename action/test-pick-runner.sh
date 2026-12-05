@@ -25,7 +25,7 @@ all_hosted=$(jq -cn --argjson h "$host" '["bench","test","check","docs","site","
 # pick NAME RUNNERS PLACEMENT_WANT EXPECTED: the expected classes over an all-hosted map
 pick() {
   : >"$work/out"
-  NOW=$now RUNNERS=$2 PLACEMENT_WANT=$3 RUNS_ON=$host GITHUB_OUTPUT=$work/out "$here/pick-runner.sh"
+  NOW=$now SNAPSHOT_AT=${SNAP:-} RUNNERS=$2 PLACEMENT_WANT=$3 RUNS_ON=$host GITHUB_OUTPUT=$work/out "$here/pick-runner.sh" >"$work/log"
   local got expected
   got=$(jq -cS . <<<"$(sed 's/^placement=//' "$work/out")")
   expected=$(jq -cS --argjson e "$4" '. * $e' <<<"$all_hosted")
@@ -91,11 +91,53 @@ pick "a ttl of zero falls back to 180" "{\"t\":$((now - 200)),\"labels\":$sets}"
 pick "a vars map with a key named t is a map" "{\"t\":\"x\",\"SOOTHFAST_RUNNERS\":$fresh_beat}" "$(want "$soth")" "$(placed "$soth" '')"
 pick "a classless image that is not a string" "$fresh" '{"bench":{"want":null,"image":5}}' '{"bench":{"runs_on":"ubuntu-latest","container":""}}'
 
+# The window is measured against the run's start, not the pick step's clock.
+late=$(beat $((now - 230)) "$sets")
+SNAP=$((now - 100)) pick "stale against now, fresh against the run start" "$late" "$(want "$soth")" "$(placed "$soth" '')"
+SNAP=$((now - 100)) pick "a heartbeat older than the window at the run start" "$(beat $((now - 400)) "$sets")" "$(want "$soth")" "$(placed "$host" img:1)"
+pick "the same beat against the current clock" "$late" "$(want "$soth")" "$(placed "$host" img:1)"
+if ! grep -q "no run start time" "$work/log" || [ "$(grep -c "no run start time" "$work/log")" != 1 ]; then
+  echo "FAIL a missing run start did not print one notice: $(cat "$work/log")"
+  failed=1
+fi
+SNAP=$((now - 100)) pick "a run start is no notice" "$late" "$(want "$soth")" "$(placed "$soth" '')"
+if grep -q "no run start time" "$work/log"; then
+  echo "FAIL a given run start printed the notice"
+  failed=1
+fi
+SNAP=$((now - 100)) pick "a heartbeat 60s after the run start" "$(beat $((now - 40)) "$sets")" "$(want "$soth")" "$(placed "$soth" '')"
+SNAP=$((now - 100)) pick "a heartbeat 61s after the run start" "$(beat $((now - 39)) "$sets")" "$(want "$soth")" "$(placed "$host" img:1)"
+SNAP=notanumber pick "a bad run start falls back to the clock" "$late" "$(want "$soth")" "$(placed "$host" img:1)"
+pick "no notice when no pool is wanted" "$late" "$(want null)" "$(placed "$host" img:1)"
+if grep -q "no run start time" "$work/log"; then
+  echo "FAIL the notice printed with no pool wanted"
+  failed=1
+fi
+
+# One line per class says why a pool was or was not used.
+logs() { # NAME RUNNERS WANT SNAP EXPECTED_LINE
+  : >"$work/out"
+  NOW=$now SNAPSHOT_AT=$4 RUNNERS=$2 PLACEMENT_WANT=$3 RUNS_ON=$host GITHUB_OUTPUT=$work/out "$here/pick-runner.sh" >"$work/log"
+  if ! grep -qxF -- "$5" "$work/log"; then
+    echo "FAIL $1: wanted the line '$5' in:"
+    cat "$work/log"
+    failed=1
+  fi
+}
+snap=$((now - 100))
+logs "a pool in use" "$(beat $((now - 243)) "$sets")" "$(want "$soth")" "$snap" 'bench: pool [self-hosted, soothfast], heartbeat 143s old, window 180s, using the pool'
+logs "a stale heartbeat" "$(beat $((now - 330)) "$sets")" "$(want "$soth")" "$snap" 'bench: pool [self-hosted, soothfast], heartbeat 230s old, window 180s, falling back to "ubuntu-latest"'
+logs "no heartbeat holds the labels" "$(beat $((now - 110)) "$other")" "$(want "$soth")" "$snap" 'bench: pool [self-hosted, soothfast], no heartbeat advertises these labels, falling back to "ubuntu-latest"'
+logs "no heartbeat at all" "" "$(want "$soth")" "$snap" 'bench: pool [self-hosted, soothfast], no heartbeat found, falling back to "ubuntu-latest"'
+logs "a heartbeat from the future" "$(beat $((now - 39)) "$sets")" "$(want "$soth")" "$snap" 'bench: pool [self-hosted, soothfast], heartbeat dated 61s after the run started, falling back to "ubuntu-latest"'
+logs "no pool wanted" "$fresh" "$(want "$soth")" "$snap" 'test: no pool wanted for this run, using "ubuntu-latest"'
+logs "the window of the class" "$(beat $((now - 190)) "$sets")" "$(want "$soth" 300)" "$snap" 'bench: pool [self-hosted, soothfast], heartbeat 90s old, window 300s, using the pool'
+
 # Without jq the script still writes the all-hosted map.
 mkdir "$work/bin"
 ln -s "$(command -v date)" "$work/bin/date"
 : >"$work/out"
-PATH=$work/bin NOW=$now RUNNERS=$fresh PLACEMENT_WANT=$(want "$soth") RUNS_ON=$host GITHUB_OUTPUT=$work/out "$(command -v bash)" "$here/pick-runner.sh"
+PATH=$work/bin NOW=$now RUNNERS=$fresh PLACEMENT_WANT=$(want "$soth") RUNS_ON=$host GITHUB_OUTPUT=$work/out "$(command -v bash)" "$here/pick-runner.sh" >"$work/log"
 if [ "$(sed 's/^placement=//' "$work/out" | jq -cS .)" != "$(jq -cS . <<<"$all_hosted")" ]; then
   echo "FAIL without jq: $(cat "$work/out")"
   failed=1

@@ -44,6 +44,7 @@ bot-check: ## Type-check + test the soothfast-bot Worker, shellcheck and test th
 	runner/test.sh
 	action/test-target-cache.sh
 	action/test-pick-runner.sh
+	action/test-run-started.sh
 	action/test-local-cache.sh
 
 baselines: ## Measure every self-bench crate into the "self" baseline
