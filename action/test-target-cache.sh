@@ -6,6 +6,9 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=action/guard.sh
+source "$here/guard.sh"
+guard_start
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export CARGO_TARGET_DIR=$work/target CARGO_INCREMENTAL=0
@@ -58,6 +61,7 @@ built() {
 }
 
 expect() {
+  guard_mark "$1"
   if [ "$2" != "$3" ]; then
     echo "FAIL $1: built [$2], want [$3]" >&2
     exit 1
@@ -151,3 +155,4 @@ cp -a "$work/target-at-later" "$CARGO_TARGET_DIR"
 checkout "$later"
 MANIFEST=$work/manifest BASE=$gone DIR=$src "$here/restore-mtimes.sh"
 expect "an unchanged tree under another commit is skipped" "$(built)" ""
+guard_finish

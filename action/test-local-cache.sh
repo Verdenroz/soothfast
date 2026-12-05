@@ -6,6 +6,9 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=action/guard.sh
+source "$here/guard.sh"
+guard_start
 work=$(mktemp -d)
 trap 'chmod -R u+w "$work"; rm -rf "$work"' EXIT
 export SOOTHFAST_LOCAL_CACHE=$work/cache GITHUB_REPOSITORY=o/r
@@ -14,6 +17,7 @@ store=$SOOTHFAST_LOCAL_CACHE/o/r/t
 cache=$here/local-cache.sh
 
 expect() {
+  guard_mark "$1"
   if [ "$2" != "$3" ]; then
     echo "FAIL $1: got [$2], want [$3]" >&2
     exit 1
@@ -180,3 +184,4 @@ export SOOTHFAST_LOCAL_CACHE_OVERLAY=$work/missing
 expect "a missing overlay is ignored with a notice" "$("$cache" restore t "$work/r4")" $'SOOTHFAST_LOCAL_CACHE_OVERLAY is missing or unreadable; ignored\nrestored local cache t'
 unset SOOTHFAST_LOCAL_CACHE_OVERLAY
 expect "an unset overlay restores with the plain message" "$("$cache" restore t "$work/r5")" "restored local cache t"
+guard_finish

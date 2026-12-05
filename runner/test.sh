@@ -4,17 +4,21 @@
 set -euo pipefail
 
 dir=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=action/guard.sh
+source "$dir/../action/guard.sh"
 work=$(mktemp -d)
+guard_marker=$work
 trap 'rm -rf -- "$work"' EXIT
 failed=0
 
 check() {
-  local name=$1
+  local name=$1 rc=0
   shift
-  if ( "$@" ) >/dev/null 2>&1; then
+  guard_run "$name" "$@" || rc=$?
+  if [ "$rc" = 0 ]; then
     echo "ok   $name"
   else
-    echo "FAIL $name"
+    echo "FAIL $name$([ "$rc" != 124 ] || echo " (hung, killed after ${guard_limit}s)")"
     failed=1
   fi
 }
@@ -148,7 +152,7 @@ case $1 in
 esac
 EOF
 chmod +x "$work/bin/podman"
-printf '#!/usr/bin/env bash\nsleep 30\n' >"$work/hang.sh"
+printf '#!/usr/bin/env bash\nexec sleep 30\n' >"$work/hang.sh"
 chmod +x "$work/hang.sh"
 
 heartbeat() {
@@ -895,15 +899,16 @@ second_job_fixtures() {
 
 # attach_slot CONTAINER NONCE RUNNER RUN: the attach and hook sides for another slot; prints the outcome.
 attach_slot() {
-  local volume=$work/pc/pv/v/$1-overlay-$2 marker
+  local volume=$work/pc/pv/v/$1-overlay-$2 marker attach
   podman_volume "$1-overlay-$2"
   mkdir -p "$volume/.handoff"
   pc enable default "$1" >/dev/null 2>&1
   pc attach default "$1" "$3" "$2" >"$work/pc/attach-$1.log" 2>&1 &
+  attach=$!
   : >"$volume/.handoff/request.$4"
   for _ in $(seq 150); do
     for marker in ready denied; do
-      if [ -e "$volume/.handoff/$marker" ]; then echo "$marker"; wait; return 0; fi
+      if [ -e "$volume/.handoff/$marker" ]; then echo "$marker"; wait "$attach"; return 0; fi
     done
     sleep 0.1
   done
@@ -1002,12 +1007,13 @@ phase_timeout_must_cover_the_helper_limits() {
 sweep_rechecks_the_store_inside_the_lock() {
   fresh_pc
   first_job || return 1
-  local root=$work/pc/pv/v/soothfast-prcache-o-a lock=$work/pc/state/prcache/soothfast-prcache-o-a/7.lock
+  local root=$work/pc/pv/v/soothfast-prcache-o-a lock=$work/pc/state/prcache/soothfast-prcache-o-a/7.lock holder
   cp -a "$root/data/7" "$work/stash" && rm -rf "$root/data/7"
   flock "$lock" bash -c "sleep 1; cp -a '$work/stash' '$root/data/7'" &
+  holder=$!
   sleep 0.3
   pc sweep >/dev/null 2>&1
-  wait
+  wait "$holder"
   [ -e "$work/pc/state/prcache/soothfast-prcache-o-a/7/bench.json" ] && [ -e "$root/data/7/bench/artifact" ]
 }
 
@@ -1085,17 +1091,18 @@ hanging_api_is_bounded() {
 busy_lock_delays_attach_but_stays_inside_the_wait() {
   fresh_pc
   mkdir -p "$work/pc/state/prcache/soothfast-prcache-o-a"
-  local lock=$work/pc/state/prcache/soothfast-prcache-o-a/7.lock start
-  flock "$lock" sleep 1 &
-  sleep 0.2
-  run_attach && [ "$outcome" = ready ] || return 1
-  rm -rf "$work/pc/pv/v/c1-overlay-$nonce" "$work/pc/pv/v/soothfast-prcache-o-a"
-  flock "$lock" sleep 20 &
+  local lock=$work/pc/state/prcache/soothfast-prcache-o-a/7.lock start holder
+  ( flock 8; sleep 1 ) 8>"$lock" &
   holder=$!
   sleep 0.2
+  run_attach && [ "$outcome" = ready ] || return 1
+  wait "$holder"
+  rm -rf "$work/pc/pv/v/c1-overlay-$nonce" "$work/pc/pv/v/soothfast-prcache-o-a"
+  exec 8>"$lock"
+  flock 8
   start=$SECONDS
   run_attach
-  kill "$holder" 2>/dev/null || true
+  exec 8>&-
   [ "$outcome" = denied ] && [ $((SECONDS - start)) -lt 10 ]
 }
 
@@ -1104,10 +1111,11 @@ two_attaches_for_one_pull_request_are_serialised() {
   first_job || return 1
   second_job_fixtures
   rm -rf "$work/pc/pv/v/c1-overlay-$nonce"
-  local b
+  local b first
   attach_slot c1 "$nonce" 4242 100 >"$work/a.out" &
+  first=$!
   b=$(attach_slot c2 aaaaaaaaaaaaaaaa 4343 101)
-  wait
+  wait "$first"
   [ "$b" = ready ] && [ "$(cat "$work/a.out")" = ready ] &&
     [ -e "$work/pc/pv/v/c2-overlay-aaaaaaaaaaaaaaaa/o/a/bench/current/artifact" ] &&
     [ -f "$work/pc/state/prcache-run/c2-aaaaaaaaaaaaaaaa.json" ] && [ -f "$work/pc/state/prcache-run/c1-$nonce.json" ]
@@ -1207,4 +1215,5 @@ check "names with newlines and leading dashes are handled" helper_handles_awkwar
 check "sizes over 4 GiB are reported whole" helper_reports_sizes_over_four_gib
 check "concurrent probes do not collide" concurrent_probes_do_not_collide
 
+guard_finish || failed=1
 exit "$failed"
