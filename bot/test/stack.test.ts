@@ -7,7 +7,7 @@ import {
   type PullRequest,
 } from "../src/github.ts";
 import { evaluatePullRequest } from "../src/labels.ts";
-import { HELD_MERGE, HELD_UPDATE } from "../src/stack.ts";
+import { HELD_MERGE, HELD_UPDATE, UPDATE_CONFLICT } from "../src/stack.ts";
 
 const MERGE = "soothfast:merge";
 const UPDATE = "soothfast:update";
@@ -237,4 +237,107 @@ test("a GitHub stack bound for another branch is left alone", async () => {
   const layer = pull({ stack: { base: { ref: "release/1.x" } } });
   await evaluatePullRequest(run, layer, by("alice"));
   assert.deepEqual(calls, []);
+});
+
+const retargeted = (
+  overrides: Partial<PullRequest> & { names?: string[] } = {},
+) => pull({ base: { ...pull().base, ref: "main" }, ...overrides });
+
+async function heldThenRetargeted(world: World, after = retargeted()) {
+  const fake = fakeRun({ parents: ["feature-a"], ...world });
+  await evaluatePullRequest(fake.run, pull(), by("alice"));
+  fake.calls.length = 0;
+  fake.logs.length = 0;
+  await evaluatePullRequest(fake.run, after, undefined, true);
+  return fake;
+}
+
+test("a held layer is queued at its labelled head once it targets the default branch", async () => {
+  const { calls } = await heldThenRetargeted({
+    labelers: { [MERGE]: "alice" },
+  });
+  assert.deepEqual(acting(calls), ["enable PR_node7 squash abc123"]);
+});
+
+test("a held layer whose head moved is not queued and says so once", async () => {
+  const moved = retargeted({ head: { ...pull().head, sha: "def456" } });
+  const { run, calls, logs, comments } = await heldThenRetargeted(
+    { labelers: { [MERGE]: "alice" } },
+    moved,
+  );
+  assert.deepEqual(acting(calls), []);
+  assert.deepEqual(logs, [
+    "#7: not merging, the head moved since soothfast:merge",
+  ]);
+  assert.equal(comments.length, 1);
+  assert.match(comments[0].body, /now at def456/);
+  await evaluatePullRequest(run, moved, undefined, true);
+  assert.equal(comments.length, 1);
+  assert.deepEqual(acting(calls), []);
+});
+
+test("a held layer whose head moves before the live read is not queued", async () => {
+  const { calls, logs } = await heldThenRetargeted({
+    labelers: { [MERGE]: "alice" },
+    live: { head: { ...pull().head, sha: "def456" } },
+  });
+  assert.deepEqual(acting(calls), []);
+  assert.match(logs.at(-1)!, /changed since soothfast:merge was applied/);
+});
+
+test("an ignore label added to a held layer keeps it from being queued", async () => {
+  const { calls } = await heldThenRetargeted(
+    { labelers: { [MERGE]: "alice" } },
+    retargeted({ names: [MERGE, HOLD] }),
+  );
+  assert.deepEqual(acting(calls), []);
+  assert.ok(!calls.includes("comments"));
+});
+
+test("a held layer whose label came off is not queued", async () => {
+  const { calls } = await heldThenRetargeted(
+    { labelers: { [MERGE]: "alice" } },
+    retargeted({ names: [] }),
+  );
+  assert.deepEqual(acting(calls), []);
+});
+
+test("a held layer relabelled by someone who cannot write is not queued", async () => {
+  const { calls, logs } = await heldThenRetargeted({
+    labelers: { [MERGE]: "bob" },
+    permissions: { bob: "triage" },
+  });
+  assert.deepEqual(acting(calls), []);
+  assert.match(logs[0], /ignoring soothfast:merge, applied by bob/);
+});
+
+test("a retarget with no held label queues nothing", async () => {
+  const { run, calls } = fakeRun({ labelers: { [MERGE]: "alice" } });
+  await evaluatePullRequest(run, retargeted(), undefined, true);
+  assert.deepEqual(acting(calls), []);
+});
+
+test("a retargeted layer that conflicts on update gets one comment", async () => {
+  const { run, calls, comments } = fakeRun({
+    labelers: { [UPDATE]: "alice" },
+    compareStatus: "diverged",
+    updateError: new GitHubError(422, "merge conflict between base and head"),
+  });
+  const pr = retargeted({ names: [UPDATE] });
+  await evaluatePullRequest(run, pr, undefined, true);
+  await evaluatePullRequest(run, pr, undefined, true);
+  assert.deepEqual(acting(calls), ["update 7@abc123", "update 7@abc123"]);
+  assert.equal(comments.length, 1);
+  assert.ok(comments[0].body.startsWith(UPDATE_CONFLICT));
+});
+
+test("an update conflict outside a retarget is only logged", async () => {
+  const { run, comments, logs } = fakeRun({
+    labelers: { [UPDATE]: "alice" },
+    compareStatus: "diverged",
+    updateError: new GitHubError(422, "merge conflict between base and head"),
+  });
+  await evaluatePullRequest(run, retargeted({ names: [UPDATE] }));
+  assert.equal(comments.length, 0);
+  assert.match(logs[0], /could not update \(422: merge conflict/);
 });

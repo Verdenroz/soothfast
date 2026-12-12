@@ -206,7 +206,7 @@ async function act(work: Work, env: Env, deps: Deps): Promise<void> {
   );
   try {
     if (work.kind === "pull_request")
-      await evaluatePullRequest(run, work.pr, work.labeler);
+      await evaluatePullRequest(run, work.pr, work.labeler, work.retargeted);
     else await evaluateOpen(run);
   } finally {
     await revoke(token, deps);

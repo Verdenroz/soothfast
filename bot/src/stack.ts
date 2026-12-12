@@ -3,6 +3,9 @@ import type { Run } from "./labels.ts";
 
 export const HELD_MERGE = "<!-- soothfast-stack-merge -->";
 export const HELD_UPDATE = "<!-- soothfast-stack-update -->";
+export const UPDATE_CONFLICT = "<!-- soothfast-update-conflict -->";
+
+const HELD_AT = /^<!-- held (\S+) at (\S+) -->$/m;
 
 // A layer is a pull request whose base is another open pull request's head in
 // this repository, or one GitHub lists in a stack bound for the default branch.
@@ -59,3 +62,18 @@ export const heldText = (
     `<!-- held ${label} at ${sha} -->`,
     `This pull request targets \`${parent}\`, so \`${label}\` waits. soothfast-bot queues the merge once it targets \`${defaultBranch}\`, for commit ${sha} only. A push before then means applying the label again.`,
   ].join("\n");
+
+export async function heldAt(
+  run: Run,
+  number: number,
+): Promise<{ label: string; sha: string } | undefined> {
+  const held = await ownComment(run, number, HELD_MERGE);
+  const match = HELD_AT.exec(held?.body ?? "");
+  return match ? { label: match[1], sha: match[2] } : undefined;
+}
+
+export const movedText = (label: string, sha: string, head: string) =>
+  `\`${label}\` was applied to commit ${sha}, and the branch is now at ${head}, so soothfast-bot did not queue the merge. Apply the label again to merge this commit.`;
+
+export const conflictText = (defaultBranch: string) =>
+  `This pull request now targets \`${defaultBranch}\` and conflicts with it, so soothfast-bot could not update it. Merge \`${defaultBranch}\` into the branch by hand and push.`;
