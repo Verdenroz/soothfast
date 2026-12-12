@@ -13,9 +13,8 @@ export async function parentBranch(
   run: Run,
   pr: PullRequest,
 ): Promise<string | undefined> {
-  if (pr.stack) {
+  if (pr.stack)
     return pr.stack.base.ref === run.defaultBranch ? pr.base.ref : undefined;
-  }
   const parents = await run.github.openPullRequestsFrom(
     run.repository,
     pr.base.ref,
@@ -62,6 +61,13 @@ export const heldText = (
     `<!-- held ${label} at ${sha} -->`,
     `This pull request targets \`${parent}\`, so \`${label}\` waits. soothfast-bot queues the merge once it targets \`${defaultBranch}\`, for commit ${sha} only. A push before then means applying the label again.`,
   ].join("\n");
+
+export const heldUpdateText = (
+  label: string,
+  parent: string,
+  defaultBranch: string,
+) =>
+  `This pull request targets \`${parent}\`, so \`${label}\` does nothing yet: the stack tooling (\`gh stack sync\` or \`gh stack rebase\`) keeps the layers on top of each other. Once it targets \`${defaultBranch}\`, soothfast-bot acts on the label as usual.`;
 
 export async function heldAt(
   run: Run,

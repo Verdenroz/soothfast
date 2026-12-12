@@ -12,6 +12,7 @@ import {
   conflictText,
   heldAt,
   heldText,
+  heldUpdateText,
   movedText,
   note,
   parentBranch,
@@ -194,12 +195,8 @@ async function holdLayer(
   }
   if (gate.update.includes(labeler.label)) {
     run.log(`${tag}: not updating, ${why}`);
-    await note(
-      run,
-      pr.number,
-      HELD_UPDATE,
-      `This pull request targets \`${parent}\`, so \`${labeler.label}\` does nothing yet: the stack tooling (\`gh stack sync\` or \`gh stack rebase\`) keeps the layers on top of each other. Once it targets \`${run.defaultBranch}\`, soothfast-bot acts on the label as usual.`,
-    );
+    const text = heldUpdateText(labeler.label, parent, run.defaultBranch);
+    await note(run, pr.number, HELD_UPDATE, text);
   }
 }
 
