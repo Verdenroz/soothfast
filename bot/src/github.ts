@@ -46,7 +46,8 @@ export interface PullRequest {
     ref: string;
     repo: { id: number; full_name: string } | null;
   };
-  base: { repo: { id: number; full_name: string } };
+  base: { ref: string; repo: { id: number; full_name: string } };
+  stack?: { base: { ref: string } } | null;
   mergeable?: boolean | null;
   state?: string;
   updated_at: string;
@@ -154,6 +155,11 @@ export interface GitHubApi {
   openPullRequests(
     repository: string,
     base: string,
+    token: string,
+  ): Promise<PullRequest[]>;
+  openPullRequestsFrom(
+    repository: string,
+    head: string,
     token: string,
   ): Promise<PullRequest[]>;
   lastLabeler(
@@ -424,6 +430,11 @@ export function githubApi(fetchFn: typeof fetch = fetch): GitHubApi {
     },
     async openPullRequests(repository, base, token) {
       const path = `/repos/${repository}/pulls?state=open&sort=updated&direction=desc&per_page=100&base=${encodeURIComponent(base)}`;
+      return expectOk(await call<PullRequest[]>("GET", path, token));
+    },
+    async openPullRequestsFrom(repository, head, token) {
+      const [owner] = repository.split("/");
+      const path = `/repos/${repository}/pulls?state=open&head=${encodeURIComponent(`${owner}:${head}`)}`;
       return expectOk(await call<PullRequest[]>("GET", path, token));
     },
     async lastLabeler(repository, issue, label, token) {

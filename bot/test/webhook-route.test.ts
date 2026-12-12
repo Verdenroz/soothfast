@@ -25,7 +25,8 @@ const pullRequest = {
   draft: false,
   labels: [{ name: "soothfast:merge" }],
   auto_merge: null,
-  head: { sha: "abc123" },
+  user: { login: "alice" },
+  head: { sha: "abc123", ref: "feature" },
   updated_at: "2026-01-01T00:00:00Z",
   state: "open",
   base: { ref: "main" },
@@ -45,6 +46,9 @@ function fakeGitHub(
   const revoked: string[] = [];
   const reads: number[] = [];
   const github = {
+    async appSlug() {
+      return "soothfast-bot";
+    },
     async mintToken(installation: number, repository: number, perms: object) {
       minted.push({ installation, repository, perms });
       return { token: "ghs_minted", expires_at: "2026-01-01T01:00:00Z" };

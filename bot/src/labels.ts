@@ -5,6 +5,13 @@ import {
   type GitHubApi,
   type PullRequest,
 } from "./github.ts";
+import {
+  HELD_MERGE,
+  HELD_UPDATE,
+  heldText,
+  note,
+  parentBranch,
+} from "./stack.ts";
 import type { Labeler } from "./webhook.ts";
 
 type Action =
@@ -139,7 +146,53 @@ export async function evaluatePullRequest(
   labeler?: Labeler,
 ): Promise<void> {
   const context = await load(run);
-  if (context) await evaluate(context, pr, labeler);
+  if (!context) return;
+  if (pr.base.ref === run.defaultBranch) {
+    await evaluate(context, pr, labeler);
+    return;
+  }
+  const parent = await parentBranch(run, pr);
+  if (parent) await holdLayer(context, pr, parent, labeler);
+}
+
+// A layer merges into its parent branch, never the default branch, so the bot
+// records a writer's label here and acts once GitHub retargets the layer.
+async function holdLayer(
+  context: Context,
+  pr: PullRequest,
+  parent: string,
+  labeler?: Labeler,
+): Promise<void> {
+  const { run, config } = context;
+  const tag = `#${pr.number}`;
+  const why = `it targets ${parent}, not ${run.defaultBranch}`;
+  const initial = gated(pr, config, labeler);
+  if (initial.ignored) return;
+  if (initial.declined) run.log(`${tag}: not merging, ${initial.declined}`);
+  if (!labeler) {
+    if (wantsUpdate(initial)) run.log(`${tag}: not updating, ${why}`);
+    return;
+  }
+  const gate = await byWriters(context, pr, initial, labeler);
+  if (gate.merge.length > 0) {
+    run.log(`${tag}: not merging yet, ${why}`);
+    const text = heldText(
+      labeler.label,
+      pr.head.sha,
+      parent,
+      run.defaultBranch,
+    );
+    await note(run, pr.number, HELD_MERGE, text);
+  }
+  if (gate.update.includes(labeler.label)) {
+    run.log(`${tag}: not updating, ${why}`);
+    await note(
+      run,
+      pr.number,
+      HELD_UPDATE,
+      `This pull request targets \`${parent}\`, so \`${labeler.label}\` does nothing yet: the stack tooling (\`gh stack sync\` or \`gh stack rebase\`) keeps the layers on top of each other. Once it targets \`${run.defaultBranch}\`, soothfast-bot acts on the label as usual.`,
+    );
+  }
 }
 
 export async function evaluateOpen(source: Run): Promise<void> {
@@ -457,8 +510,14 @@ async function byWriters(
 
 // A delivery can be late, replayed or overtaken by a label removal, and its
 // payload is only a snapshot: enabling needs the live state to still match it.
-function unchanged(current: PullRequest, seen: PullRequest, label: string) {
+function unchanged(
+  current: PullRequest,
+  seen: PullRequest,
+  label: string,
+  defaultBranch: string,
+) {
   return (
+    current.base.ref === defaultBranch &&
     current.labels.some((l) => l.name === label) &&
     current.auto_merge === null &&
     !current.draft &&
@@ -506,7 +565,7 @@ async function perform(
       return;
     case "enable_auto_merge": {
       const current = await github.pullRequest(repository, pr.number, token);
-      if (!unchanged(current, pr, action.label)) {
+      if (!unchanged(current, pr, action.label, run.defaultBranch)) {
         run.log(
           `${tag}: not merging, it changed since ${action.label} was applied`,
         );

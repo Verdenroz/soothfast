@@ -11,6 +11,7 @@ const PULL_REQUEST_ACTIONS: readonly string[] = [
   "unlabeled",
   "ready_for_review",
   "synchronize",
+  "edited",
 ];
 
 interface Target {
@@ -21,7 +22,13 @@ interface Target {
 }
 
 export type Work =
-  | { kind: "pull_request"; target: Target; pr: PullRequest; labeler?: Labeler }
+  | {
+      kind: "pull_request";
+      target: Target;
+      pr: PullRequest;
+      labeler?: Labeler;
+      retargeted: boolean;
+    }
   | { kind: "push"; target: Target; configChanged: boolean };
 
 export interface Labeler {
@@ -39,10 +46,11 @@ interface Payload {
   forced?: boolean;
   commits?: { added: string[]; modified: string[]; removed: string[] }[];
   label?: { name: string };
+  changes?: { base?: object };
   sender: { login: string };
   installation: { id: number };
   repository: { id: number; full_name: string; default_branch: string };
-  pull_request?: PullRequest & { state: string; base: { ref: string } };
+  pull_request?: PullRequest & { state: string };
 }
 
 export async function receive(
@@ -118,18 +126,20 @@ export function route(event: string, payload: Payload): Work | undefined {
       ? { kind: "push", target, configChanged: touchesConfig(payload) }
       : undefined;
   }
-  const { action, pull_request: pr } = payload;
+  const { action, pull_request: pr, changes } = payload;
   const relevant =
     pr &&
     action &&
     PULL_REQUEST_ACTIONS.includes(action) &&
+    (action !== "edited" || changes?.base !== undefined) &&
     pr.state === "open" &&
-    pr.base.ref === target.defaultBranch &&
     pr.labels.length > 0;
   if (!relevant) return undefined;
   const labeler =
     action === "labeled" && payload.label
       ? { label: payload.label.name, login: payload.sender.login }
       : undefined;
-  return { kind: "pull_request", target, pr, labeler };
+  const retargeted =
+    action === "edited" && pr.base.ref === target.defaultBranch;
+  return { kind: "pull_request", target, pr, labeler, retargeted };
 }
