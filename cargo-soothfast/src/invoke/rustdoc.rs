@@ -594,35 +594,35 @@ mod tests {
     #[test]
     fn only_a_missing_toolchain_is_blamed_on_the_toolchain() {
         use super::ToolchainTrouble::{Components, Missing};
-        let tc = "nightly-2026-08-07";
+        let tc = "nightly-2026-12-12";
         let blamed = [
             (
-                "error: toolchain 'nightly-2026-08-07-x86_64-unknown-linux-gnu' is not installed",
+                "error: toolchain 'nightly-2026-12-12-x86_64-unknown-linux-gnu' is not installed",
                 Missing,
             ),
             (
-                "error: 'nightly-2026-08-07' is not installed\nhelp: run `rustup toolchain install`",
+                "error: 'nightly-2026-12-12' is not installed\nhelp: run `rustup toolchain install`",
                 Missing,
             ),
             (
-                "error: toolchain 'nightly-2026-08-07' is not installable",
+                "error: toolchain 'nightly-2026-12-12' is not installable",
                 Missing,
             ),
-            ("error: no release found for 'nightly-2026-08-07'", Missing),
-            ("error: no such command: `+nightly-2026-08-07`", Missing),
+            ("error: no release found for 'nightly-2026-12-12'", Missing),
+            ("error: no such command: `+nightly-2026-12-12`", Missing),
             (
-                "info: syncing channel updates for 'nightly-2026-08-07'\n\
+                "info: syncing channel updates for 'nightly-2026-12-12'\n\
                  error: could not download file from \
-                 'https://static.rust-lang.org/dist/2026-08-07/channel-rust-nightly.toml.sha256'",
+                 'https://static.rust-lang.org/dist/2026-12-12/channel-rust-nightly.toml.sha256'",
                 Missing,
             ),
             (
-                "error: failed to install toolchain 'nightly-2026-08-07'",
+                "error: failed to install toolchain 'nightly-2026-12-12'",
                 Missing,
             ),
             (
                 "error: component 'rust-docs-json' for target 'x86_64-unknown-linux-gnu' \
-                 is unavailable for download for channel 'nightly-2026-08-07'",
+                 is unavailable for download for channel 'nightly-2026-12-12'",
                 Components,
             ),
         ];
@@ -635,14 +635,14 @@ mod tests {
         }
         let elsewhere = [
             "error: no library targets found in package `tool`",
-            "error: 'rustdoc' is not installed for the toolchain 'nightly-2026-08-07'",
+            "error: 'rustdoc' is not installed for the toolchain 'nightly-2026-12-12'",
             "error: 'cargo-clippy' is not installed for the toolchain \
-             'nightly-2026-08-07-x86_64-unknown-linux-gnu'",
+             'nightly-2026-12-12-x86_64-unknown-linux-gnu'",
             "error: component download failed for rust-docs-x86_64-unknown-linux-gnu",
             "error: toolchain 'stable' is not installed",
             "error: failed to run custom build command for `foo-sys v0.1.0`\n\
-             --- stderr\n  error: error downloading libfoo for 'nightly-2026-08-07'",
-            "error: foo-sys@0.1.0: failed to install libfoo for 'nightly-2026-08-07'",
+             --- stderr\n  error: error downloading libfoo for 'nightly-2026-12-12'",
+            "error: foo-sys@0.1.0: failed to install libfoo for 'nightly-2026-12-12'",
         ];
         for stderr in elsewhere {
             assert_eq!(super::toolchain_trouble(stderr, tc), None, "{stderr}");
