@@ -1,7 +1,7 @@
-import type { PullRequest } from "./github.ts";
+import type { AsyncMerge, PullRequest } from "./github.ts";
 import type { Run } from "./labels.ts";
 
-export const HELD_MERGE = "<!-- soothfast-stack-merge -->";
+export const STACK_MERGE = "<!-- soothfast-stack-merge -->";
 export const HELD_UPDATE = "<!-- soothfast-stack-update -->";
 export const UPDATE_CONFLICT = "<!-- soothfast-update-conflict -->";
 
@@ -67,7 +67,7 @@ export async function heldAt(
   run: Run,
   number: number,
 ): Promise<{ label: string; sha: string } | undefined> {
-  const held = await ownComment(run, number, HELD_MERGE);
+  const held = await ownComment(run, number, STACK_MERGE);
   const match = HELD_AT.exec(held?.body ?? "");
   return match ? { label: match[1], sha: match[2] } : undefined;
 }
@@ -77,3 +77,19 @@ export const movedText = (label: string, sha: string, head: string) =>
 
 export const conflictText = (defaultBranch: string) =>
   `This pull request now targets \`${defaultBranch}\` and conflicts with it, so soothfast-bot could not update it. Merge \`${defaultBranch}\` into the branch by hand and push.`;
+
+export function stackMergeText(
+  label: string,
+  sha: string,
+  result: AsyncMerge,
+): string {
+  const fallback = `apply \`${label}\` again once they pass, or land the stack with \`gh stack merge\``;
+  switch (result.status) {
+    case "pending":
+      return `GitHub cannot queue auto-merge on a pull request in a stack, so soothfast-bot asked GitHub to merge this layer at commit ${sha} now. GitHub checks the branch rules when the merge runs. If this pull request stays open, a rule failed, usually a required check still running: ${fallback}.`;
+    case "failed":
+      return `GitHub refused to merge this layer at commit ${sha} (${result.details.message}). If the required checks had not finished, ${fallback}.`;
+    default:
+      return `GitHub's stack merge API refused this layer (${result.details.message}). Land the stack with \`gh stack merge\`.`;
+  }
+}

@@ -6,7 +6,7 @@ import {
   type PullRequest,
 } from "./github.ts";
 import {
-  HELD_MERGE,
+  STACK_MERGE,
   HELD_UPDATE,
   UPDATE_CONFLICT,
   conflictText,
@@ -15,6 +15,7 @@ import {
   movedText,
   note,
   parentBranch,
+  stackMergeText,
 } from "./stack.ts";
 import type { Labeler } from "./webhook.ts";
 
@@ -189,7 +190,7 @@ async function holdLayer(
       parent,
       run.defaultBranch,
     );
-    await note(run, pr.number, HELD_MERGE, text);
+    await note(run, pr.number, STACK_MERGE, text);
   }
   if (gate.update.includes(labeler.label)) {
     run.log(`${tag}: not updating, ${why}`);
@@ -215,7 +216,7 @@ async function resume(
   if (held.sha !== pr.head.sha) {
     run.log(`#${pr.number}: not merging, the head moved since ${held.label}`);
     const text = movedText(held.label, held.sha, pr.head.sha);
-    await note(run, pr.number, HELD_MERGE, text);
+    await note(run, pr.number, STACK_MERGE, text);
     return undefined;
   }
   const login = await run.github.lastLabeler(
@@ -616,6 +617,10 @@ async function perform(
         );
         return;
       }
+      if (current.stack) {
+        await mergeLayer(run, config, pr, action.label);
+        return;
+      }
       try {
         await github.enableAutoMerge(
           pr.node_id,
@@ -646,4 +651,30 @@ async function perform(
     case "skip":
       run.log(`${tag}: not merging, ${action.reason}`);
   }
+}
+
+// GitHub refuses auto-merge on a stacked pull request; its async merge is the
+// only way to merge one, still bound to the head and judged by the branch rules.
+async function mergeLayer(
+  run: Run,
+  config: BotConfig,
+  pr: PullRequest,
+  label: string,
+): Promise<void> {
+  const { github, repository, token } = run;
+  const result = await github
+    .mergeAsync(repository, pr.number, pr.head.sha, config.mergeMethod, token)
+    .catch((e: unknown) => {
+      if (!(e instanceof GitHubError)) throw e;
+      return {
+        status: "refused",
+        details: { message: `${e.status}: ${e.message}` },
+      };
+    });
+  run.log(
+    `#${pr.number}: stack merge ${result.status} (${result.details.message})`,
+  );
+  if (result.status === "merged" || result.status === "enqueued") return;
+  const text = stackMergeText(label, pr.head.sha, result);
+  await note(run, pr.number, STACK_MERGE, text);
 }

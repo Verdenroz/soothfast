@@ -34,6 +34,11 @@ export interface IssueComment {
   user: { login: string } | null;
 }
 
+export interface AsyncMerge {
+  status: string;
+  details: { message: string };
+}
+
 export interface PullRequest {
   number: number;
   node_id: string;
@@ -208,6 +213,13 @@ export interface GitHubApi {
     method: MergeMethod,
     token: string,
   ): Promise<void>;
+  mergeAsync(
+    repository: string,
+    number: number,
+    sha: string,
+    method: MergeMethod,
+    token: string,
+  ): Promise<AsyncMerge>;
   revoke(token: string): Promise<void>;
   appSlug(appJwt: string): Promise<string>;
 }
@@ -524,6 +536,18 @@ export function githubApi(fetchFn: typeof fetch = fetch): GitHubApi {
           merge_method: method,
         }),
       );
+    },
+    async mergeAsync(repository, number, sha, method, token) {
+      const path = `/repos/${repository}/pulls/${number}/merge-async`;
+      const result = await call<AsyncMerge>("PUT", path, token, {
+        sha,
+        merge_method: method,
+        merge_action: "default",
+      });
+      // A refused (400) or already requested (409) merge still carries a result.
+      return [400, 409].includes(result.status)
+        ? result.json
+        : expectOk(result);
     },
     async revoke(token) {
       expectOk(await call<undefined>("DELETE", "/installation/token", token));

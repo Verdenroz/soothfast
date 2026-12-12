@@ -7,7 +7,7 @@ import {
   type PullRequest,
 } from "../src/github.ts";
 import { evaluatePullRequest } from "../src/labels.ts";
-import { HELD_MERGE, HELD_UPDATE, UPDATE_CONFLICT } from "../src/stack.ts";
+import { STACK_MERGE, HELD_UPDATE, UPDATE_CONFLICT } from "../src/stack.ts";
 
 const MERGE = "soothfast:merge";
 const UPDATE = "soothfast:update";
@@ -43,6 +43,9 @@ interface World {
   permissions?: Record<string, string>;
   compareStatus?: string;
   updateError?: Error;
+  rules?: { type: string }[];
+  asyncResult?: string;
+  asyncError?: Error;
 }
 
 let nextRepositoryId = 1000;
@@ -68,7 +71,13 @@ function fakeRun(world: World = {}) {
       return world.permissions?.[login] ?? "write";
     },
     async branchRules() {
-      return [{ type: "required_status_checks" }];
+      return world.rules ?? [{ type: "required_status_checks" }];
+    },
+    async mergeAsync(_r: string, number: number, sha: string, method: string) {
+      calls.push(`merge ${number}@${sha} ${method}`);
+      if (world.asyncError) throw world.asyncError;
+      const status = world.asyncResult ?? "pending";
+      return { status, details: { message: `it is ${status}` } };
     },
     async branchProtection() {
       return {};
@@ -138,7 +147,7 @@ test("a writer's merge label on an upper layer is held with one comment", async 
     "#7: not merging yet, it targets feature-a, not main",
   ]);
   assert.equal(comments.length, 1);
-  assert.ok(comments[0].body.startsWith(HELD_MERGE));
+  assert.ok(comments[0].body.startsWith(STACK_MERGE));
   assert.match(comments[0].body, /<!-- held soothfast:merge at abc123 -->/);
 });
 
@@ -166,7 +175,7 @@ test("labelling a new head edits the held comment", async () => {
 test("someone else's comment with the marker is not edited", async () => {
   const forged = {
     id: 1,
-    body: `${HELD_MERGE}\n<!-- held soothfast:merge at abc123 -->`,
+    body: `${STACK_MERGE}\n<!-- held soothfast:merge at abc123 -->`,
     html_url: "",
     user: { login: "mallory" },
   };
@@ -340,4 +349,79 @@ test("an update conflict outside a retarget is only logged", async () => {
   await evaluatePullRequest(run, retargeted({ names: [UPDATE] }));
   assert.equal(comments.length, 0);
   assert.match(logs[0], /could not update \(422: merge conflict/);
+});
+
+const STACK = { stack: { base: { ref: "main" } } };
+const bottom = (overrides: Partial<PullRequest> & { names?: string[] } = {}) =>
+  retargeted({ ...STACK, ...overrides });
+
+test("a stacked bottom layer merges through the async API at its labelled head", async () => {
+  const { run, calls, logs, comments } = fakeRun({ live: STACK });
+  await evaluatePullRequest(run, bottom(), by("alice"));
+  assert.deepEqual(acting(calls), ["merge 7@abc123 squash"]);
+  assert.deepEqual(logs, ["#7: stack merge pending (it is pending)"]);
+  assert.equal(comments.length, 1);
+  assert.ok(comments[0].body.startsWith(STACK_MERGE));
+  assert.match(comments[0].body, /gh stack merge/);
+});
+
+test("a stack merge that lands at once leaves no comment", async () => {
+  for (const asyncResult of ["merged", "enqueued"]) {
+    const { run, comments } = fakeRun({ live: STACK, asyncResult });
+    await evaluatePullRequest(run, bottom(), by("alice"));
+    assert.equal(comments.length, 0);
+  }
+});
+
+test("a refused stack merge quotes GitHub's reason", async () => {
+  const { run, comments } = fakeRun({ live: STACK, asyncResult: "failed" });
+  await evaluatePullRequest(run, bottom(), by("alice"));
+  assert.match(comments[0].body, /refused to merge this layer.*it is failed/);
+});
+
+test("an unavailable stack merge API points at gh stack merge", async () => {
+  const { run, comments, logs } = fakeRun({
+    live: STACK,
+    asyncError: new GitHubError(404, "Not Found"),
+  });
+  await evaluatePullRequest(run, bottom(), by("alice"));
+  assert.deepEqual(logs, ["#7: stack merge refused (404: Not Found)"]);
+  assert.match(comments[0].body, /404: Not Found.*gh stack merge/);
+});
+
+test("labelling a stacked layer twice leaves one comment", async () => {
+  const { run, comments } = fakeRun({ live: STACK });
+  await evaluatePullRequest(run, bottom(), by("alice"));
+  await evaluatePullRequest(run, bottom(), by("alice"));
+  assert.equal(comments.length, 1);
+});
+
+test("a stacked layer whose head moved is not merged", async () => {
+  const { run, calls } = fakeRun({
+    live: { ...STACK, head: { ...pull().head, sha: "def456" } },
+  });
+  await evaluatePullRequest(run, bottom(), by("alice"));
+  assert.deepEqual(acting(calls), []);
+});
+
+test("a stacked layer with an ignore label is not merged", async () => {
+  const { run, calls } = fakeRun({ live: STACK });
+  await evaluatePullRequest(run, bottom({ names: [MERGE, HOLD] }), by("alice"));
+  assert.deepEqual(acting(calls), []);
+});
+
+test("a stacked layer is not merged when the default branch requires no check", async () => {
+  const { run, calls, logs } = fakeRun({ live: STACK, rules: [] });
+  await evaluatePullRequest(run, bottom(), by("alice"));
+  assert.deepEqual(acting(calls), []);
+  assert.match(logs[0], /requires no status check/);
+});
+
+test("a held GitHub stack layer merges on retarget and reuses its comment", async () => {
+  const fake = fakeRun({ labelers: { [MERGE]: "alice" }, live: STACK });
+  await evaluatePullRequest(fake.run, pull(STACK), by("alice"));
+  await evaluatePullRequest(fake.run, bottom(), undefined, true);
+  assert.deepEqual(acting(fake.calls), ["merge 7@abc123 squash"]);
+  assert.equal(fake.comments.length, 1);
+  assert.doesNotMatch(fake.comments[0].body, /<!-- held/);
 });

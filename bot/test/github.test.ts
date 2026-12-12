@@ -371,6 +371,61 @@ test("mergePullRequest binds the merge to the head sha", async () => {
   assert.deepEqual(calls[0].body, { sha: "abc123", merge_method: "squash" });
 });
 
+test("mergeAsync binds the stack merge to the head sha", async () => {
+  const pending = { status: "pending", details: { message: "enqueued" } };
+  const { api, calls } = fakeGitHub({
+    "PUT /repos/acme/widgets/pulls/5/merge-async": {
+      status: 202,
+      body: pending,
+    },
+  });
+  const result = await api.mergeAsync(
+    "acme/widgets",
+    5,
+    "abc123",
+    "squash",
+    "ghs_x",
+  );
+  assert.deepEqual(result, pending);
+  assert.deepEqual(calls[0].body, {
+    sha: "abc123",
+    merge_method: "squash",
+    merge_action: "default",
+  });
+});
+
+test("mergeAsync returns a refused result and throws when unavailable", async () => {
+  const failed = { status: "failed", details: { message: "draft" } };
+  const refused = fakeGitHub({
+    "PUT /repos/acme/widgets/pulls/5/merge-async": {
+      status: 400,
+      body: failed,
+    },
+  });
+  assert.deepEqual(
+    await refused.api.mergeAsync("acme/widgets", 5, "a", "merge", "t"),
+    failed,
+  );
+  const missing = fakeGitHub({
+    "PUT /repos/acme/widgets/pulls/5/merge-async": {
+      status: 404,
+      body: { message: "Not Found" },
+    },
+  });
+  await assert.rejects(
+    missing.api.mergeAsync("acme/widgets", 5, "a", "merge", "t"),
+    (e: unknown) => e instanceof GitHubError && e.status === 404,
+  );
+});
+
+test("openPullRequestsFrom filters by the repository owner's branch", async () => {
+  const { api, calls } = fakeGitHub({
+    "GET /repos/acme/widgets/pulls": { status: 200, body: [] },
+  });
+  await api.openPullRequestsFrom("acme/widgets", "feature/a", "ghs_x");
+  assert.match(calls[0].url, /state=open&head=acme%3Afeature%2Fa$/);
+});
+
 test("a GraphQL error in a 200 response becomes a GitHubError", async () => {
   const { api } = fakeGitHub({
     "POST /graphql": {
