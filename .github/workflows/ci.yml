@@ -154,6 +154,8 @@ jobs:
       # Ignored in `check`: they build rustdoc JSON with the toolchain pinned here.
       - name: A facade keeps its surface across a crate split
         run: cargo test -p cargo-soothfast --bin cargo-soothfast reexport_tests -- --ignored
+      - name: The pinned nightly emits the rustdoc format the parser reads
+        run: cargo test -p cargo-soothfast --bin cargo-soothfast the_pinned_nightly_emits -- --ignored
 
   # Regenerate every derivable docs artifact on the default branch and commit
   # the result. Mirrors the spec workflow: a contributor never has to

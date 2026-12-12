@@ -667,4 +667,35 @@ mod tests {
         assert_eq!(built.stdout, b"out\n");
         assert_eq!(built.stderr, "oops\n");
     }
+
+    #[test]
+    #[ignore = "builds rustdoc JSON with the pinned nightly"]
+    fn the_pinned_nightly_emits_the_format_version_the_parser_reads() {
+        let action = concat!(env!("CARGO_MANIFEST_DIR"), "/../action.yml");
+        let action = std::fs::read_to_string(action).unwrap();
+        let pin = action
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("default: nightly-"))
+            .map(|date| format!("nightly-{date}"))
+            .unwrap();
+        let dir = std::env::temp_dir().join(format!("soothfast-format-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("lib.rs"), "pub fn f() {}\n").unwrap();
+        let status = std::process::Command::new("rustdoc")
+            .arg(format!("+{pin}"))
+            .args(["-Z", "unstable-options", "--output-format", "json"])
+            .args(["--crate-type", "lib", "--edition", "2024"])
+            .args(["lib.rs", "-o", "."])
+            .current_dir(&dir)
+            .status()
+            .unwrap();
+        assert!(status.success(), "rustdoc +{pin}");
+        let doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("lib.json")).unwrap()).unwrap();
+        assert_eq!(
+            doc["format_version"].as_u64(),
+            Some(super::RUSTDOC_FORMAT_VERSION),
+            "{pin}"
+        );
+    }
 }
