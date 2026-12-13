@@ -10,9 +10,17 @@
 <!-- What a consumer has to do. "Nothing" is a useful answer. -->
 <!-- /soothfast:notes -->
 
+### ✨ Features
+
+- Stacked pull request support in the bot (#648)
+
 ### 🐛 Fixes
 
 - Update serde_json past three advisories (#649)
+
+### 🔧 Internal
+
+- Pin rustdoc JSON to nightly-2026-12-12 (#647)
 
 
 ## 0.15.1 - 2026-12-05
