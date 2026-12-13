@@ -132,6 +132,7 @@ test("a signed pull_request delivery routes to work", async () => {
       target,
       pr: pullPayload(),
       labeler: undefined,
+      retargeted: false,
     },
   });
 });
@@ -149,6 +150,7 @@ for (const action of [
       target,
       pr: pullPayload(),
       labeler: undefined,
+      retargeted: false,
     });
   });
 }
@@ -163,6 +165,7 @@ test("pull_request labeled carries the label and the sender", () => {
     target,
     pr: pullPayload(),
     labeler: { label: "soothfast:merge", login: "alice" },
+    retargeted: false,
   });
 });
 
@@ -181,12 +184,40 @@ test("a labeled event on a closed pull request is ignored", () => {
   assert.equal(route("pull_request", closed as never), undefined);
 });
 
-test("a pull request into another base is ignored", () => {
+test("a pull request into another base routes for the stack check", () => {
+  const layer = pullPayload({ base: { ref: "feature-a" } });
   const other = pr("labeled", {
     label: { name: "soothfast:merge" },
-    pull_request: pullPayload({ base: { ref: "release/1.x" } }),
+    pull_request: layer,
   });
-  assert.equal(route("pull_request", other as never), undefined);
+  assert.deepEqual(route("pull_request", other as never), {
+    kind: "pull_request",
+    target,
+    pr: layer,
+    labeler: { label: "soothfast:merge", login: "alice" },
+    retargeted: false,
+  });
+});
+
+test("an edit that moves the base onto the default branch is a retarget", () => {
+  const moved = pr("edited", { changes: { base: { ref: { from: "a" } } } });
+  assert.deepEqual(route("pull_request", moved as never), {
+    kind: "pull_request",
+    target,
+    pr: pullPayload(),
+    labeler: undefined,
+    retargeted: true,
+  });
+});
+
+test("an edit that moves the base elsewhere is not a retarget", () => {
+  const layer = pullPayload({ base: { ref: "feature-b" } });
+  const moved = pr("edited", {
+    changes: { base: { ref: { from: "feature-a" } } },
+    pull_request: layer,
+  });
+  const work = route("pull_request", moved as never);
+  assert.equal(work?.kind === "pull_request" && work.retargeted, false);
 });
 
 test("a pull request with no labels is ignored", () => {

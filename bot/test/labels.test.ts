@@ -35,7 +35,7 @@ function pull(overrides: Partial<PullRequest> & { names?: string[] } = {}) {
       ref: "feature",
       repo: { full_name: "acme/widgets" },
     },
-    base: { repo: { full_name: "acme/widgets" } },
+    base: { ref: "main", repo: { full_name: "acme/widgets" } },
     updated_at: "2026-01-01T00:00:00Z",
     ...rest,
   } satisfies PullRequest;
@@ -458,6 +458,7 @@ const staleCases = [
   ["the head moved since it was labelled", { head: { sha: "def456" } }],
   ["auto-merge was queued meanwhile", { auto_merge: {} }],
   ["the pull request became a draft", { draft: true }],
+  ["the base moved off the default branch", { base: { ref: "feature-a" } }],
 ] as const;
 
 for (const [name, live] of staleCases) {

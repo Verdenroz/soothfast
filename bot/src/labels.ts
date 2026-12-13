@@ -5,6 +5,19 @@ import {
   type GitHubApi,
   type PullRequest,
 } from "./github.ts";
+import {
+  STACK_MERGE,
+  HELD_UPDATE,
+  UPDATE_CONFLICT,
+  conflictText,
+  heldAt,
+  heldText,
+  heldUpdateText,
+  movedText,
+  note,
+  parentBranch,
+  stackMergeText,
+} from "./stack.ts";
 import type { Labeler } from "./webhook.ts";
 
 type Action =
@@ -137,9 +150,79 @@ export async function evaluatePullRequest(
   run: Run,
   pr: PullRequest,
   labeler?: Labeler,
+  retargeted = false,
 ): Promise<void> {
   const context = await load(run);
-  if (context) await evaluate(context, pr, labeler);
+  if (!context) return;
+  if (pr.base.ref === run.defaultBranch) {
+    const resumed =
+      retargeted && !labeler ? await resume(context, pr) : labeler;
+    await evaluate(context, pr, resumed, undefined, retargeted);
+    return;
+  }
+  const parent = await parentBranch(run, pr);
+  if (parent) await holdLayer(context, pr, parent, labeler);
+}
+
+// A layer merges into its parent branch, never the default branch, so the bot
+// records a writer's label here and acts once GitHub retargets the layer.
+async function holdLayer(
+  context: Context,
+  pr: PullRequest,
+  parent: string,
+  labeler?: Labeler,
+): Promise<void> {
+  const { run, config } = context;
+  const tag = `#${pr.number}`;
+  const why = `it targets ${parent}, not ${run.defaultBranch}`;
+  const initial = gated(pr, config, labeler);
+  if (initial.ignored) return;
+  if (initial.declined) run.log(`${tag}: not merging, ${initial.declined}`);
+  if (!labeler) {
+    if (wantsUpdate(initial)) run.log(`${tag}: not updating, ${why}`);
+    return;
+  }
+  const gate = await byWriters(context, pr, initial, labeler);
+  if (gate.merge.length > 0) {
+    run.log(`${tag}: not merging yet, ${why}`);
+    const text = heldText(
+      labeler.label,
+      pr.head.sha,
+      parent,
+      run.defaultBranch,
+    );
+    await note(run, pr.number, STACK_MERGE, text);
+  }
+  if (gate.update.includes(labeler.label)) {
+    run.log(`${tag}: not updating, ${why}`);
+    const text = heldUpdateText(labeler.label, parent, run.defaultBranch);
+    await note(run, pr.number, HELD_UPDATE, text);
+  }
+}
+
+// A held label stands in for the writer's labeled delivery only while the head
+// is the commit it was applied to; any push since then needs a fresh label.
+async function resume(
+  { run, config }: Context,
+  pr: PullRequest,
+): Promise<Labeler | undefined> {
+  if (gated(pr, config).ignored) return undefined;
+  const held = await heldAt(run, pr.number);
+  if (!held || !present(pr, config.mergeLabels).includes(held.label))
+    return undefined;
+  if (held.sha !== pr.head.sha) {
+    run.log(`#${pr.number}: not merging, the head moved since ${held.label}`);
+    const text = movedText(held.label, held.sha, pr.head.sha);
+    await note(run, pr.number, STACK_MERGE, text);
+    return undefined;
+  }
+  const login = await run.github.lastLabeler(
+    run.repository,
+    pr.number,
+    held.label,
+    run.token,
+  );
+  return login ? { label: held.label, login } : undefined;
 }
 
 export async function evaluateOpen(source: Run): Promise<void> {
@@ -330,6 +413,7 @@ async function evaluate(
   pr: PullRequest,
   labeler?: Labeler,
   quota?: Quota,
+  retargeted = false,
 ): Promise<void> {
   const { run, config } = context;
   const initial = gated(pr, config, labeler);
@@ -346,7 +430,11 @@ async function evaluate(
   const actions = decide(pr, gate, checked, reason !== undefined, conflicts);
   for (const action of actions) {
     if (action.kind !== "update_branch") await perform(context, pr, action);
-    else if ((await updateBranch(context, pr)) && reason === "strict" && quota)
+    else if (
+      (await updateBranch(context, pr, retargeted)) &&
+      reason === "strict" &&
+      quota
+    )
       quota.strict--;
   }
 }
@@ -457,8 +545,14 @@ async function byWriters(
 
 // A delivery can be late, replayed or overtaken by a label removal, and its
 // payload is only a snapshot: enabling needs the live state to still match it.
-function unchanged(current: PullRequest, seen: PullRequest, label: string) {
+function unchanged(
+  current: PullRequest,
+  seen: PullRequest,
+  label: string,
+  defaultBranch: string,
+) {
   return (
+    current.base.ref === defaultBranch &&
     current.labels.some((l) => l.name === label) &&
     current.auto_merge === null &&
     !current.draft &&
@@ -473,6 +567,7 @@ const isAlreadyMergeable = (e: unknown) =>
 async function updateBranch(
   { run }: Context,
   pr: PullRequest,
+  retargeted: boolean,
 ): Promise<boolean> {
   const tag = `#${pr.number}`;
   return run.github
@@ -481,9 +576,16 @@ async function updateBranch(
       run.log(`${tag}: updated from ${run.defaultBranch}`);
       return true;
     })
-    .catch((e: unknown) => {
+    .catch(async (e: unknown) => {
       if (!(e instanceof GitHubError)) throw e;
       run.log(`${tag}: could not update (${e.status}: ${e.message})`);
+      if (retargeted && e.status === 422 && /conflict/i.test(e.message))
+        await note(
+          run,
+          pr.number,
+          UPDATE_CONFLICT,
+          conflictText(run.defaultBranch),
+        );
       return false;
     });
 }
@@ -506,10 +608,14 @@ async function perform(
       return;
     case "enable_auto_merge": {
       const current = await github.pullRequest(repository, pr.number, token);
-      if (!unchanged(current, pr, action.label)) {
+      if (!unchanged(current, pr, action.label, run.defaultBranch)) {
         run.log(
           `${tag}: not merging, it changed since ${action.label} was applied`,
         );
+        return;
+      }
+      if (current.stack) {
+        await mergeLayer(run, config, pr, action.label);
         return;
       }
       try {
@@ -542,4 +648,30 @@ async function perform(
     case "skip":
       run.log(`${tag}: not merging, ${action.reason}`);
   }
+}
+
+// GitHub refuses auto-merge on a stacked pull request; its async merge is the
+// only way to merge one, still bound to the head and judged by the branch rules.
+async function mergeLayer(
+  run: Run,
+  config: BotConfig,
+  pr: PullRequest,
+  label: string,
+): Promise<void> {
+  const { github, repository, token } = run;
+  const result = await github
+    .mergeAsync(repository, pr.number, pr.head.sha, config.mergeMethod, token)
+    .catch((e: unknown) => {
+      if (!(e instanceof GitHubError)) throw e;
+      return {
+        status: "refused",
+        details: { message: `${e.status}: ${e.message}` },
+      };
+    });
+  run.log(
+    `#${pr.number}: stack merge ${result.status} (${result.details.message})`,
+  );
+  if (result.status === "merged" || result.status === "enqueued") return;
+  const text = stackMergeText(label, pr.head.sha, result);
+  await note(run, pr.number, STACK_MERGE, text);
 }

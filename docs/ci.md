@@ -576,11 +576,56 @@ fails the job: a missing `jq`, a job without `id-token: write` and
 `environment: soothfast-bot`, or a `bot-token` leaves a notice, and an
 unreachable or refusing broker leaves a warning with the broker's reason.
 
+### Stacked pull requests
+
+A stacked pull request targets another open pull request's branch instead of
+the default branch: a layer of a GitHub stack (`gh stack`), or any pull
+request whose base is the head branch of another open pull request in the
+same repository. Only the bottom layer targets the default branch, and the
+bot never merges a layer into anything else.
+
+On an upper layer, `soothfast:merge` applied by a writer is held: the bot
+comments once that the merge waits and records the commit the label was
+applied to. When GitHub retargets the layer onto the default branch, which
+it does once the layer below merges, the bot queues it as if the label had
+just been applied, provided the label is still on and the head is still
+that commit. If the head moved, as it does when the stack is rebased, the
+comment says so and the label has to be applied again. `soothfast:update`
+on an upper layer does nothing and the bot comments once: `gh stack sync`
+and `gh stack rebase` keep the layers on top of each other, and a merge
+commit from the bot on a middle layer would leave the local and remote
+stack diverged. After a retarget the update label works as usual, and when
+the update conflicts with the default branch the bot comments once that
+the branch needs it merged in by hand. An ignore label keeps a layer from
+being held or queued.
+
+GitHub does not offer auto-merge on a pull request in a GitHub stack. On
+the bottom layer of one, `soothfast:merge` asks GitHub's asynchronous stack
+merge to merge that layer alone, bound to the labelled commit, under the
+same rules as auto-merge: a writer's label, no ignore label, not a draft,
+and a default branch that requires a status check. GitHub checks the
+branch rules when the merge runs, so a label applied before the required
+checks pass leaves the pull request open; the bot comments with what
+GitHub answered, and the label has to be applied again once the checks
+pass. The bottom layer of a chain that is not a GitHub stack gets ordinary
+auto-merge. To land a whole GitHub stack at once, run `gh stack merge
+<top>`, which merges every layer up to that one atomically.
+
+GitHub runs `pull_request` workflows for every layer of a GitHub stack as
+if it targeted the stack's base branch, so a workflow filtered with
+`on.pull_request.branches: [<default>]` still runs on upper layers. A chain
+that is not a GitHub stack is filtered by each pull request's own base, so
+such a workflow skips its upper layers until they are retargeted; drop the
+`branches` filter to test and gate every layer. The workflow `cargo
+soothfast init` writes has no filter, and its test and gate steps compare
+each layer with its own base branch.
+
 ### Limits
 
-- Only pull requests into the default branch are evaluated. For one
-  retargeted onto it, the next sweep handles its update label; apply
-  `soothfast:merge` again to queue it.
+- Only pull requests into the default branch, and the stacked layers above
+  them, are evaluated. For one retargeted onto the default branch from
+  anything but a parent pull request, the next sweep handles its update
+  label; apply `soothfast:merge` again to queue it.
 - A push or sweep stops starting pull requests when its remaining Workers
   subrequest budget cannot cover another, taking the least recently updated
   first among those the bot could act on. The broker logs when it truncates.

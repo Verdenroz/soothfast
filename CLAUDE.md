@@ -374,9 +374,13 @@ revoked after), and the action's label sweep POSTs land-mode OIDC to
 requests but never enables auto-merge. Only a writer's `labeled` delivery
 does, since GitHub drops auto-merge on a non-writer's push, and only for the
 head that was labelled (`expectedHeadOid`, after re-reading the pull
-request). Both read the `[bot]` table of `soothfast.toml` from the default
-branch and act on nothing for a repo without `labels = true` or with a
-malformed table. Gate comments, `deploy-docs`' gh-pages push, and the GitHub
+request). A stacked layer's label is held in a bot comment recording that
+head and acted on when the layer is retargeted onto the default branch at
+the same head; a GitHub stack's bottom layer merges through
+`merge-async` bound to it, since GitHub refuses auto-merge there. The
+webhook and the sweep both read the `[bot]` table of `soothfast.toml` from
+the default branch and act on nothing for a repo without `labels = true`
+or with a malformed table. Gate comments, `deploy-docs`' gh-pages push, and the GitHub
 Release all carry the bot identity this way; a fork pull request's own run
 has no OIDC token, so `comment.yml` renders and posts its verdict from
 `workflow_run`, falling back to `github.token` when the broker refuses. This repo's

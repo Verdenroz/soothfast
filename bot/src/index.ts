@@ -187,6 +187,7 @@ async function act(work: Work, env: Env, deps: Deps): Promise<void> {
     await privateKey(env.GITHUB_APP_PRIVATE_KEY),
     deps.now?.(),
   );
+  const slug = await appSlug(deps.github, env.GITHUB_APP_CLIENT_ID, jwt);
   const { token } = await deps.github.mintToken(
     target.installation,
     target.repositoryId,
@@ -200,12 +201,12 @@ async function act(work: Work, env: Env, deps: Deps): Promise<void> {
     target.repository,
     target.defaultBranch,
     fresh,
-    undefined,
+    `${slug}[bot]`,
     (m) => console.log(`${target.repository}: ${m}`),
   );
   try {
     if (work.kind === "pull_request")
-      await evaluatePullRequest(run, work.pr, work.labeler);
+      await evaluatePullRequest(run, work.pr, work.labeler, work.retargeted);
     else await evaluateOpen(run);
   } finally {
     await revoke(token, deps);

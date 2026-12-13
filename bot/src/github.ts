@@ -34,6 +34,11 @@ export interface IssueComment {
   user: { login: string } | null;
 }
 
+export interface AsyncMerge {
+  status: string;
+  details: { message: string };
+}
+
 export interface PullRequest {
   number: number;
   node_id: string;
@@ -46,7 +51,8 @@ export interface PullRequest {
     ref: string;
     repo: { id: number; full_name: string } | null;
   };
-  base: { repo: { id: number; full_name: string } };
+  base: { ref: string; repo: { id: number; full_name: string } };
+  stack?: { base: { ref: string } } | null;
   mergeable?: boolean | null;
   state?: string;
   updated_at: string;
@@ -156,6 +162,11 @@ export interface GitHubApi {
     base: string,
     token: string,
   ): Promise<PullRequest[]>;
+  openPullRequestsFrom(
+    repository: string,
+    head: string,
+    token: string,
+  ): Promise<PullRequest[]>;
   lastLabeler(
     repository: string,
     issue: number,
@@ -202,6 +213,13 @@ export interface GitHubApi {
     method: MergeMethod,
     token: string,
   ): Promise<void>;
+  mergeAsync(
+    repository: string,
+    number: number,
+    sha: string,
+    method: MergeMethod,
+    token: string,
+  ): Promise<AsyncMerge>;
   revoke(token: string): Promise<void>;
   appSlug(appJwt: string): Promise<string>;
 }
@@ -426,6 +444,11 @@ export function githubApi(fetchFn: typeof fetch = fetch): GitHubApi {
       const path = `/repos/${repository}/pulls?state=open&sort=updated&direction=desc&per_page=100&base=${encodeURIComponent(base)}`;
       return expectOk(await call<PullRequest[]>("GET", path, token));
     },
+    async openPullRequestsFrom(repository, head, token) {
+      const [owner] = repository.split("/");
+      const path = `/repos/${repository}/pulls?state=open&head=${encodeURIComponent(`${owner}:${head}`)}`;
+      return expectOk(await call<PullRequest[]>("GET", path, token));
+    },
     async lastLabeler(repository, issue, label, token) {
       const path = `/repos/${repository}/issues/${issue}/events?per_page=100`;
       const first = await call<IssueEvent[]>("GET", `${path}&page=1`, token);
@@ -513,6 +536,18 @@ export function githubApi(fetchFn: typeof fetch = fetch): GitHubApi {
           merge_method: method,
         }),
       );
+    },
+    async mergeAsync(repository, number, sha, method, token) {
+      const path = `/repos/${repository}/pulls/${number}/merge-async`;
+      const result = await call<AsyncMerge>("PUT", path, token, {
+        sha,
+        merge_method: method,
+        merge_action: "default",
+      });
+      // A refused (400) or already requested (409) merge still carries a result.
+      return [400, 409].includes(result.status)
+        ? result.json
+        : expectOk(result);
     },
     async revoke(token) {
       expectOk(await call<undefined>("DELETE", "/installation/token", token));
