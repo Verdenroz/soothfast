@@ -615,9 +615,48 @@ to land starts it over from the new tip and opens a fresh landing.</p>
 fails the job: a missing <code>jq</code>, a job without <code>id-token: write</code> and
 <code>environment: soothfast-bot</code>, or a <code>bot-token</code> leaves a notice, and an
 unreachable or refusing broker leaves a warning with the broker's reason.</p>
+<h3 id="stacked-pull-requests">Stacked pull requests<a class="anchor" href="#stacked-pull-requests" aria-label="Link to this section">#</a></h3>
+<p>A stacked pull request targets another open pull request's branch instead of
+the default branch: a layer of a GitHub stack (<code>gh stack</code>), or any pull
+request whose base is the head branch of another open pull request in the
+same repository. Only the bottom layer targets the default branch, and the
+bot never merges a layer into anything else.</p>
+<p>On an upper layer, <code>soothfast:merge</code> applied by a writer is held: the bot
+comments once that the merge waits and records the commit the label was
+applied to. When GitHub retargets the layer onto the default branch, which
+it does once the layer below merges, the bot queues it as if the label had
+just been applied, provided the label is still on and the head is still
+that commit. If the head moved, as it does when the stack is rebased, the
+comment says so and the label has to be applied again. <code>soothfast:update</code>
+on an upper layer does nothing and the bot comments once: <code>gh stack sync</code>
+and <code>gh stack rebase</code> keep the layers on top of each other, and a merge
+commit from the bot on a middle layer would leave the local and remote
+stack diverged. After a retarget the update label works as usual, and when
+the update conflicts with the default branch the bot comments once that
+the branch needs it merged in by hand. An ignore label keeps a layer from
+being held or queued.</p>
+<p>GitHub does not offer auto-merge on a pull request in a GitHub stack. On
+the bottom layer of one, <code>soothfast:merge</code> asks GitHub's asynchronous stack
+merge to merge that layer alone, bound to the labelled commit, under the
+same rules as auto-merge: a writer's label, no ignore label, not a draft,
+and a default branch that requires a status check. GitHub checks the
+branch rules when the merge runs, so a label applied before the required
+checks pass leaves the pull request open; the bot comments with what
+GitHub answered, and the label has to be applied again once the checks
+pass. The bottom layer of a chain that is not a GitHub stack gets ordinary
+auto-merge. To land a whole GitHub stack at once, run <code>gh stack merge
+&lt;top&gt;</code>, which merges every layer up to that one atomically.</p>
+<p>GitHub runs <code>pull_request</code> workflows for every layer of a GitHub stack as
+if it targeted the stack's base branch, so a workflow filtered with
+<code>on.pull_request.branches: [&lt;default&gt;]</code> still runs on upper layers. A chain
+that is not a GitHub stack is filtered by each pull request's own base, so
+such a workflow skips its upper layers until they are retargeted; drop the
+<code>branches</code> filter to test and gate every layer. The workflow <code>cargo
+soothfast init</code> writes has no filter, and its test and gate steps compare
+each layer with its own base branch.</p>
 <h3 id="limits">Limits<a class="anchor" href="#limits" aria-label="Link to this section">#</a></h3>
 <ul>
-<li>Only pull requests into the default branch are evaluated. For one retargeted onto it, the next sweep handles its update label; apply <code>soothfast:merge</code> again to queue it.</li>
+<li>Only pull requests into the default branch, and the stacked layers above them, are evaluated. For one retargeted onto the default branch from anything but a parent pull request, the next sweep handles its update label; apply <code>soothfast:merge</code> again to queue it.</li>
 <li>A push or sweep stops starting pull requests when its remaining Workers subrequest budget cannot cover another, taking the least recently updated first among those the bot could act on. The broker logs when it truncates.</li>
 <li>The broker caches each repository's <code>soothfast.toml</code> for up to 60 seconds per Worker instance, so a changed <code>[bot]</code> table can take that long to apply. A push to the default branch that changes the file, or whose commit list cannot show whether it did, drops the cache first.</li>
 <li>A pull request that is already mergeable on a merge-queue branch is not enqueued: GitHub refuses the direct merge, and the broker logs it. Apply <code>soothfast:merge</code> before its checks finish.</li>
@@ -1599,6 +1638,8 @@ installs the release matching your <code>Cargo.lock</code>.</p>
     <li><a class="toc-l3" href="#operator-steps">Operator steps</a></li>
   
     <li><a class="toc-l3" href="#reconciling-missed-deliveries">Reconciling missed deliveries</a></li>
+  
+    <li><a class="toc-l3" href="#stacked-pull-requests">Stacked pull requests</a></li>
   
     <li><a class="toc-l3" href="#limits">Limits</a></li>
   
