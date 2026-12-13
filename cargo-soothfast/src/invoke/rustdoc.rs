@@ -594,35 +594,35 @@ mod tests {
     #[test]
     fn only_a_missing_toolchain_is_blamed_on_the_toolchain() {
         use super::ToolchainTrouble::{Components, Missing};
-        let tc = "nightly-2026-08-07";
+        let tc = "nightly-2026-12-12";
         let blamed = [
             (
-                "error: toolchain 'nightly-2026-08-07-x86_64-unknown-linux-gnu' is not installed",
+                "error: toolchain 'nightly-2026-12-12-x86_64-unknown-linux-gnu' is not installed",
                 Missing,
             ),
             (
-                "error: 'nightly-2026-08-07' is not installed\nhelp: run `rustup toolchain install`",
+                "error: 'nightly-2026-12-12' is not installed\nhelp: run `rustup toolchain install`",
                 Missing,
             ),
             (
-                "error: toolchain 'nightly-2026-08-07' is not installable",
+                "error: toolchain 'nightly-2026-12-12' is not installable",
                 Missing,
             ),
-            ("error: no release found for 'nightly-2026-08-07'", Missing),
-            ("error: no such command: `+nightly-2026-08-07`", Missing),
+            ("error: no release found for 'nightly-2026-12-12'", Missing),
+            ("error: no such command: `+nightly-2026-12-12`", Missing),
             (
-                "info: syncing channel updates for 'nightly-2026-08-07'\n\
+                "info: syncing channel updates for 'nightly-2026-12-12'\n\
                  error: could not download file from \
-                 'https://static.rust-lang.org/dist/2026-08-07/channel-rust-nightly.toml.sha256'",
+                 'https://static.rust-lang.org/dist/2026-12-12/channel-rust-nightly.toml.sha256'",
                 Missing,
             ),
             (
-                "error: failed to install toolchain 'nightly-2026-08-07'",
+                "error: failed to install toolchain 'nightly-2026-12-12'",
                 Missing,
             ),
             (
                 "error: component 'rust-docs-json' for target 'x86_64-unknown-linux-gnu' \
-                 is unavailable for download for channel 'nightly-2026-08-07'",
+                 is unavailable for download for channel 'nightly-2026-12-12'",
                 Components,
             ),
         ];
@@ -635,14 +635,14 @@ mod tests {
         }
         let elsewhere = [
             "error: no library targets found in package `tool`",
-            "error: 'rustdoc' is not installed for the toolchain 'nightly-2026-08-07'",
+            "error: 'rustdoc' is not installed for the toolchain 'nightly-2026-12-12'",
             "error: 'cargo-clippy' is not installed for the toolchain \
-             'nightly-2026-08-07-x86_64-unknown-linux-gnu'",
+             'nightly-2026-12-12-x86_64-unknown-linux-gnu'",
             "error: component download failed for rust-docs-x86_64-unknown-linux-gnu",
             "error: toolchain 'stable' is not installed",
             "error: failed to run custom build command for `foo-sys v0.1.0`\n\
-             --- stderr\n  error: error downloading libfoo for 'nightly-2026-08-07'",
-            "error: foo-sys@0.1.0: failed to install libfoo for 'nightly-2026-08-07'",
+             --- stderr\n  error: error downloading libfoo for 'nightly-2026-12-12'",
+            "error: foo-sys@0.1.0: failed to install libfoo for 'nightly-2026-12-12'",
         ];
         for stderr in elsewhere {
             assert_eq!(super::toolchain_trouble(stderr, tc), None, "{stderr}");
@@ -666,5 +666,36 @@ mod tests {
         assert_eq!(built.status.code(), Some(3));
         assert_eq!(built.stdout, b"out\n");
         assert_eq!(built.stderr, "oops\n");
+    }
+
+    #[test]
+    #[ignore = "builds rustdoc JSON with the pinned nightly"]
+    fn the_pinned_nightly_emits_the_format_version_the_parser_reads() {
+        let action = concat!(env!("CARGO_MANIFEST_DIR"), "/../action.yml");
+        let action = std::fs::read_to_string(action).unwrap();
+        let pin = action
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("default: nightly-"))
+            .map(|date| format!("nightly-{date}"))
+            .unwrap();
+        let dir = std::env::temp_dir().join(format!("soothfast-format-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("lib.rs"), "pub fn f() {}\n").unwrap();
+        let status = std::process::Command::new("rustdoc")
+            .arg(format!("+{pin}"))
+            .args(["-Z", "unstable-options", "--output-format", "json"])
+            .args(["--crate-type", "lib", "--edition", "2024"])
+            .args(["lib.rs", "-o", "."])
+            .current_dir(&dir)
+            .status()
+            .unwrap();
+        assert!(status.success(), "rustdoc +{pin}");
+        let doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("lib.json")).unwrap()).unwrap();
+        assert_eq!(
+            doc["format_version"].as_u64(),
+            Some(super::RUSTDOC_FORMAT_VERSION),
+            "{pin}"
+        );
     }
 }

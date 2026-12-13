@@ -56,7 +56,7 @@ inputs:
       the nightly the released CLI was tested against; the Makefile reads it
       from here.
     required: false
-    default: nightly-2026-08-07
+    default: nightly-2026-12-12
   token:
     description: Token for the gate comment and repository lookups.
     required: false
