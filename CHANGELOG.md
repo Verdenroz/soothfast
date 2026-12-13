@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased (draft vs v0.15.1)
+
+<!-- soothfast:notes -->
+<!-- ### Overview -->
+<!-- What this release means for someone using it. One paragraph. -->
+
+<!-- ### Upgrade notes -->
+<!-- What a consumer has to do. "Nothing" is a useful answer. -->
+<!-- /soothfast:notes -->
+
+### 🐛 Fixes
+
+- Update serde_json past three advisories (#649)
+
+
 ## 0.15.1 - 2026-12-05
 
 <!-- soothfast:notes -->
