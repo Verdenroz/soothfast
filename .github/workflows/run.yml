@@ -1264,7 +1264,7 @@ jobs:
             hit=true
           done
           if [ "${hit:-}" = true ]; then
-            rustup toolchain install stable --profile minimal
+            rustup toolchain install stable --profile minimal --no-self-update
             echo "hit=true" >>"$GITHUB_OUTPUT"
           fi
       # Only this run's own legs. Several artifacts each land in a directory of
@@ -1450,7 +1450,7 @@ jobs:
             hit=true
           done
           if [ "${hit:-}" = true ]; then
-            rustup toolchain install stable --profile minimal
+            rustup toolchain install stable --profile minimal --no-self-update
             echo "hit=true" >>"$GITHUB_OUTPUT"
           fi
       # The claims job's merged baseline, so the pages carry the run's measured
@@ -1617,7 +1617,7 @@ jobs:
             hit=true
           done
           if [ "${hit:-}" = true ]; then
-            rustup toolchain install stable --profile minimal
+            rustup toolchain install stable --profile minimal --no-self-update
             echo "hit=true" >>"$GITHUB_OUTPUT"
           fi
       # The default branch's merged baseline from its last push. Without one

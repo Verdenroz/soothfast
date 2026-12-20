@@ -915,6 +915,41 @@ pub(in crate::plan) mod tests {
     }
 
     #[test]
+    fn shipped_toolchain_installs_never_self_update_rustup() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut files = vec![
+            root.join(".github/workflows/run.yml"),
+            root.join(".github/workflows/comment.yml"),
+            root.join("action.yml"),
+        ];
+        let mut dirs = vec![root.join("action")];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else {
+                    files.push(path);
+                }
+            }
+        }
+        for path in files {
+            let text = std::fs::read_to_string(&path).unwrap();
+            for line in text
+                .lines()
+                .filter(|l| l.contains("rustup toolchain install"))
+            {
+                assert!(
+                    line.contains("--no-self-update"),
+                    "{} installs a toolchain without --no-self-update: {}",
+                    path.display(),
+                    line.trim()
+                );
+            }
+        }
+    }
+
+    #[test]
     fn the_docs_job_builds_the_site_when_there_is_one() {
         let site = || Check {
             kind: "site",
