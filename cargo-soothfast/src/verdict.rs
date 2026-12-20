@@ -475,9 +475,19 @@ fn drop_warnings(output: &str) -> String {
     kept.join("\n")
 }
 
+/// The last [`TAIL_LINES`] lines of a job's output, with its `FAIL` rows moved
+/// to the front so a long passing listing cannot push them out.
 fn tail(output: &str) -> String {
-    let lines: Vec<&str> = output.lines().collect();
-    lines[lines.len().saturating_sub(TAIL_LINES)..].join("\n")
+    let (failing, others): (Vec<&str>, Vec<&str>) =
+        output.lines().partition(|l| l.starts_with("FAIL "));
+    let failing = &failing[..failing.len().min(TAIL_LINES)];
+    let room = TAIL_LINES - failing.len();
+    failing
+        .iter()
+        .chain(&others[others.len().saturating_sub(room)..])
+        .copied()
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn parse_reuse(output: &str) -> Option<Reuse> {
@@ -1302,6 +1312,19 @@ mod tests {
         let t = tail(&out);
         assert_eq!(t.lines().count(), 40);
         assert!(t.starts_with("l10") && t.ends_with("l49"));
+    }
+
+    #[test]
+    fn the_tail_leads_with_fail_rows_a_long_listing_would_push_out() {
+        let mut out: String = (0..5).map(|i| format!("FAIL  item{i} +9%\n")).collect();
+        out.extend((0..60).map(|i| format!("ok    item{i}\n")));
+        out.push_str("gate: FAILED (5 regression(s))\n");
+        let t = tail(&out);
+        let lines: Vec<&str> = t.lines().collect();
+        assert_eq!(lines.len(), 40);
+        assert!(lines[..5].iter().all(|l| l.starts_with("FAIL ")), "{t}");
+        assert_eq!(lines[5], "ok    item26");
+        assert_eq!(lines[39], "gate: FAILED (5 regression(s))");
     }
 
     #[test]
