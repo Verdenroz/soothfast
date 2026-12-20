@@ -384,6 +384,13 @@ fn dispatch(mut argv: Vec<String>) -> i32 {
         eprint!("{USAGE}");
         return 2;
     };
+    if cmd != "init"
+        && wants_help(&argv[1..])
+        && let Some(usage) = command_usage(&cmd)
+    {
+        print!("{usage}");
+        return 0;
+    }
     if let Some(rc) = every_package::dispatch(&argv) {
         return rc;
     }
@@ -424,6 +431,32 @@ fn dispatch(mut argv: Vec<String>) -> i32 {
             2
         }
     }
+}
+
+/// `--help` or `-h` among a command's own arguments, before any `--` that
+/// hands the rest to cargo or the test binary.
+fn wants_help(args: &[String]) -> bool {
+    args.iter()
+        .take_while(|a| *a != "--")
+        .any(|a| a == "--help" || a == "-h")
+}
+
+/// The lines of [`USAGE`] that describe `cmd`, under the usage header.
+fn command_usage(cmd: &str) -> Option<String> {
+    let mut lines = Vec::new();
+    let mut inside = false;
+    for line in USAGE.lines() {
+        if let Some(entry) = line.strip_prefix("  ").filter(|l| !l.starts_with(' ')) {
+            inside = entry.split_whitespace().next() == Some(cmd);
+        } else if !line.starts_with("   ") {
+            inside = false;
+        }
+        if inside {
+            lines.push(line);
+        }
+    }
+    (!lines.is_empty())
+        .then(|| format!("usage: cargo soothfast {cmd} ...\n\n{}\n", lines.join("\n")))
 }
 
 struct MeasureArgs {
@@ -595,6 +628,25 @@ mod tests {
 
     fn argv(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn help_prints_only_the_commands_own_usage() {
+        let gate = command_usage("gate").unwrap();
+        assert!(gate.contains("  gate     accept -p PKG"), "{gate}");
+        assert!(!gate.contains("  docs "), "{gate}");
+        let docs = command_usage("docs").unwrap();
+        assert!(docs.contains("  docs     check|accept|gen-tests"), "{docs}");
+        assert!(!docs.contains("  gate "), "{docs}");
+        assert!(command_usage("nope").is_none());
+    }
+
+    #[test]
+    fn help_after_a_double_dash_belongs_to_the_test_binary() {
+        assert!(wants_help(&argv(&["accept", "--help"])));
+        assert!(wants_help(&argv(&["-p", "x", "-h"])));
+        assert!(!wants_help(&argv(&["-p", "x", "--", "--help"])));
+        assert_eq!(dispatch(argv(&["soothfast", "gate", "--help"])), 0);
     }
 
     #[test]
