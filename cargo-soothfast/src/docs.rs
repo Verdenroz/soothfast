@@ -211,6 +211,9 @@ pub fn run(args: &[String]) -> i32 {
         Err(e) => return err(&e),
     }
 
+    if let Err(e) = missing_path(&invoke::project_root(), &a.paths) {
+        return err(&e);
+    }
     if a.binds_only && sub != "check" {
         return err("--binds-only applies to docs check only");
     }
@@ -264,6 +267,26 @@ pub fn run(args: &[String]) -> i32 {
 fn err(msg: &str) -> i32 {
     eprintln!("soothfast: {msg}");
     2
+}
+
+/// The first PATH argument that names nothing under `root`, as an error that
+/// points at the file when the argument is a `FILE:LINE` location.
+fn missing_path(root: &Path, paths: &[PathBuf]) -> Result<(), String> {
+    let Some(path) = paths.iter().find(|p| !root.join(p).exists()) else {
+        return Ok(());
+    };
+    let shown = path.display();
+    let file = path
+        .to_str()
+        .and_then(|p| p.rsplit_once(':'))
+        .filter(|(file, line)| line.parse::<usize>().is_ok() && root.join(file).is_file())
+        .map(|(file, _)| file);
+    Err(match file {
+        Some(file) => format!(
+            "{shown}: no such file; PATHS are files or directories, so pass {file} to cover every bind on that page"
+        ),
+        None => format!("{shown}: no such file or directory"),
+    })
 }
 
 /// Markdown files in scope: explicit paths (dirs recursed), or the `[docs]
@@ -1090,7 +1113,7 @@ fn reference_cmd(a: &DocsArgs) -> i32 {
 mod tests {
     use super::{
         DocsArgs, accept_scanned, blocks_named_in, capture_pages, check_scanned, head_for_sniff,
-        scan_at, single_package, takes_package, unscanned_marker_files,
+        missing_path, scan_at, single_package, takes_package, unscanned_marker_files,
     };
     use crate::{docs_binds, invoke};
     use std::collections::BTreeMap;
@@ -1298,6 +1321,18 @@ mod tests {
         invoke::git_in(&dir, &["init", "-q"]).unwrap();
         invoke::git_in(&dir, &["add", "-A"]).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_path_that_names_nothing_is_an_error() {
+        let dir = tracked_project("missing-path");
+        let paths = |ps: &[&str]| ps.iter().map(std::path::PathBuf::from).collect::<Vec<_>>();
+
+        assert_eq!(missing_path(&dir, &paths(&["book", "book/a.md"])), Ok(()));
+        let located = missing_path(&dir, &paths(&["book/a.md:1"])).unwrap_err();
+        assert!(located.contains("pass book/a.md"), "{located}");
+        let absent = missing_path(&dir, &paths(&["book/b.md"])).unwrap_err();
+        assert_eq!(absent, "book/b.md: no such file or directory");
     }
 
     #[test]
