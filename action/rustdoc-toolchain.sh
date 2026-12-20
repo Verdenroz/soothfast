@@ -15,5 +15,5 @@ if [ "${1:-}" = --print ]; then
   exit 0
 fi
 toolchain=${RUSTDOC_TOOLCHAIN:-$(pinned)}
-rustup toolchain install "$toolchain" --profile minimal
+rustup toolchain install "$toolchain" --profile minimal --no-self-update
 echo "SOOTHFAST_RUSTDOC_TOOLCHAIN=$toolchain" >>"$GITHUB_ENV"
