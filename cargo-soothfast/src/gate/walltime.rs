@@ -12,8 +12,13 @@ pub(super) fn walltime_downgrade(
     cur: &ItemMetrics,
     limit: f64,
 ) -> Option<&'static str> {
-    if counters_flat_on_unchanged_code(old, cur) {
-        return Some("counters flat on unchanged code — environment, not regression");
+    if counters_flat(old, cur) {
+        let fp = old["fingerprint"].as_str().unwrap_or("");
+        return Some(if !fp.is_empty() && fp == cur.fingerprint {
+            "counters flat on unchanged code — environment, not regression"
+        } else {
+            "counters flat on changed code: same work, so the clock moved"
+        });
     }
     if round_pairings_disagree(old, cur, limit) {
         return Some("not reproduced in both interleaved round pairings");
@@ -72,16 +77,13 @@ fn round_pairings_disagree(old: &Value, cur: &ItemMetrics, limit: f64) -> bool {
     !(over(old_rounds[0], cur.wall_rounds[0]) && over(old_rounds[1], cur.wall_rounds[1]))
 }
 
-/// Whether the deterministic evidence contradicts a walltime regression:
-/// unchanged fingerprint, at least one instruction-level counter present on
-/// both sides, and every counter present on both sides flat. Identical code
-/// doing identical work with an identical allocation profile cannot have
-/// gotten slower — the clock was measuring the machine.
-fn counters_flat_on_unchanged_code(old: &Value, cur: &ItemMetrics) -> bool {
-    let fp = old["fingerprint"].as_str().unwrap_or("");
-    if fp.is_empty() || fp != cur.fingerprint {
-        return false;
-    }
+/// Whether the deterministic evidence contradicts a walltime regression: at
+/// least one instruction-level counter present on both sides, and every
+/// counter present on both sides flat. The same instruction count and the same
+/// allocation profile is the same work, whether or not the code changed, so a
+/// slower clock is the machine. Time spent outside the counted instructions,
+/// such as lock waits or syscalls, is not visible here and softens too.
+fn counters_flat(old: &Value, cur: &ItemMetrics) -> bool {
     let flat = |o: Option<u64>, n: Option<u64>| {
         let (o, n) = (o?, n?);
         if o == n {

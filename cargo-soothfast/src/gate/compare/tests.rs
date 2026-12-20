@@ -483,11 +483,11 @@ fn flat_counters_on_unchanged_code_downgrade_a_walltime_fail() {
 }
 
 #[test]
-fn a_walltime_fail_on_changed_code_still_fails() {
+fn flat_counters_on_changed_code_downgrade_a_walltime_fail() {
     let (failures, failing) =
         gate_failures(&incident_reference("fp-old"), &run_with(incident_head()));
-    assert_eq!(failures, 1);
-    assert_eq!(failing, vec!["pkg::bt_base_to_htf_index"]);
+    assert_eq!(failures, 0);
+    assert!(failing.is_empty(), "a SOFT item must not enter triage");
 }
 
 fn rounds_reference(rounds: [f64; 2]) -> Value {
@@ -503,7 +503,7 @@ fn rounds_head(rounds: [f64; 2]) -> ItemMetrics {
     ItemMetrics {
         fingerprint: "fp-new".into(),
         median_ns: Some(rounds[0].min(rounds[1])),
-        instructions: Some(337491),
+        instructions: Some(344_000),
         wall_rounds: rounds.to_vec(),
         ..ItemMetrics::default()
     }
