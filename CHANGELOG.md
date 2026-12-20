@@ -16,6 +16,12 @@
 
 ### 🐛 Fixes
 
+- verdict: Lead a section's tail with its FAIL rows (#662)
+- gate: Soften walltime when counters are flat on changed code (#663)
+- cli: Print a command's usage for --help and -h (#661)
+- action: Install toolchains without self-updating rustup (#659)
+- docs: Reject a PATH that names no file or directory (#660)
+- sdk: Read page envelopes nested in a response (#653)
 - Update serde_json past three advisories (#649)
 
 ### 🔧 Internal
