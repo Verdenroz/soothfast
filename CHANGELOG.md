@@ -48,6 +48,7 @@ RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659.
 
 ### ✨ Features
 
+- verdict: Fold passing sections and the coverage table (#666)
 - Stacked pull request support in the bot (#648)
 - verdict: Fold passing sections and the coverage table (#666)
 
