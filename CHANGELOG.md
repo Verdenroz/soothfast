@@ -18,9 +18,11 @@ TypeScript SDK runtimes now find a page envelope (`items` with `pageInfo`)
 nested one level inside a response, so an `iter_*` pager on such an endpoint
 yields its items instead of an empty iterator. A walltime overrun on an item
 whose instructions, Ir and allocations stayed flat is now SOFT even when the
-item's code changed, with a reason that says so. The verdict comment leads each
-section with its `FAIL` rows, toolchain installs on consumer runners no longer
-try to update rustup, `docs` rejects a PATH that names nothing, and every
+item's code changed, with a reason that says so. The verdict comment keeps the
+summary line and the failing and advisory sections in view and folds the
+coverage table and the passing sections into collapsed blocks, so a large
+workspace that passed reads as one line. Each section leads with its `FAIL`
+rows, toolchain installs on consumer runners no longer try to update rustup, `docs` rejects a PATH that names nothing, and every
 command answers `--help`. `serde_json` in the lockfile moves past
 RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659.
 
@@ -40,11 +42,14 @@ RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659.
   instead of scanning nothing. Pass the file, not the `FILE:LINE` that
   `docs check` prints.
 - The stack support is in the hosted bot and needs no configuration.
+- A script that reads the verdict comment finds passing sections and the
+  coverage table inside `<details>` blocks now.
 <!-- /soothfast:notes -->
 
 ### ✨ Features
 
 - Stacked pull request support in the bot (#648)
+- verdict: Fold passing sections and the coverage table (#666)
 
 ### 🐛 Fixes
 
