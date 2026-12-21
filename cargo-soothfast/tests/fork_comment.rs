@@ -414,8 +414,11 @@ fn no_field_of_a_result_is_markup_outside_a_fence() {
             let heading =
                 line.starts_with("### `") && line.ends_with('`') && line.matches('`').count() == 2;
             let summary = line == "## soothfast verdict" || line.contains(" projects: ");
+            let fold = line == "</details>"
+                || (line.starts_with("<details><summary>Passing projects (")
+                    && line.ends_with(")</summary>"));
             assert!(
-                line.is_empty() || heading || summary || status(line),
+                line.is_empty() || heading || summary || fold || status(line),
                 "{line:?} in\n{body}"
             );
         }
