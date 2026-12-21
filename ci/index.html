@@ -1000,7 +1000,10 @@ lines of output, reuse counts, seconds) and uploads it as
 <code>soothfast-result-&lt;name&gt;</code>. The <code>verdict</code> job downloads them all, runs
 <code>cargo soothfast ci verdict</code>, and posts one comment marked
 <code>&lt;!-- soothfast-verdict --&gt;</code> with a section per project, regressed and
-errored first, then advisory. Shards of one project fold into one section.</p>
+errored first, then advisory. Shards of one project fold into one section.
+Those sections stay in view under the summary line. The coverage table and
+the passing sections sit in collapsed blocks below them, so a run where
+everything passed reads as its summary line.</p>
 <p>Each section keeps the output of its job without terminal colour codes, and
 without cargo's <code>warning:</code> blocks unless the job errored. A docs check that
 skipped its claims for lack of a measurement reads <code>pass (claims not
