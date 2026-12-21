@@ -12,6 +12,7 @@
 
 ### ✨ Features
 
+- verdict: Fold passing sections and the coverage table (#666)
 - Stacked pull request support in the bot (#648)
 
 ### 🐛 Fixes
