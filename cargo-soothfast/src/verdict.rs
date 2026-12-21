@@ -777,6 +777,43 @@ fn coverage_table(records: &[Record]) -> String {
     out
 }
 
+/// A block GitHub shows folded; the blank line lets markdown render inside.
+fn collapsed(summary: &str, body: &str) -> String {
+    format!("\n<details><summary>{summary}</summary>\n{body}\n</details>\n")
+}
+
+fn section(r: &Record) -> String {
+    let carried = r
+        .carried
+        .as_deref()
+        .map(|c| only(&short(c, SHORT_SHA), |c| c.is_ascii_hexdigit()))
+        .map(|sha| format!(" (carried from {sha})"))
+        .unwrap_or_default();
+    let mut out = format!(
+        "\n### `{}`\n{}{carried}{}{} | {} | {}s",
+        plain(&r.name),
+        r.verdict.name(),
+        if r.flaky { " (flaky)" } else { "" },
+        if r.unevaluated {
+            " (claims not evaluated)"
+        } else {
+            ""
+        },
+        known(&r.kind),
+        r.seconds
+    );
+    if let Some(u) = r.reuse {
+        out.push_str(&format!(
+            " | {}/{} items covered, measuring {}",
+            u.covered, u.total, u.measuring
+        ));
+    }
+    // The tail is the pull request's own output under a write-access
+    // author, so nothing in it may close the fence.
+    out.push_str(&format!("\n```\n{}\n```\n", r.tail.replace("```", "` ` `")));
+    out
+}
+
 fn render(records: &[Record], accepted: Option<&str>) -> String {
     let count = |v: Verdict| records.iter().filter(|r| r.verdict == v).count();
     let advisory = match count(Verdict::Advisory) {
@@ -796,36 +833,22 @@ fn render(records: &[Record], accepted: Option<&str>) -> String {
     if let Some(label) = accepted.filter(|_| count(Verdict::Regressed) > 0) {
         out.push_str(&format!("\nRegressions accepted by the `{label}` label.\n"));
     }
-    out.push_str(&coverage_table(records));
-    for r in records {
-        let carried = r
-            .carried
-            .as_deref()
-            .map(|c| only(&short(c, SHORT_SHA), |c| c.is_ascii_hexdigit()))
-            .map(|sha| format!(" (carried from {sha})"))
-            .unwrap_or_default();
-        out.push_str(&format!(
-            "\n### `{}`\n{}{carried}{}{} | {} | {}s",
-            plain(&r.name),
-            r.verdict.name(),
-            if r.flaky { " (flaky)" } else { "" },
-            if r.unevaluated {
-                " (claims not evaluated)"
-            } else {
-                ""
-            },
-            known(&r.kind),
-            r.seconds
+    let (open, settled): (Vec<&Record>, Vec<&Record>) =
+        records.iter().partition(|r| r.verdict < Verdict::Pass);
+    for r in open {
+        out.push_str(&section(r));
+    }
+    let table = coverage_table(records);
+    if !table.is_empty() {
+        let rows = records.iter().filter(|r| !r.coverage.is_empty()).count();
+        out.push_str(&collapsed(&format!("Coverage by package ({rows})"), &table));
+    }
+    if !settled.is_empty() {
+        let sections: String = settled.iter().map(|r| section(r)).collect();
+        out.push_str(&collapsed(
+            &format!("Passing projects ({})", settled.len()),
+            &sections,
         ));
-        if let Some(u) = r.reuse {
-            out.push_str(&format!(
-                " | {}/{} items covered, measuring {}",
-                u.covered, u.total, u.measuring
-            ));
-        }
-        // The tail is the pull request's own output under a write-access
-        // author, so nothing in it may close the fence.
-        out.push_str(&format!("\n```\n{}\n```\n", r.tail.replace("```", "` ` `")));
     }
     out
 }
@@ -1149,8 +1172,10 @@ mod tests {
                 && l != "## soothfast verdict"),
             "{body}"
         );
+        let own = ["<details>", "</details>", "<summary>", "</summary>"];
+        let text = own.iter().fold(body.clone(), |t, tag| t.replace(tag, ""));
         assert!(
-            !body.contains('<') && !body.contains("](") && !body.contains('@'),
+            !text.contains('<') && !text.contains("](") && !text.contains('@'),
             "{body}"
         );
         assert_eq!(
@@ -1182,8 +1207,10 @@ mod tests {
         assert_eq!(
             body,
             "## soothfast verdict\n2 projects: 0 regressed, 0 errored, 2 pass\n\
+             \n<details><summary>Passing projects (2)</summary>\n\
              \n### `GH-1`\npass (carried from ??a??e?) | ? | 1s\n```\nt\n```\n\
-             \n### `www.evil.example`\npass (carried from ????) | ? | 1s\n```\n## forged\n@someone\n```\n"
+             \n### `www.evil.example`\npass (carried from ????) | ? | 1s\n```\n## forged\n@someone\n```\n\
+             \n</details>\n"
         );
     }
 
@@ -1392,6 +1419,60 @@ mod tests {
         let pos = |n: &str| body.find(&format!("### `{n}`\n")).unwrap();
         assert!(pos("c") < pos("b") && pos("b") < pos("a") && pos("a") < pos("d"));
         assert!(body.contains("4 projects: 1 regressed, 1 errored, 2 pass"));
+    }
+
+    #[test]
+    fn failures_stay_visible_and_passes_and_coverage_fold_away() {
+        let mut cov = rec("coverage-core", Verdict::Pass, "");
+        cov.coverage = vec![figure("documented", 9, 10, None)];
+        let mut records = vec![
+            rec("a", Verdict::Pass, "fine"),
+            rec("b", Verdict::Regressed, "FAIL  parse  +12%"),
+            rec("c", Verdict::Advisory, "BREAKING  GET /x"),
+            cov,
+        ];
+        records.sort_by(|a, b| (a.verdict, &a.name).cmp(&(b.verdict, &b.name)));
+        let body = render(&records, None);
+        assert!(body.starts_with(
+            "## soothfast verdict\n4 projects: 1 regressed, 0 errored, 1 advisory, 2 pass\n"
+        ));
+        let fold = body.find("<details>").unwrap();
+        assert!(body.find("FAIL  parse").unwrap() < fold, "{body}");
+        assert!(body.find("BREAKING  GET /x").unwrap() < fold, "{body}");
+        assert!(
+            body.contains("<summary>Coverage by package (1)</summary>\n\n| package |"),
+            "{body}"
+        );
+        let passing = body
+            .find("<summary>Passing projects (2)</summary>")
+            .unwrap();
+        assert!(passing < body.find("### `a`").unwrap(), "{body}");
+        assert_eq!(
+            body.matches("<details>").count(),
+            body.matches("</details>").count()
+        );
+    }
+
+    #[test]
+    fn an_all_pass_verdict_is_a_headline_over_folded_sections() {
+        let body = render(&[rec("a", Verdict::Pass, "fine")], None);
+        let (head, rest) = body.split_once("<details>").unwrap();
+        assert!(!head.contains("###"), "{body}");
+        assert!(rest.contains("### `a`\npass"), "{body}");
+    }
+
+    #[test]
+    fn a_folded_oversized_body_still_fits() {
+        let big = "x".repeat(40_000);
+        let records = [
+            rec("a", Verdict::Regressed, "FAIL  kept"),
+            rec("b", Verdict::Pass, &big),
+            rec("c", Verdict::Pass, &big),
+        ];
+        let body = fit(&records, None);
+        assert!(body.chars().count() <= BODY_LIMIT);
+        assert!(body.contains("FAIL  kept") && body.contains(TRUNCATED));
+        assert!(body.ends_with("</details>\n"), "{body}");
     }
 
     #[test]
