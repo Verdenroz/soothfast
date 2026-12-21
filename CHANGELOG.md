@@ -1,19 +1,56 @@
 # Changelog
 
-## Unreleased (draft vs v0.15.1)
+## 0.16.0 - 2026-12-20
 
 <!-- soothfast:notes -->
-<!-- ### Overview -->
-<!-- What this release means for someone using it. One paragraph. -->
+### Overview
+A release for repositories that stack pull requests, raise their MSRV past
+1.99, page through generated SDK clients or gate on a busy self-hosted pool.
+soothfast-bot now recognises a stack layer. A merge label on an upper layer is
+held in one comment and takes effect when GitHub retargets the layer onto the
+default branch, as long as the head has not moved. The bottom layer of a GitHub
+stack merges through the stack merge endpoint, since GitHub offers no
+auto-merge there. The pinned rustdoc nightly moves from rustc 1.99 to 1.102, so
+a crate that declares `rust-version = "1.100"` builds its rustdoc JSON again.
+Both nightlies emit the same JSON format, and bind fingerprints, API surfaces,
+reference pages and generated specs come out identical. The Python and
+TypeScript SDK runtimes now find a page envelope (`items` with `pageInfo`)
+nested one level inside a response, so an `iter_*` pager on such an endpoint
+yields its items instead of an empty iterator. A walltime overrun on an item
+whose instructions, Ir and allocations stayed flat is now SOFT even when the
+item's code changed, with a reason that says so. The verdict comment keeps the
+summary line and the failing and advisory sections in view and folds the
+coverage table and the passing sections into collapsed blocks, so a large
+workspace that passed reads as one line. Each section leads with its `FAIL`
+rows, toolchain installs on consumer runners no longer try to update rustup, `docs` rejects a PATH that names nothing, and every
+command answers `--help`. `serde_json` in the lockfile moves past
+RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659.
 
-<!-- ### Upgrade notes -->
-<!-- What a consumer has to do. "Nothing" is a useful answer. -->
+### Upgrade notes
+- Bump the `uses:` pins and `soothfast_ref` together as usual.
+- A repository that sets `SOOTHFAST_RUSTDOC_TOOLCHAIN` or the
+  `rustdoc-toolchain` input itself keeps its own pin. Move it to
+  `nightly-2026-12-12` to match the default. Existing `soothfast.lock` binds
+  stay valid.
+- Regenerate SDKs with this CLI to pick up the pager fix. Generated runtime
+  files change; nothing in a client's API does.
+- A walltime regression with flat counters on changed code no longer fails the
+  gate. Time outside the counted instructions, such as a lock wait or a syscall
+  a change adds, now shows as SOFT, so read SOFT walltime lines on code you
+  changed.
+- `docs check|accept|capture` with a PATH that does not exist now exits 2
+  instead of scanning nothing. Pass the file, not the `FILE:LINE` that
+  `docs check` prints.
+- The stack support is in the hosted bot and needs no configuration.
+- A script that reads the verdict comment finds passing sections and the
+  coverage table inside `<details>` blocks now.
 <!-- /soothfast:notes -->
 
 ### ✨ Features
 
 - verdict: Fold passing sections and the coverage table (#666)
 - Stacked pull request support in the bot (#648)
+- verdict: Fold passing sections and the coverage table (#666)
 
 ### 🐛 Fixes
 
