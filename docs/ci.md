@@ -1069,6 +1069,9 @@ lines of output, reuse counts, seconds) and uploads it as
 `cargo soothfast ci verdict`, and posts one comment marked
 `<!-- soothfast-verdict -->` with a section per project, regressed and
 errored first, then advisory. Shards of one project fold into one section.
+Those sections stay in view under the summary line. The coverage table and
+the passing sections sit in collapsed blocks below them, so a run where
+everything passed reads as its summary line.
 
 Each section keeps the output of its job without terminal colour codes, and
 without cargo's `warning:` blocks unless the job errored. A docs check that
