@@ -729,6 +729,15 @@ mod tests {
     }
 
     #[test]
+    fn a_bind_accepted_into_the_folder_moves_a_rust_lane() {
+        let repo = repo("lane-fp-lock-folder");
+        let before = app(&repo);
+        repo.write("soothfast.lock.d/docs/app.run@00000000", "2 00ff\n");
+        repo.git(&["add", "."]);
+        assert_ne!(before, app(&repo));
+    }
+
+    #[test]
     fn the_scratch_paths_of_a_job_are_not_inputs() {
         let repo = repo("lane-fp-scratch");
         let first = app(&repo);
