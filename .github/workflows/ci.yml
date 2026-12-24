@@ -138,6 +138,8 @@ jobs:
           name: cargo-soothfast-bin
           path: bin
       - run: chmod +x bin/cargo-soothfast
+      # Without callgrind a complexity claim is judged on walltime, which a busy runner skews.
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq valgrind
       - run: make baselines
       - run: bin/cargo-soothfast docs check -p soothfast --baseline self README.md docs/index.md
       - run: bin/cargo-soothfast docs check -p soothfast-measure --baseline self docs/measuring.md docs/gating.md
@@ -194,6 +196,7 @@ jobs:
           name: cargo-soothfast-bin
           path: bin
       - run: chmod +x bin/cargo-soothfast
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq valgrind
       - run: make baselines
       - name: Regenerate captured doc output and reference pages
         run: |
@@ -292,6 +295,7 @@ jobs:
           name: cargo-soothfast-bin
           path: bin
       - run: chmod +x bin/cargo-soothfast
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq valgrind
       - run: make baselines
       - run: make docs-pages
       - run: bin/cargo-soothfast docs build --baseline self
