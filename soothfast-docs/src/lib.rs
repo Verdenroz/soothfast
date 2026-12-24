@@ -4,7 +4,7 @@
 //! - signatures can't rot: the API surface is read from rustdoc JSON
 //!   ([`surface`], [`mod@reference`], [`diff`]);
 //! - prose can't rot silently: bind blocks fingerprint the code they
-//!   describe, locked in `soothfast.lock` ([`markdown`], [`lockfile`]);
+//!   describe, locked under `soothfast.lock.d/docs/` ([`markdown`], [`lockfile`]);
 //! - examples can't rot: every markdown `rust` block becomes a generated
 //!   test, capture blocks become runnable examples ([`gentests`]);
 //! - numbers can't rot: quantitative claims in prose evaluate against the

@@ -1,8 +1,9 @@
 # Interchange formats
 
-Everything soothfast consumes is plain JSON. A tool in any language can feed
-`gate`, `docs check` and the reports by emitting these three formats; none of
-them needs Rust. Each has a JSON Schema (draft 2020-12), and a test in
+Everything soothfast consumes is plain JSON, apart from the one-line files of
+the [lock folder](#lockfile). A tool in any language can feed `gate`, `docs
+check` and the reports by emitting these three formats; none of them needs
+Rust. Each has a JSON Schema (draft 2020-12), and a test in
 `cargo-soothfast` validates real writer output against it, so the schemas
 cannot drift from the code.
 
@@ -10,7 +11,7 @@ cannot drift from the code.
 |---|---|---|---|
 | Runner records | [`runner-record.schema.json`](https://github.com/Verdenroz/soothfast/blob/master/schemas/runner-record.schema.json) | a bench binary's `--json` output | `measure`, `gate`, `spec` |
 | Baseline | [`baseline.schema.json`](https://github.com/Verdenroz/soothfast/blob/master/schemas/baseline.schema.json) | `measure --save-baseline` | `gate`, `docs check`, `report`, `trend` |
-| Lockfile | [`lock.schema.json`](https://github.com/Verdenroz/soothfast/blob/master/schemas/lock.schema.json) | `docs accept` | `docs check` |
+| Lockfile | [`lock.schema.json`](https://github.com/Verdenroz/soothfast/blob/master/schemas/lock.schema.json) | `docs accept`, `docs migrate` | `docs check` |
 
 The schemas describe what readers accept. Readers ignore unknown keys and
 default a missing one, so a schema marks a key `required` only where a reader
@@ -88,18 +89,30 @@ write one directly instead of providing a bench binary:
 
 ## Lockfile
 
-`soothfast.lock` at the workspace root pins the fingerprint of every bound
-item:
+The fingerprint of every bound item is pinned under `soothfast.lock.d/docs/`
+at the workspace root, one file per item. The file
+`soothfast.lock.d/docs/app.decode@<hash>` holds one line, the fingerprint
+format and the fingerprint:
+
+```text
+2 00ff00ff00ff00ff
+```
+
+[Living docs](living-docs.md#the-lock-folder) describes the file names; a long
+item's name is cut, and its line ends with the item as a third field.
+`soothfast.lock` beside the folder holds the entries that have no file yet,
+and the schema describes it:
 
 ```json
 {
-  "version": 2,
+  "version": 3,
   "binds": { "app::decode": "00ff00ff00ff00ff" }
 }
 ```
 
 `docs check` reports a bind stale when its current fingerprint differs from
-the locked one, and `docs accept` rewrites the file. `version` is the
-fingerprint format: a lock with a lower version reads as needing one
-re-accept, and a higher one is refused. Hand-writing the fingerprints of
-Rust items is not supported; a tool should let `docs accept` produce them.
+the locked one, and `docs accept` writes the folder. `version` 1 and 2 are
+fingerprint formats. `version` 3 is a lock that uses the folder, with entries
+in format 2. A lower format reads as needing one re-accept, and a higher one
+is refused. Hand-writing the fingerprints of Rust items is not supported; a
+tool should let `docs accept` produce them.
