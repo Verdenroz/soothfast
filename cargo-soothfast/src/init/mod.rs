@@ -33,7 +33,7 @@ pub(crate) use report::{Drift, drift};
 use report::{report, skips_workflow};
 pub(crate) use rust::benched;
 pub use rust::{RustPlan, has_markers, rust_plan};
-use scaffold::{Kind, scaffold};
+use scaffold::{Kind, read_text, scaffold};
 use target::target;
 pub use target::{ci, manifest, suites};
 use workflow::{COMMENT_WORKFLOW_PATH, WORKFLOW_PATH};
@@ -171,6 +171,12 @@ fn run_at(root: &Path, args: &[String]) -> i32 {
         for line in shadowed_ignores(root) {
             println!("{line}");
         }
+    }
+    if labels
+        && let Ok(Some(text)) = read_text(root, Path::new("soothfast.toml"))
+        && let Some(line) = bot::accept_advice(&text)
+    {
+        println!("{line}");
     }
     let callers = other_callers(root);
     for caller in &callers {

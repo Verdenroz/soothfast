@@ -37,8 +37,8 @@ pub(super) enum Kind {
     Section,
     /// The `[runner]` table, replaced when its labels change.
     Runner,
-    /// `[bot] labels = true`: the table is appended when absent and
-    /// never rewritten once the repo has one.
+    /// `[bot]` with `labels` and `accept` on: the table is appended when
+    /// absent and never rewritten once the repo has one.
     Bot,
     /// The `ci` key of the `[test]` table, set in place.
     TestCi,
@@ -329,7 +329,7 @@ pub(super) fn scaffold(ws: &Workspace) -> Vec<Scaffold> {
         files.push(Scaffold {
             path: "soothfast.toml".into(),
             kind: Kind::Bot,
-            content: "[bot]\nlabels = true\n".into(),
+            content: "[bot]\nlabels = true\naccept = true\n".into(),
         });
     }
     if !ws.docs_packages.is_empty() {

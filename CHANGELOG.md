@@ -13,11 +13,12 @@ stops applying once its reference has become cheaper than the one it was
 reviewed against. A writer can now also accept from the pull request itself:
 with `[bot] accept = true` the verdict comment offers a `/soothfast accept`
 command, and soothfast-bot commits the files once the command is posted with a
-reason. It is off by default. Merge and update labels now work on a fork that
-is behind on workflow files, and the bot comments with GitHub's reason when a
-merge is refused. Bench executables that a run is still using are no longer
-evicted from the binary store, and feature unification works when cargo is
-told to colour its output.
+reason. `cargo soothfast init` turns it on in a repository it sets up, and it
+stays off everywhere else until the key is added. Merge and update labels now
+work on a fork that is behind on workflow files, and the bot comments with
+GitHub's reason when a merge is refused. Bench executables that a run is still
+using are no longer evicted from the binary store, and feature unification
+works when cargo is told to colour its output.
 
 ### Upgrade notes
 - Raise the version everywhere before accepting anything with this CLI: the
@@ -31,11 +32,14 @@ told to colour its output.
   keep the `soothfast.lock` stub that `docs migrate` leaves. A
   `soothfast.lock` in format v1 needs `docs accept` instead.
 - To accept from a comment, set `accept = true` under `[bot]` last, after the
-  pins are raised. The hosted bot is ready for it. A self-hosted broker has to
-  run this release first, because an older one refuses the unknown key and
-  stops acting on labels too. Its App needs the Issue comment event with
-  Issues: Read-only, and Actions: Read-only. Docs binds can be accepted from a
-  comment only after `docs migrate`.
+  pins are raised. `cargo soothfast init` writes it with a new `[bot]` table.
+  It leaves an existing table alone and prints a reminder, so add the key there
+  by hand.
+- The hosted bot is ready for that key. A self-hosted broker has to run this
+  release first, because an older one refuses the unknown key and stops acting
+  on labels too. Until it is updated, remove the line `init` writes. Its App
+  needs the Issue comment event with Issues: Read-only, and Actions: Read-only.
+  Docs binds can be accepted from a comment only after `docs migrate`.
 - The offer comes from the reusable `run.yml`. `soothfast-gate.yml` and a plain
   `action.yml` setup do not show it.
 - A self-hosted App needs Workflows: Read and write for labels to land a fork
@@ -45,6 +49,7 @@ told to colour its output.
 
 ### ✨ Features
 
+- Turn comment accepts on in init (#684)
 - Accept regressions from a pull request comment (#680)
 - Record each gate accept in its own file (#678)
 - Lock each docs bind in its own file (#677)
