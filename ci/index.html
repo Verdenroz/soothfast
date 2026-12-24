@@ -556,6 +556,7 @@ installed the broker refuses to mint a token; the action warns and lands
 nothing as the bot instead of failing the job.</p>
 <figure class="code"><figcaption class="code-bar"><span class="code-lang">toml</span><button class="code-copy" type="button" data-copy>Copy</button></figcaption><pre><code><span class="tok-kw">[bot]</span>
 <span class="tok-ty">labels </span>= true                       # default false
+<span class="tok-ty">accept </span>= false                      # true: see &quot;Accept from a comment&quot;
 <span class="tok-ty">merge_labels </span>=<span class="tok-str"> [&quot;soothfast:merge&quot;]</span>
 <span class="tok-ty">update_labels </span>=<span class="tok-str"> [&quot;soothfast:update&quot;]</span>
 <span class="tok-ty">update_all </span>= false                  # true: keep every open, non-draft PR up to date
@@ -616,9 +617,9 @@ repository's "Automatically delete head branches" setting.</p>
 <h3 id="operator-steps">Operator steps<a class="anchor" href="#operator-steps" aria-label="Link to this section">#</a></h3>
 <p>Once per broker deployment (see <code>bot/</code>):</p>
 <ol>
-<li>In the App's settings, set the webhook URL to <code>https://&lt;worker&gt;/webhook</code>, choose a secret, and subscribe to the Pull request and Push events.</li>
+<li>In the App's settings, set the webhook URL to <code>https://&lt;worker&gt;/webhook</code>, choose a secret, and subscribe to the Pull request, Push and Issue comment events.</li>
 <li>Store the same secret in the Worker: `wrangler secret put GITHUB_WEBHOOK_SECRET<code>. Without it</code>/webhook` answers 500.</li>
-<li>The App needs Contents write, Pull requests write and Metadata read. Actions: Read-only is optional; it lets the broker verify the run a fork's verdict came from. Add it under the App's Permissions and events; until each installation accepts the new permission the broker keeps working without it. Workflows: Read and write is optional in the same way; it lets a label land or update a fork that is behind on workflow files. Only the token the broker uses for a writer's label on a fork carries it, never one a job receives, a sweep's or a comment's.</li>
+<li>The App needs Contents write, Pull requests write and Metadata read. Issues: Read-only delivers the Issue comment event. Actions: Read-only lets the broker read a proposal (see [Accept from a comment](#accept-from-a-comment)) and verify the run a fork's verdict came from. Add them under the App's Permissions and events; until each installation accepts a new permission the broker keeps working without it. Workflows: Read and write is optional in the same way; it lets a label land or update a fork that is behind on workflow files. Only the token the broker uses for a writer's label on a fork carries it, never one a job receives, a sweep's or a comment's.</li>
 </ol>
 <h3 id="reconciling-missed-deliveries">Reconciling missed deliveries<a class="anchor" href="#reconciling-missed-deliveries" aria-label="Link to this section">#</a></h3>
 <p>GitHub does not redeliver a webhook that failed. On default-branch pushes and
@@ -690,6 +691,71 @@ each layer with its own base branch.</p>
 </ul>
 <p>With <code>bot-token</code> there is no broker, so the label sweep leaves a notice and
 does nothing; only a broker, hosted or self-hosted, acts on labels.</p>
+<h2 id="accept-from-a-comment">Accept from a comment<a class="anchor" href="#accept-from-a-comment" aria-label="Link to this section">#</a></h2>
+<p>A writer can accept a gate regression or a stale docs bind from the pull
+request, without checking the branch out. It is off until <code>soothfast.toml</code>
+turns it on:</p>
+<figure class="code"><figcaption class="code-bar"><span class="code-lang">toml</span><button class="code-copy" type="button" data-copy>Copy</button></figcaption><pre><code><span class="tok-kw">[bot]</span>
+<span class="tok-ty">accept </span>= true                       # default false</code></pre></figure>
+<p>Add the key only once the broker in use knows it. A broker refuses a <code>[bot]</code>
+table with a key it does not know, which also stops the labels. The verdict
+job reads the key from the base branch and the broker from the default
+branch, so it takes effect once it has merged. <code>labels</code> does not have to be
+on.</p>
+<p>The App needs the Issue comment event with Issues: Read-only, and Actions:
+Read-only. Until an installation approves them, a comment does nothing or
+the bot's reply says which is missing.</p>
+<h3 id="what-the-verdict-offers">What the verdict offers<a class="anchor" href="#what-the-verdict-offers" aria-label="Link to this section">#</a></h3>
+<p>When a run has something to accept, the verdict comment lists it above the
+jobs' output, with the command to post:</p>
+<figure class="code"><figcaption class="code-bar"><span class="code-lang">text</span><button class="code-copy" type="button" data-copy>Copy</button></figcaption><pre><code>/soothfast accept 0123456789ab 9f2c4a1b7d8e3f60a5b4c3d2e1f00918
+gate mylib::bt_no_trade_risk_metrics
+reason: risk block now runs on zero-trade paths (bug fix)
+</code></pre></figure>
+<p>The first line names the pull request's head and the checksum of the
+proposal the run uploaded as <code>soothfast-accept-&lt;checksum&gt;</code>, kept for 14
+days. Then one line per item, <code>gate ITEM</code> or <code>docs ITEM</code>, in any order.
+Delete the lines you do not want to accept. Everything after <code>reason:</code> is
+the reason, up to 2000 characters over as many lines as it takes. A comment
+holding only <code>/soothfast accept</code> gets the current command as a reply.</p>
+<p>The verdict offers the metrics a gate is failing, as <code>gate accept</code> would
+record them. It does not offer near misses, ratchet failures, missing items,
+failed claims or numbers measured against a mismatched harness. It offers
+the binds <code>docs check</code> reports as not locked or STALE, but only when
+<code>soothfast.lock</code> is version 3. A docs bind is never put in the command for
+you unless it is the only thing to accept: re-read its prose first, then add
+its <code>docs</code> line. A proposal over 800 items or 1 MiB, or too long for the
+comment, is not offered, and the comment says to use the CLI.</p>
+<p>This comes from the <code>verdict</code> job of the reusable workflow. The
+<code>soothfast-gate.yml</code> comment and a plain <code>action.yml</code> setup do not offer it.</p>
+<h3 id="what-the-bot-does-with-it">What the bot does with it<a class="anchor" href="#what-the-bot-does-with-it" aria-label="Link to this section">#</a></h3>
+<p>Only someone with write, maintain or admin permission on the repository can
+accept; the bot does not answer anyone else. It commits the files <code>gate
+accept</code> and <code>docs accept</code> would write to the pull request's branch, as
+soothfast-bot, and replies with what it accepted. The reason is stored in
+each gate record and in the commit message; a docs lock file holds only a
+fingerprint, so the commit message is where a docs accept says why. The
+commit starts a new run, which is what turns the verdict green.</p>
+<p>The bot changes nothing, and says why, when:</p>
+<ul>
+<li>accepting is off, or the comment is not the command above;</li>
+<li>the pull request is closed, or its head has moved past the commit named, since the numbers were measured on that commit;</li>
+<li>the head branch is the default branch;</li>
+<li>soothfast-bot's own verdict comment does not offer that checksum for the head, so a command printed in a job's output or in another comment does nothing;</li>
+<li>no unexpired proposal with that checksum was uploaded by a run of that commit, or its bytes do not match it;</li>
+<li>an item is not in the proposal;</li>
+<li>a <code>docs</code> item is named and <code>soothfast.lock</code> is not version 3 (run `cargo soothfast docs migrate` first);</li>
+<li>GitHub refuses the commit.</li>
+</ul>
+<p>A pull request from a fork works the same way: the fork's own run uploads the
+proposal and <code>comment.yml</code> renders the command. The bot commits to the fork
+when it allows edits from maintainers. When it does not, the reply holds the
+files to add by hand.</p>
+<p>The numbers in a fork's offer are the ones its own run reported, and the
+reference column is its claim too. The bot refuses walltime from a fork,
+because the gate never compares a walltime reference with a later run. For
+every other metric an accept stops applying once the reference turns out
+cheaper than claimed, so an inflated one fails the next gate.</p>
 <h2 id="bringing-your-own-token">Bringing your own token<a class="anchor" href="#bringing-your-own-token" aria-label="Link to this section">#</a></h2>
 <p>If you would rather not depend on the broker, install your own GitHub App
 with Contents write, Pull requests write, and Metadata read, mint an
@@ -1671,6 +1737,12 @@ installs the release matching your <code>Cargo.lock</code>.</p>
     <li><a class="toc-l3" href="#stacked-pull-requests">Stacked pull requests</a></li>
   
     <li><a class="toc-l3" href="#limits">Limits</a></li>
+  
+    <li><a class="toc-l2" href="#accept-from-a-comment">Accept from a comment</a></li>
+  
+    <li><a class="toc-l3" href="#what-the-verdict-offers">What the verdict offers</a></li>
+  
+    <li><a class="toc-l3" href="#what-the-bot-does-with-it">What the bot does with it</a></li>
   
     <li><a class="toc-l2" href="#bringing-your-own-token">Bringing your own token</a></li>
   
