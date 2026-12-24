@@ -434,6 +434,16 @@ the bot acts, it neither queues nor merges anything. The bot never
 watches statuses; GitHub's auto-merge, rulesets and merge queue decide when
 the merge happens.
 
+When GitHub refuses the merge, the bot comments on the pull request with
+GitHub's reason, and edits that comment if a later attempt is refused too. A
+refused `soothfast:update` gets a comment when someone has just applied the
+label; a refusal during a later sweep is only logged.
+
+The labels work the same way on a pull request from a fork, with one limit:
+the bot can update a fork's branch only while its author leaves "Allow edits
+by maintainers" ticked. Without it the bot skips `soothfast:update` and says
+so in a comment. `soothfast:merge` does not need it.
+
 A pull request gate labelled `soothfast:perf-accepted` reports its
 regressions in the comment and passes; label the pull request, then re-run
 the failed gate. The label waives regressions only, never a gate that
