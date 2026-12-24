@@ -11,7 +11,10 @@ mod harness;
 mod identical;
 mod imported;
 mod measure;
+mod migrate;
 mod outcome;
+#[cfg(test)]
+mod record_tests;
 mod resolve;
 mod rounds;
 #[cfg(test)]
@@ -28,6 +31,7 @@ use self::harness::{
     harness_note, harness_reasons, harness_verdict, harness_waiver, triage_harness_note,
 };
 use self::imported::run_imported;
+use self::migrate::migrate_cmd;
 use self::outcome::{err, errored, errored_unbuilt, ratchet_in, triage};
 use self::resolve::{Resolved, assertion_failures, nothing_measured, resolve, write_gate_status};
 use crate::config::{self, Group};
@@ -42,6 +46,9 @@ pub(crate) use thresholds::{COUNTER_FLAT_ABS, COUNTER_FLAT_PCT};
 pub fn run(args: &[String]) -> i32 {
     if args.first().map(String::as_str) == Some("accept") {
         return accept_cmd(&args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("migrate") {
+        return migrate_cmd(&args[1..]);
     }
     let packages = packages_in(args);
     if packages.len() > 1 {
@@ -178,9 +185,9 @@ pub fn run(args: &[String]) -> i32 {
     }
     harness_note(&harness);
     let root = invoke::workspace_root().ok();
-    let accepted = root
+    let accepts = root
         .as_deref()
-        .and_then(|r| gate_lock::read(r).ok())
+        .map(gate_lock::load_or_warn)
         .unwrap_or_default();
     let buildcost_mode = g.common.backend.as_deref() == Some("buildcost");
     let ctx = CompareCtx {
@@ -190,7 +197,8 @@ pub fn run(args: &[String]) -> i32 {
         shard: g.common.shard,
         pkg: g.common.pkg.clone(),
         buildcost_mode,
-        accepted,
+        accepts,
+        ratchet: false,
         headroom_pct: None,
         walltime_advisory,
     };
@@ -215,6 +223,7 @@ pub fn run(args: &[String]) -> i32 {
                 println!("--- ratchet: {ratchet_name} ---");
                 let rctx = CompareCtx {
                     deps_mode: false,
+                    ratchet: true,
                     ..ctx.clone()
                 };
                 regressions += compare(

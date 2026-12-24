@@ -18,7 +18,8 @@ pub(super) fn ctx() -> CompareCtx {
         shard: None,
         pkg: None,
         buildcost_mode: false,
-        accepted: gate_lock::Entries::new(),
+        accepts: gate_lock::Accepts::default(),
+        ratchet: false,
         headroom_pct: None,
         walltime_advisory: false,
     }

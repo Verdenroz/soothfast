@@ -79,7 +79,8 @@ pub(super) fn run_imported(g: &GateArgs, root: &std::path::Path) -> i32 {
         shard: None,
         pkg: None,
         buildcost_mode: false,
-        accepted: gate_lock::read(root).unwrap_or_default(),
+        accepts: gate_lock::load_or_warn(root),
+        ratchet: false,
         headroom_pct: None,
         walltime_advisory,
     };

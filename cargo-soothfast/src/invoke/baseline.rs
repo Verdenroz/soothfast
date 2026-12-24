@@ -148,7 +148,7 @@ pub fn save_baseline_in(
     }
 
     write_baseline_in(root, name, &doc)?;
-    prune_absorbed_accepts(root, run);
+    crate::gate_lock::absorb(root, run);
     Ok(baseline_path(root, name))
 }
 
@@ -229,23 +229,6 @@ pub fn write_baseline_in(root: &Path, name: &str, doc: &Value) -> io::Result<()>
     let path = baseline_path(root, name);
     std::fs::create_dir_all(path.parent().expect("baseline path has a parent"))?;
     std::fs::write(&path, serde_json::to_string_pretty(doc)?)
-}
-
-/// Drop `soothfast-gate.lock` entries a fresh baseline has absorbed. Best
-/// effort: a baseline save must never fail because of the lock file.
-fn prune_absorbed_accepts(root: &Path, run: &Run) {
-    let Ok(entries) = crate::gate_lock::read(root) else {
-        return;
-    };
-    let (pruned, removed) = crate::gate_lock::prune_absorbed(&entries, run);
-    if removed.is_empty() {
-        return;
-    }
-    if crate::gate_lock::write(root, &pruned).is_ok() {
-        for id in removed {
-            println!("soothfast-gate.lock: {id} absorbed into the new baseline, entry removed");
-        }
-    }
 }
 
 /// Load a named baseline, if present.
