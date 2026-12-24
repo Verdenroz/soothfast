@@ -23,6 +23,8 @@ mod thresholds;
 pub(crate) mod unchanged;
 pub(crate) use self::unchanged::{bench_inputs_unchanged, bench_inputs_untouched};
 mod walltime;
+#[cfg(test)]
+mod worker_tests;
 
 use self::accept::{accept_cmd, offer};
 use self::args::{GateArgs, ImportArgs, against_ref_in, packages_in, with_package};
