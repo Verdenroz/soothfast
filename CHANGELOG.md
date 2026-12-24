@@ -1,13 +1,46 @@
 # Changelog
 
-## Unreleased (draft vs v0.16.0)
+## 0.17.0 - 2026-12-24
 
 <!-- soothfast:notes -->
-<!-- ### Overview -->
-<!-- What this release means for someone using it. One paragraph. -->
+### Overview
+A release for teams whose pull requests keep conflicting in the soothfast lock
+files. `gate accept` and `docs accept` now write one small file per bench and
+per bind under `soothfast.lock.d/`, so two branches that accept different
+things merge with plain git, on GitHub's merge button too. Accepts of the same
+bench from two branches are judged one at a time and never added up. An accept
+stops applying once its reference has become cheaper than the one it was
+reviewed against. A writer can now also accept from the pull request itself:
+with `[bot] accept = true` the verdict comment offers a `/soothfast accept`
+command, and soothfast-bot commits the files once the command is posted with a
+reason. It is off by default. Merge and update labels now work on a fork that
+is behind on workflow files, and the bot comments with GitHub's reason when a
+merge is refused. Bench executables that a run is still using are no longer
+evicted from the binary store, and feature unification works when cargo is
+told to colour its output.
 
-<!-- ### Upgrade notes -->
-<!-- What a consumer has to do. "Nothing" is a useful answer. -->
+### Upgrade notes
+- Raise the version everywhere before accepting anything with this CLI: the
+  installed `cargo-soothfast`, the crates, and the `uses:` pins with
+  `soothfast_ref`. An older CLI does not read `soothfast.lock.d/gate/`, so it
+  fails a regression accepted there. For docs binds it fails `docs check` and
+  asks for an upgrade.
+- Existing `soothfast-gate.lock` and `soothfast.lock` entries keep working and
+  nothing has to move. `cargo soothfast gate migrate` and `cargo soothfast docs
+  migrate` move them into the folder in one go. Commit `soothfast.lock.d/`, and
+  keep the `soothfast.lock` stub that `docs migrate` leaves. A
+  `soothfast.lock` in format v1 needs `docs accept` instead.
+- To accept from a comment, set `accept = true` under `[bot]` last, after the
+  pins are raised. The hosted bot is ready for it. A self-hosted broker has to
+  run this release first, because an older one refuses the unknown key and
+  stops acting on labels too. Its App needs the Issue comment event with
+  Issues: Read-only, and Actions: Read-only. Docs binds can be accepted from a
+  comment only after `docs migrate`.
+- The offer comes from the reusable `run.yml`. `soothfast-gate.yml` and a plain
+  `action.yml` setup do not show it.
+- A self-hosted App needs Workflows: Read and write for labels to land a fork
+  that is behind on workflow files.
+- `soothfast-docs` changed its `lockfile` API to read and write the folder.
 <!-- /soothfast:notes -->
 
 ### ✨ Features
