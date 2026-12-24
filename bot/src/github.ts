@@ -5,6 +5,8 @@ import {
   textToBase64Url,
   utf8,
 } from "./encoding.ts";
+import type { LockFile } from "./lockfiles.ts";
+import { readCapped } from "./zip.ts";
 
 const API = "https://api.github.com";
 const RS256 = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
@@ -54,8 +56,32 @@ export interface PullRequest {
   base: { ref: string; repo: { id: number; full_name: string } };
   stack?: { base: { ref: string } } | null;
   mergeable?: boolean | null;
+  maintainer_can_modify?: boolean;
   state?: string;
   updated_at: string;
+}
+
+export interface Artifact {
+  id: number;
+  name: string;
+  size_in_bytes: number;
+  expired: boolean;
+  created_at: string;
+  workflow_run: { id: number; head_sha: string } | null;
+}
+
+export interface Commit {
+  repository: string;
+  branch: string;
+  expectedHead: string;
+  headline: string;
+  body: string;
+  files: LockFile[];
+}
+
+export interface Committed {
+  oid: string;
+  url: string;
 }
 
 export interface WorkflowRun {
@@ -220,6 +246,19 @@ export interface GitHubApi {
     method: MergeMethod,
     token: string,
   ): Promise<AsyncMerge>;
+  artifacts(
+    repository: string,
+    name: string,
+    token: string,
+  ): Promise<Artifact[]>;
+  // `undefined` when the zip is over `maxBytes`.
+  artifactZip(
+    repository: string,
+    id: number,
+    maxBytes: number,
+    token: string,
+  ): Promise<Uint8Array | undefined>;
+  createCommit(commit: Commit, token: string): Promise<Committed>;
   revoke(token: string): Promise<void>;
   appSlug(appJwt: string): Promise<string>;
 }
@@ -320,6 +359,9 @@ function labeledBy(events: IssueEvent[], label: string): string | undefined {
     ?.login;
 }
 
+const base64 = (text: string) =>
+  btoa(Array.from(utf8(text), (b) => String.fromCharCode(b)).join(""));
+
 export function githubApi(fetchFn: typeof fetch = fetch): GitHubApi {
   const call = async <T>(
     method: string,
@@ -363,19 +405,19 @@ export function githubApi(fetchFn: typeof fetch = fetch): GitHubApi {
     }
     return pages.flat();
   };
-  const graphql = async (
+  const graphql = async <T>(
     query: string,
-    variables: Record<string, string>,
+    variables: Record<string, unknown>,
     token: string,
   ) => {
-    const result = await call<{ errors?: { message: string }[] }>(
-      "POST",
-      "/graphql",
-      token,
-      { query, variables },
-    );
-    const errors = expectOk(result)?.errors;
-    if (errors?.length) throw new GitHubError(result.status, errors[0].message);
+    const result = await call<{
+      data?: T;
+      errors?: { message: string }[];
+    }>("POST", "/graphql", token, { query, variables });
+    const body = expectOk(result);
+    if (body?.errors?.length)
+      throw new GitHubError(result.status, body.errors[0].message);
+    return body?.data;
   };
   return {
     async installationFor(repository, jwt) {
@@ -548,6 +590,68 @@ export function githubApi(fetchFn: typeof fetch = fetch): GitHubApi {
       return [400, 409].includes(result.status)
         ? result.json
         : expectOk(result);
+    },
+    async artifacts(repository, name, token) {
+      const path = `/repos/${repository}/actions/artifacts?name=${encodeURIComponent(name)}&per_page=100`;
+      const result = await call<{ artifacts: Artifact[] }>("GET", path, token);
+      return expectOk(result).artifacts;
+    },
+    // The signed URL carries its own credential and lives one minute; the
+    // token must not travel to the host that serves it.
+    async artifactZip(repository, id, maxBytes, token) {
+      const path = `/repos/${repository}/actions/artifacts/${id}/zip`;
+      const signed = await fetchFn(`${API}${path}`, {
+        headers: {
+          authorization: `Bearer ${token}`,
+          "user-agent": "soothfast-bot",
+          "x-github-api-version": "2022-11-28",
+        },
+        redirect: "manual",
+      });
+      const location = signed.headers.get("location");
+      if (signed.status !== 302 || !location?.startsWith("https://"))
+        throw new GitHubError(signed.status, "no artifact download");
+      const zip = await fetchFn(location, {
+        headers: { "user-agent": "soothfast-bot" },
+        redirect: "manual",
+      });
+      if (zip.status !== 200 || !zip.body)
+        throw new GitHubError(zip.status, "artifact download failed");
+      return readCapped(zip.body, maxBytes);
+    },
+    async createCommit(commit, token) {
+      const data = await graphql<{
+        createCommitOnBranch: { commit: Committed };
+      }>(
+        `
+          mutation ($input: CreateCommitOnBranchInput!) {
+            createCommitOnBranch(input: $input) {
+              commit {
+                oid
+                url
+              }
+            }
+          }
+        `,
+        {
+          input: {
+            branch: {
+              repositoryNameWithOwner: commit.repository,
+              branchName: commit.branch,
+            },
+            expectedHeadOid: commit.expectedHead,
+            message: { headline: commit.headline, body: commit.body },
+            fileChanges: {
+              additions: commit.files.map(({ path, content }) => ({
+                path,
+                contents: base64(content),
+              })),
+            },
+          },
+        },
+        token,
+      );
+      return data!.createCommitOnBranch.commit;
     },
     async revoke(token) {
       expectOk(await call<undefined>("DELETE", "/installation/token", token));
