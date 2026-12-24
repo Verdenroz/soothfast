@@ -246,6 +246,7 @@ let nextRepositoryId = 0;
 function fakeRun(world: World) {
   const calls: string[] = [];
   const logs: string[] = [];
+  const comments: string[] = [];
   const toml = world.toml === undefined ? ALWAYS : world.toml;
   const pulls = world.pulls ?? [];
   let permissionFailures = world.permissionFailures ?? 0;
@@ -330,6 +331,13 @@ function fakeRun(world: World) {
     async disableAutoMerge(id: string) {
       calls.push(`disable ${id}`);
     },
+    async listComments() {
+      return [];
+    },
+    async createComment(_r: string, number: number, body: string) {
+      calls.push(`comment ${number}`);
+      comments.push(body);
+    },
   } as unknown as GitHubApi;
   const run = {
     github,
@@ -341,7 +349,7 @@ function fakeRun(world: World) {
     botLogin: BOT,
     log: (message: string) => logs.push(message),
   };
-  return { run: { ...run, pulls }, calls, logs };
+  return { run: { ...run, pulls }, calls, logs, comments };
 }
 
 type FakeRun = ReturnType<typeof fakeRun>["run"];
@@ -398,8 +406,8 @@ test("an unstable-status rejection also merges", async () => {
   assert.equal(calls.at(-1), "merge 5@abc123 squash");
 });
 
-test("a refused merge is logged, not thrown", async () => {
-  const { run, logs } = fakeRun({
+test("a refused merge is logged and commented, not thrown", async () => {
+  const { run, logs, comments } = fakeRun({
     pulls: [pull({ names: [MERGE] })],
     permissions: { alice: "write" },
     enableError: new GitHubError(200, "Pull request is in clean status"),
@@ -410,16 +418,19 @@ test("a refused merge is logged, not thrown", async () => {
   assert.deepEqual(logs, [
     "#5: could not merge (405: Merge queue is required)",
   ]);
+  assert.equal(comments.length, 1);
+  assert.match(comments[0], /commit abc123 .*`Merge queue is required`/);
 });
 
-test("other enable errors do not merge", async () => {
-  const { run, calls } = fakeRun({
+test("other enable errors are commented and do not merge", async () => {
+  const { run, calls, comments } = fakeRun({
     pulls: [pull({ names: [MERGE] })],
     permissions: { alice: "write" },
     enableError: new GitHubError(200, "Auto merge is not allowed"),
     ...checks,
   });
-  await assert.rejects(evaluateOne(run, 5, labeledBy("alice")));
+  await evaluateOne(run, 5, labeledBy("alice"));
+  assert.match(comments[0], /`Auto merge is not allowed`/);
   assert.ok(!calls.some((c) => c.startsWith("merge")));
 });
 
@@ -455,6 +466,7 @@ test("a sweep with nothing actionable logs it", async () => {
 
 const staleCases = [
   ["the label was removed before evaluation", { names: [] }],
+  ["do-not-merge was added meanwhile", { names: [MERGE, HOLD] }],
   ["the head moved since it was labelled", { head: { sha: "def456" } }],
   ["auto-merge was queued meanwhile", { auto_merge: {} }],
   ["the pull request became a draft", { draft: true }],
@@ -649,8 +661,8 @@ test("the branch is compared only for a writer's update label", async () => {
   assert.ok(!calls.some((c) => c.startsWith("compare")));
 });
 
-test("a refused update is logged and does not fail the run", async () => {
-  const { run, logs } = fakeRun({
+test("a refused update is logged and commented for whoever applied the label", async () => {
+  const { run, logs, comments } = fakeRun({
     pulls: [pull({ names: [UPDATE] })],
     permissions: { alice: "write" },
     compareStatus: "behind",
@@ -658,6 +670,7 @@ test("a refused update is logged and does not fail the run", async () => {
   });
   await evaluateOne(run, 5, labeledBy("alice", UPDATE));
   assert.match(logs.at(-1)!, /could not update \(422: merge conflict\)/);
+  assert.match(comments[0], /commit abc123 .*`merge conflict`/);
 });
 
 test("a push evaluates only open pull requests with an update label", async () => {

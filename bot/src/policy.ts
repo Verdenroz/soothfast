@@ -46,6 +46,13 @@ export const RUN_PERMISSIONS: Record<string, string> = {
   actions: "read",
 };
 
+// GitHub needs workflows to merge or update a fork that lacks workflow changes
+// from the default branch. Never grant it to a token that leaves the Worker.
+export const FORK_PERMISSIONS: Record<string, string> = {
+  ...PERMISSIONS.land,
+  workflows: "write",
+};
+
 export const COMMENT_MAX_BYTES = 65536;
 
 const deny = (reason: string): Decision => ({ ok: false, reason });

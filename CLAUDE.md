@@ -369,7 +369,9 @@ requests write alone), that the `run_id` it sends is a `pull_request` run of
 that repository for that very pull request. The broker also acts on labels: App webhooks land on `/webhook`
 (HMAC-verified with `GITHUB_WEBHOOK_SECRET`, answered 202, worked in
 `waitUntil` with a token minted from the signed payload's installation and
-revoked after), and the action's label sweep POSTs land-mode OIDC to
+revoked after; a writer's merge or update label on a fork is acted on with a
+second token that adds workflows write, which GitHub requires to merge or
+update a fork that is behind on workflow files, where it is granted), and the action's label sweep POSTs land-mode OIDC to
 `/sweep`, which runs the same evaluator (`labels.ts`) over the open pull
 requests but never enables auto-merge. Only a writer's `labeled` delivery
 does, since GitHub drops auto-merge on a non-writer's push, and only for the
