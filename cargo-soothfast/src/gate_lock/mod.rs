@@ -6,8 +6,10 @@
 //! They sit outside the gitignored `.soothfast/` so that each one reaches a
 //! pull request diff.
 
+mod absorb;
 mod file;
 mod records;
+mod removals;
 mod resolve;
 
 use std::collections::BTreeMap;
@@ -15,8 +17,10 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
+pub use self::absorb::absorb;
 pub use self::file::{LOCKFILE, at, only_removes, prune_absorbed, read, write};
 pub use self::records::{DIR, Record, add};
+pub use self::removals::removals;
 pub use self::resolve::{Ask, Ceiling, ceiling, holds};
 
 /// One reviewed reason an entry's metrics were accepted or re-accepted.
@@ -52,6 +56,14 @@ pub fn load(root: &Path) -> Result<Accepts, String> {
         entries: read(root).map_err(|e| format!("{LOCKFILE}: {e}"))?,
         records: records::read(root)?,
     })
+}
+
+/// Whether `path`, from the workspace root, holds accepts.
+pub fn is_accept_path(path: &str) -> bool {
+    path == LOCKFILE
+        || path
+            .strip_prefix(DIR)
+            .is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// [`load`] for a gate run, which fails closed: with anything unreadable it

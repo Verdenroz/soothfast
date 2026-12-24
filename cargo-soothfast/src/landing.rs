@@ -55,15 +55,18 @@ pub struct Allowed {
     pub dirs: Vec<String>,
     /// The `[bot] landing_paths` globs.
     pub globs: Vec<String>,
-    /// Whether `soothfast-gate.lock` may change: only when the change drops
-    /// absorbed entries and touches no other.
-    pub lock: bool,
+    /// The accept files that may change, since the change only removes
+    /// accepts.
+    pub accepts: BTreeSet<String>,
 }
 
 impl Allowed {
     fn allows(&self, path: &str) -> bool {
-        (self.lock && path == gate_lock::LOCKFILE)
-            || self.files.contains(path)
+        // No glob reaches these: an accept is never generated.
+        if gate_lock::is_accept_path(path) {
+            return self.accepts.contains(path);
+        }
+        self.files.contains(path)
             || self.dirs.iter().any(|d| {
                 path.strip_prefix(d.as_str())
                     .is_some_and(|rest| rest.starts_with('/'))
@@ -209,7 +212,7 @@ fn read(root: &Path, base: &str, pr: &PullRequest) -> Result<bool, String> {
 }
 
 /// What regeneration can write under `root`, plus `[bot] landing_paths`, and
-/// whether the lock only lost entries since `base`'s merge-base.
+/// the accept files that only lost accepts since `base`'s merge-base.
 fn allowed(root: &Path, config: &Config, base: &str) -> Result<Allowed, String> {
     let (members, gated, captured) = match root.join("Cargo.toml").is_file() {
         true => (
@@ -225,19 +228,17 @@ fn allowed(root: &Path, config: &Config, base: &str) -> Result<Allowed, String> 
     allowed
         .files
         .extend(captured.into_iter().flat_map(|c| c.pages));
-    allowed.lock = lock_only_shrank(root, base).unwrap_or(false);
+    allowed.accepts = removed_accepts(root, base).unwrap_or_default();
     Ok(allowed)
 }
 
-/// Whether the lock at HEAD only drops entries the lock at `base`'s
-/// merge-base holds. A lock either side cannot read lands nothing.
-fn lock_only_shrank(root: &Path, base: &str) -> Result<bool, String> {
+/// The accept files HEAD only removed accepts from since `base`'s
+/// merge-base. Accepts either side cannot read land nothing.
+fn removed_accepts(root: &Path, base: &str) -> Result<BTreeSet<String>, String> {
     let merge_base =
         invoke::git_in(root, &["merge-base", base, "HEAD"]).map_err(|e| e.to_string())?;
-    Ok(gate_lock::only_removes(
-        &gate_lock::at(root, &merge_base)?,
-        &gate_lock::at(root, "HEAD")?,
-    ))
+    let removed = gate_lock::removals(root, &merge_base, Some("HEAD"))?;
+    Ok(removed.into_iter().flatten().collect())
 }
 
 /// The files the commits since `base`'s merge-base change, relative to
@@ -498,6 +499,55 @@ mod tests {
         assert!(!generated_push(&changed.root, "HEAD^", &[]));
         let added = pushed_lock("landing-lock-added", &["a"], &[("a", "h"), ("c", "h")]);
         assert!(!generated_push(&added.root, "HEAD^", &[]));
+    }
+
+    /// `pushed` with an accept record at the base, which the bot's commit
+    /// keeps or removes, adding or rewriting one when asked.
+    fn pushed_record(name: &str, change: impl FnOnce(&TempRepo, &Path)) -> TempRepo {
+        let repo = TempRepo::new(name);
+        repo.write("soothfast.toml", "[bot]\nlanding_paths = [\"**\"]\n");
+        repo.write("CHANGELOG.md", "one\n");
+        let record = gate_lock::Record {
+            item: "pkg::a".into(),
+            ..gate_lock::Record::default()
+        };
+        let record = gate_lock::add(&repo.root, record).unwrap();
+        repo.git(&["add", "-A"]);
+        repo.commit();
+        repo.write("CHANGELOG.md", "two\n");
+        change(&repo, &repo.root.join(gate_lock::DIR).join(record.name));
+        repo.git(&["add", "-A"]);
+        repo.git(&[
+            "-c",
+            "user.name=soothfast-bot[bot]",
+            "-c",
+            "user.email=bot@example.com",
+            "commit",
+            "-q",
+            "-m",
+            "land",
+        ]);
+        repo
+    }
+
+    #[test]
+    fn a_removed_record_lands_and_no_glob_lands_another_change_to_one() {
+        let removed = pushed_record("landing-record-removed", |_, path| {
+            std::fs::remove_file(path).unwrap();
+        });
+        assert!(generated_push(&removed.root, "HEAD^", &[]));
+        let added = pushed_record("landing-record-added", |repo, _| {
+            let record = gate_lock::Record {
+                item: "pkg::b".into(),
+                ..gate_lock::Record::default()
+            };
+            gate_lock::add(&repo.root, record).unwrap();
+        });
+        assert!(!generated_push(&added.root, "HEAD^", &[]));
+        let changed = pushed_record("landing-record-changed", |_, path| {
+            std::fs::write(path, "{\"item\": \"pkg::a\"}\n").unwrap();
+        });
+        assert!(!generated_push(&changed.root, "HEAD^", &[]));
     }
 
     #[test]
