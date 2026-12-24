@@ -197,6 +197,36 @@ pub fn accept(
     })
 }
 
+/// Move every lockfile entry into the folder and leave the stub, returning how
+/// many moved. An entry the folder already holds is dropped. Running it again
+/// changes nothing. A lockfile of another fingerprint format is refused.
+pub fn migrate(root: &Path) -> Result<usize, String> {
+    let lock = read(root)?;
+    let format = lock.file_format();
+    if format != VERSION {
+        let advice = if format < VERSION {
+            "re-verify each bind, then run `docs accept`"
+        } else {
+            "upgrade cargo-soothfast"
+        };
+        return Err(format!(
+            "{LOCKFILE} is format v{format}, which this build cannot move: {advice}"
+        ));
+    }
+    if !root.join(LOCKFILE).exists() && lock.folder.is_empty() {
+        return Ok(0);
+    }
+    let mut moved = 0;
+    for (item, fingerprint) in &lock.file {
+        if !lock.folder.contains_key(item) {
+            folder::write(root, item, fingerprint)?;
+            moved += 1;
+        }
+    }
+    write_file(root, FOLDER_VERSION, &Binds::new())?;
+    Ok(moved)
+}
+
 /// Locked binds that no marker in `bound` names. Only meaningful when
 /// `bound` holds the targets of every configured docs page.
 pub fn orphans(locked: &Binds, bound: &BTreeSet<&str>) -> Vec<String> {
@@ -374,6 +404,60 @@ mod tests {
         let lock = read(&root).unwrap();
         assert!(lock.binds().is_empty());
         assert_eq!(lock.file_format(), VERSION);
+    }
+
+    #[test]
+    fn migrate_moves_entries_without_overwriting_the_folder() {
+        let root = scratch("migrate");
+        v2(&root, &[("a::x", "1111"), ("b::y", "2222")]);
+        put(&root, "a::x", "2 9999\n");
+        assert_eq!(migrate(&root).unwrap(), 1);
+        let lock = read(&root).unwrap();
+        assert!(lock.file.is_empty());
+        assert_eq!(lock.binds(), binds(&[("a::x", "9999"), ("b::y", "2222")]));
+        assert!(old_release_asks_to_upgrade(&root));
+
+        let stub = lockfile_text(&root);
+        assert_eq!(migrate(&root).unwrap(), 0);
+        assert_eq!(lockfile_text(&root), stub);
+    }
+
+    #[test]
+    fn migrate_and_a_fresh_accept_write_the_same_stub() {
+        let (moved, fresh) = (scratch("stub-moved"), scratch("stub-fresh"));
+        v2(&moved, &[("a::x", "1111")]);
+        migrate(&moved).unwrap();
+        accept_all(&fresh, &[("b::y", "2222")]).unwrap();
+        assert_eq!(lockfile_text(&moved), lockfile_text(&fresh));
+    }
+
+    #[test]
+    fn migrate_without_a_lock_writes_nothing() {
+        let root = scratch("migrate-nothing");
+        assert_eq!(migrate(&root).unwrap(), 0);
+        assert!(!root.join(LOCKFILE).exists());
+    }
+
+    #[test]
+    fn migrate_refuses_another_format() {
+        for (version, advice) in [(1, "`docs accept`"), (FOLDER_VERSION + 1, "upgrade")] {
+            let root = scratch("migrate-format");
+            write_file(&root, version, &binds(&[("a::x", "1111")])).unwrap();
+            let before = lockfile_text(&root);
+            let err = migrate(&root).unwrap_err();
+            assert!(err.contains(advice), "{err}");
+            assert_eq!(lockfile_text(&root), before);
+            assert!(!root.join(FOLDER).exists());
+        }
+    }
+
+    #[test]
+    fn a_partly_moved_lockfile_asks_an_old_release_to_upgrade() {
+        let root = scratch("partly-moved");
+        v2(&root, &[("a::x", "1111"), ("b::y", "2222")]);
+        accept_all(&root, &[("a::x", "9999")]).unwrap();
+        assert!(!read(&root).unwrap().file.is_empty());
+        assert!(old_release_asks_to_upgrade(&root));
     }
 
     #[test]

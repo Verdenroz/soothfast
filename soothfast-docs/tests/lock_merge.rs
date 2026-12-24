@@ -170,3 +170,41 @@ fn unbinding_one_item_and_changing_another_merge() {
         assert_eq!(repo.locked(), binds(&[("a::x", "11"), ("a::z", "cc")]));
     }
 }
+
+fn migrate(repo: &Repo) {
+    lockfile::migrate(&repo.0).unwrap();
+}
+
+#[test]
+fn two_branches_migrating_merge() {
+    let repo = Repo::new("both-migrate", v2_base);
+    assert!(repo.merge(migrate, migrate));
+    assert_eq!(repo.locked(), binds(&BASE));
+}
+
+#[test]
+fn accepting_a_new_bind_while_the_other_branch_migrates_merges() {
+    let new = ("b::new", "44");
+    let accept = move |r: &Repo| r.accept(&[BASE[0], BASE[1], BASE[2], new]);
+    for (tag, migrate_is_ours) in [("migrate-ours", true), ("migrate-theirs", false)] {
+        let repo = Repo::new(tag, v2_base);
+        let merged = if migrate_is_ours {
+            repo.merge(migrate, accept)
+        } else {
+            repo.merge(accept, migrate)
+        };
+        assert!(merged);
+        assert_eq!(repo.locked(), binds(&[BASE[0], BASE[1], BASE[2], new]));
+        assert!(lockfile::read(&repo.0).unwrap().file.is_empty());
+    }
+}
+
+/// Neither branch's file exists in the base, so git cannot tell which of the
+/// two fingerprints is the newer one.
+#[test]
+fn changing_a_bind_while_the_other_branch_migrates_it_conflicts() {
+    let repo = Repo::new("migrate-changed", v2_base);
+    assert!(!repo.merge(|r| r.accept(&[("a::x", "aa"), BASE[1], BASE[2]]), migrate,));
+    let err = lockfile::read(&repo.0).unwrap_err();
+    assert!(err.contains(&lockfile::file_name("a::x")), "{err}");
+}

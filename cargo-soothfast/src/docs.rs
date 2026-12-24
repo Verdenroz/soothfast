@@ -1,4 +1,4 @@
-//! `cargo soothfast docs <check|accept|gen-tests|capture|diff|reference|stats>` —
+//! `cargo soothfast docs <check|accept|migrate|gen-tests|capture|diff|reference|stats>` —
 //! the docs-engine commands, driving `soothfast-docs`.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -112,7 +112,7 @@ fn takes_package(sub: &str) -> bool {
 pub fn run(args: &[String]) -> i32 {
     let Some(sub) = args.first().cloned() else {
         eprintln!(
-            "soothfast: usage: cargo soothfast docs check|accept|gen-tests|capture|diff|reference|routes|stats|build|serve|gh-deploy"
+            "soothfast: usage: cargo soothfast docs check|accept|migrate|gen-tests|capture|diff|reference|routes|stats|build|serve|gh-deploy"
         );
         return 2;
     };
@@ -229,6 +229,10 @@ pub fn run(args: &[String]) -> i32 {
     match sub.as_str() {
         "check" => check(&a),
         "accept" => accept(&a),
+        "migrate" if a.pkg.is_some() || !a.paths.is_empty() => {
+            err("docs migrate takes no -p and no PATH args (it moves the whole lock)")
+        }
+        "migrate" => migrate(&invoke::project_root()),
         "gen-tests" => gen_tests(&a),
         "capture" => capture(&a),
         "diff" => surface_diff(&a),
@@ -751,6 +755,19 @@ fn accept_scanned(a: &DocsArgs, scanned: &Scanned) -> i32 {
         );
     }
     0
+}
+
+fn migrate(root: &Path) -> i32 {
+    match lockfile::migrate(root) {
+        Ok(moved) => {
+            println!(
+                "docs migrate: moved {moved} bind(s) to {}",
+                lockfile::FOLDER
+            );
+            0
+        }
+        Err(e) => err(&e),
+    }
 }
 
 fn stats(a: &DocsArgs) -> i32 {
@@ -1470,6 +1487,14 @@ mod tests {
         assert_eq!(run(&["check", "--claims-only", "--skip-claims"]), 2);
         assert_eq!(run(&["check", "--no-claims", "--claims-only"]), 2);
         assert_eq!(run(&["accept", "--no-claims"]), 2);
+    }
+
+    #[test]
+    fn migrate_takes_no_package_or_path() {
+        let run =
+            |args: &[&str]| super::run(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(run(&["migrate", "-p", "demo"]), 2);
+        assert_eq!(run(&["migrate", "Cargo.toml"]), 2);
     }
 
     #[test]
