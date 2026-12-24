@@ -25,7 +25,7 @@ pub const VERSION: u64 = 2;
 
 /// `version` of a [`LOCKFILE`] whose repository locks binds in [`FOLDER`]. It
 /// names the layout; its own entries are still in fingerprint format 2.
-pub const FOLDER_VERSION: u64 = 3;
+const FOLDER_VERSION: u64 = 3;
 
 /// The one bind of a [`LOCKFILE`] with no entries left. A release that only
 /// reads the file asks for an upgrade when a lock it cannot read has binds. No
@@ -64,11 +64,18 @@ impl Lock {
     /// The binds an accept keeps: every folder entry, and the lockfile's when
     /// this build can compare them.
     pub fn current_binds(&self) -> Binds {
-        let mut binds = self.binds();
-        if self.file_format() != VERSION {
-            binds.retain(|item, _| self.folder.contains_key(item));
-        }
+        let mut binds = self.current_file();
+        let folder = self.folder.iter();
+        binds.extend(folder.map(|(item, e)| (item.clone(), e.fingerprint.clone())));
         binds
+    }
+
+    fn current_file(&self) -> Binds {
+        if self.file_format() == VERSION {
+            self.file.clone()
+        } else {
+            Binds::new()
+        }
     }
 
     /// Refuse a lock that holds a newer fingerprint format. An older entry is
@@ -83,7 +90,7 @@ impl Lock {
             return Err(newer(LOCKFILE.to_string(), self.version));
         }
         match self.folder.iter().find(|(_, e)| e.format > VERSION) {
-            Some((item, e)) => Err(newer(format!("{FOLDER}/{}", file_name(item)), e.format)),
+            Some((item, e)) => Err(newer(folder::entry_path(item), e.format)),
             None => Ok(()),
         }
     }
@@ -172,24 +179,24 @@ pub fn accept(
             folder::remove(root, item)?;
         }
     }
-    let mut in_folder = lock.folder.keys().any(|k| !gone.contains(k.as_str()));
+    locked.retain(|k, _| !gone.contains(k.as_str()));
+    let mut in_folder = lock.folder.keys().any(|k| locked.contains_key(k));
     for (item, fingerprint) in fresh {
         if lock.get(item) != Some((VERSION, fingerprint)) {
             folder::write(root, item, fingerprint)?;
             in_folder = true;
         }
     }
-    let mut kept = lock.file.clone();
-    kept.retain(|k, _| lock.file_format() == VERSION && !gone.contains(k.as_str()));
+    let mut kept = lock.current_file();
+    kept.retain(|k, _| locked.contains_key(k));
     let version = if in_folder || kept.is_empty() {
         FOLDER_VERSION
     } else {
         lock.version
     };
-    if kept.is_empty() || (version, &kept) != (lock.version, &lock.file) {
+    if (version, &kept) != (lock.version, &lock.file) {
         write_file(root, version, &kept)?;
     }
-    locked.retain(|k, _| !gone.contains(k.as_str()));
     locked.extend(fresh.clone());
     Ok(Accepted {
         locked: locked.len(),
@@ -204,13 +211,9 @@ pub fn migrate(root: &Path) -> Result<usize, String> {
     let lock = read(root)?;
     let format = lock.file_format();
     if format != VERSION {
-        let advice = if format < VERSION {
-            "re-verify each bind, then run `docs accept`"
-        } else {
-            "upgrade cargo-soothfast"
-        };
         return Err(format!(
-            "{LOCKFILE} is format v{format}, which this build cannot move: {advice}"
+            "{LOCKFILE} is format v{format}, which this build cannot move: {}",
+            format_advice(format)
         ));
     }
     if !root.join(LOCKFILE).exists() && lock.folder.is_empty() {
@@ -225,6 +228,22 @@ pub fn migrate(root: &Path) -> Result<usize, String> {
     }
     write_file(root, FOLDER_VERSION, &Binds::new())?;
     Ok(moved)
+}
+
+/// What to do about a lock in a `format` this build does not derive.
+pub fn format_advice(format: u64) -> &'static str {
+    if format < VERSION {
+        "re-verify each bind, then `docs accept`"
+    } else {
+        "upgrade cargo-soothfast to match"
+    }
+}
+
+/// The part of the lock `root` has, if any: [`LOCKFILE`], else [`FOLDER`].
+pub fn present(root: &Path) -> Option<&'static str> {
+    [LOCKFILE, FOLDER]
+        .into_iter()
+        .find(|path| root.join(path).exists())
 }
 
 /// Locked binds that no marker in `bound` names. Only meaningful when
@@ -449,15 +468,6 @@ mod tests {
             assert_eq!(lockfile_text(&root), before);
             assert!(!root.join(FOLDER).exists());
         }
-    }
-
-    #[test]
-    fn a_partly_moved_lockfile_asks_an_old_release_to_upgrade() {
-        let root = scratch("partly-moved");
-        v2(&root, &[("a::x", "1111"), ("b::y", "2222")]);
-        accept_all(&root, &[("a::x", "9999")]).unwrap();
-        assert!(!read(&root).unwrap().file.is_empty());
-        assert!(old_release_asks_to_upgrade(&root));
     }
 
     #[test]

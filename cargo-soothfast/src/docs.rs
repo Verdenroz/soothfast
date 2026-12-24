@@ -538,14 +538,18 @@ fn check_scanned(a: &DocsArgs, scanned: &Scanned) -> i32 {
 
     // 1. Bind fingerprints vs soothfast.lock.
     let any_binds = !a.claims_only && scanned.docs.iter().any(|(_, d, _)| !d.binds.is_empty());
+    let lock = if a.claims_only {
+        lockfile::Lock::default()
+    } else {
+        match lockfile::read(&scanned.root) {
+            Ok(l) => l,
+            Err(e) => return err(&format!("cannot read the docs lock: {e}")),
+        }
+    };
     if any_binds {
         let surfs = match surfaces_for_binds(a, scanned) {
             Ok(s) => s,
             Err(e) => return err(&format!("binds present but surface unavailable: {e}")),
-        };
-        let lock = match lockfile::read(&scanned.root) {
-            Ok(l) => l,
-            Err(e) => return err(&format!("cannot read the docs lock: {e}")),
         };
         if lock.file_format() != lockfile::VERSION && !lock.file.is_empty() {
             failures += 1;
@@ -554,7 +558,7 @@ fn check_scanned(a: &DocsArgs, scanned: &Scanned) -> i32 {
                 lockfile::LOCKFILE,
                 lock.version,
                 lockfile::VERSION,
-                format_advice(lock.version)
+                lockfile::format_advice(lock.version)
             );
         } else {
             for (file, doc, _) in &scanned.docs {
@@ -584,7 +588,7 @@ fn check_scanned(a: &DocsArgs, scanned: &Scanned) -> i32 {
                                     "FAIL  {file}:{} bind {target}: locked in format v{format}, this build derives v{}: {}",
                                     bind.line,
                                     lockfile::VERSION,
-                                    format_advice(format)
+                                    lockfile::format_advice(format)
                                 );
                             }
                             Some((_, locked)) if locked != current => {
@@ -609,10 +613,6 @@ fn check_scanned(a: &DocsArgs, scanned: &Scanned) -> i32 {
         Err(e) => return err(&e),
     };
     if full && !a.claims_only {
-        let lock = match lockfile::read(&scanned.root) {
-            Ok(l) => l,
-            Err(e) => return err(&format!("cannot read the docs lock: {e}")),
-        };
         for target in lockfile::orphans(&lock.current_binds(), &bound_targets(scanned)) {
             failures += 1;
             println!(
@@ -697,14 +697,6 @@ fn check_scanned(a: &DocsArgs, scanned: &Scanned) -> i32 {
     } else {
         println!("docs check: passed ({} file(s))", scanned.docs.len());
         0
-    }
-}
-
-fn format_advice(format: u64) -> &'static str {
-    if format < lockfile::VERSION {
-        "re-verify each bind, then `docs accept`"
-    } else {
-        "upgrade cargo-soothfast to match"
     }
 }
 

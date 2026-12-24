@@ -1,4 +1,4 @@
-use soothfast_docs::lockfile::{FOLDER, LOCKFILE};
+use soothfast_docs::lockfile::{self, FOLDER};
 
 use super::{Ctx, Row, State};
 use crate::config::Config;
@@ -16,11 +16,8 @@ pub(super) fn check(ctx: &Ctx) -> Vec<Row> {
     if !binds {
         return Vec::new();
     }
-    if ctx.root.join(LOCKFILE).is_file() {
-        return vec![Row::ok(SUBJECT, format!("{LOCKFILE} present"))];
-    }
-    if ctx.root.join(FOLDER).is_dir() {
-        return vec![Row::ok(SUBJECT, format!("{FOLDER} present"))];
+    if let Some(path) = lockfile::present(&ctx.root) {
+        return vec![Row::ok(SUBJECT, format!("{path} present"))];
     }
     let fix = match Config::load(&ctx.root)
         .and_then(|c| c.docs())
@@ -34,7 +31,7 @@ pub(super) fn check(ctx: &Ctx) -> Vec<Row> {
     vec![Row::needs(
         State::Missing,
         SUBJECT,
-        format!("markdown carries bind markers but {LOCKFILE} is absent"),
+        format!("markdown carries bind markers but {FOLDER} is absent"),
         fix,
     )]
 }
@@ -67,7 +64,7 @@ mod tests {
     #[test]
     fn a_bound_doc_with_a_lock_is_ok() {
         let ctx = repo("docs-ok", "<!-- soothfast:bind a::b -->\n");
-        std::fs::write(ctx.root.join(LOCKFILE), "{}").unwrap();
+        std::fs::write(ctx.root.join(lockfile::LOCKFILE), "{}").unwrap();
         assert_eq!(check(&ctx)[0].state, State::Ok);
     }
 

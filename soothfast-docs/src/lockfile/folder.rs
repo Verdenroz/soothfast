@@ -42,6 +42,11 @@ pub fn file_name(item: &str) -> String {
     format!("{}@{hash:016x}", &encoded[..cut])
 }
 
+/// The file that locks `item`, relative to the workspace root.
+pub(super) fn entry_path(item: &str) -> String {
+    format!("{FOLDER}/{}", file_name(item))
+}
+
 fn encode_item(item: &str) -> String {
     let segments: Vec<String> = item.split("::").map(encode).collect();
     segments.join(".")
@@ -51,8 +56,7 @@ fn encode(segment: &str) -> String {
     segment
         .bytes()
         .map(|b| match b {
-            b'_' | b'-' => char::from(b).to_string(),
-            _ if b.is_ascii_alphanumeric() => char::from(b).to_string(),
+            _ if b.is_ascii_alphanumeric() || b"_-".contains(&b) => char::from(b).to_string(),
             _ => format!("%{b:02X}"),
         })
         .collect()
@@ -90,21 +94,16 @@ fn item_of(name: &str, listed: Option<&str>) -> Option<String> {
 
 /// A content line: the entry, and the item when the line names it.
 fn parse(content: &str) -> Option<(Entry, Option<&str>)> {
-    let fields: Vec<&str> = content.trim_end().split(' ').collect();
-    let blank = |f: &&str| f.is_empty() || f.contains(char::is_whitespace);
-    if fields.iter().any(blank) {
+    let mut fields = content.trim_end().splitn(3, ' ');
+    let (format, fingerprint) = (fields.next()?, fields.next()?);
+    if fingerprint.is_empty() || fingerprint.contains(char::is_whitespace) {
         return None;
     }
-    let (format, fingerprint, item) = match fields[..] {
-        [format, fingerprint] => (format, fingerprint, None),
-        [format, fingerprint, item] => (format, fingerprint, Some(item)),
-        _ => return None,
-    };
     let entry = Entry {
         format: format.parse().ok()?,
         fingerprint: fingerprint.to_string(),
     };
-    Some((entry, item))
+    Some((entry, fields.next()))
 }
 
 /// Every entry under `root`'s folder, by item. A missing folder is empty and
@@ -135,7 +134,7 @@ pub(super) fn read(root: &Path) -> Result<BTreeMap<String, Entry>, String> {
 /// Lock `item` at `fingerprint`, in the current format.
 pub(super) fn write(root: &Path, item: &str, fingerprint: &str) -> Result<(), String> {
     std::fs::create_dir_all(root.join(FOLDER)).map_err(|e| format!("{FOLDER}: {e}"))?;
-    let at = format!("{FOLDER}/{}", file_name(item));
+    let at = entry_path(item);
     let named = if encode_item(item).len() > LONG {
         format!(" {item}")
     } else {
@@ -146,7 +145,7 @@ pub(super) fn write(root: &Path, item: &str, fingerprint: &str) -> Result<(), St
 }
 
 pub(super) fn remove(root: &Path, item: &str) -> Result<(), String> {
-    let at = format!("{FOLDER}/{}", file_name(item));
+    let at = entry_path(item);
     std::fs::remove_file(root.join(&at)).map_err(|e| format!("{at}: {e}"))
 }
 
@@ -233,10 +232,11 @@ mod tests {
 
     #[test]
     fn a_long_entry_is_read_by_the_item_its_content_names() {
-        let root = scratch("folder-long");
-        let item = long_item("run");
-        put(&root, &file_name(&item), &format!("2 00ff {item}\n"));
-        assert_eq!(read(&root).unwrap()[&item].fingerprint, "00ff");
+        for item in [long_item("run"), long_item("Wrapper<T, U>.get")] {
+            let root = scratch("folder-long");
+            put(&root, &file_name(&item), &format!("2 00ff {item}\n"));
+            assert_eq!(read(&root).unwrap()[&item].fingerprint, "00ff");
+        }
     }
 
     #[test]
