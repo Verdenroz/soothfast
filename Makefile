@@ -46,6 +46,7 @@ bot-check: ## Type-check + test the soothfast-bot Worker, shellcheck and test th
 	action/test-pick-runner.sh
 	action/test-run-started.sh
 	action/test-local-cache.sh
+	action/test-cap-bins.sh
 
 baselines: ## Measure every self-bench crate into the "self" baseline
 	@for crate in $(BENCH_CRATES); do \

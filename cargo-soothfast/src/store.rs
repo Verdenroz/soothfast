@@ -498,8 +498,10 @@ fn entry_of(name: &str) -> &str {
 /// Remove the least recently used entries of `dir` beyond `max_bytes`,
 /// always keeping the newest. An entry is every file named for one key, and
 /// its age is that of its newest payload, so a manifest or a file kept beside
-/// the payload never outlives it. Files being written (`*.tmp`) are left alone.
-pub fn prune(dir: &Path, max_bytes: u64) {
+/// the payload never outlives it. The payloads `in_use` are kept too and count
+/// first, so they alone may exceed `max_bytes`. Files being written (`*.tmp`)
+/// are left alone.
+pub fn prune(dir: &Path, max_bytes: u64, in_use: &BTreeSet<PathBuf>) {
     let Ok(listing) = std::fs::read_dir(dir) else {
         return;
     };
@@ -529,8 +531,16 @@ pub fn prune(dir: &Path, max_bytes: u64) {
     let mut entries: Vec<_> = entries.into_values().collect();
     entries.sort_by_key(|(payload, any, _, _)| std::cmp::Reverse(payload.unwrap_or(*any)));
     let newest = entries.iter().position(|e| e.0.is_some()).unwrap_or(0);
-    let mut kept = 0;
+    let held = |files: &[PathBuf]| files.iter().any(|file| in_use.contains(file));
+    let mut kept: u64 = entries
+        .iter()
+        .filter(|(_, _, _, files)| held(files))
+        .map(|(_, _, len, _)| len)
+        .sum();
     for (i, (_, _, len, files)) in entries.into_iter().enumerate() {
+        if held(&files) {
+            continue;
+        }
         kept += len;
         if i != newest && kept > max_bytes {
             for file in files {
@@ -1029,7 +1039,7 @@ mod tests {
         let future = SystemTime::now() + Duration::from_secs(3600);
         let read = inputs(&["app/src/lib.rs"]);
         insert(&store, &first, &repo.0, &read, future, &from, "json").unwrap();
-        prune(&store, 0);
+        prune(&store, 0, &BTreeSet::new());
         let left: Vec<_> = std::fs::read_dir(&store)
             .unwrap()
             .flatten()
@@ -1131,7 +1141,7 @@ mod tests {
             let file = File::options().write(true).open(&path).unwrap();
             file.set_modified(now - Duration::from_secs(age)).unwrap();
         }
-        prune(&dir, 20);
+        prune(&dir, 20, &BTreeSet::new());
         let mut left: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())
@@ -1153,14 +1163,14 @@ mod tests {
             let file = File::options().write(true).open(&path).unwrap();
             file.set_modified(now - Duration::from_secs(age)).unwrap();
         }
-        prune(&dir, 20);
+        prune(&dir, 20, &BTreeSet::new());
         let mut left: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())
             .collect();
         left.sort();
         assert_eq!(left, ["mid", "new", "w.1.0.tmp"]);
-        prune(&dir, 0);
+        prune(&dir, 0, &BTreeSet::new());
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }

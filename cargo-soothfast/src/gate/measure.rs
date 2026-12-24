@@ -8,8 +8,8 @@ use serde_json::Value;
 use super::bench_inputs_unchanged;
 use super::harness::{harness_of, mark_harness};
 use super::identical::{
-    Binaries, StoredFor, base_method_differs, bench_text_digests, identical_head, identical_pass,
-    identical_pass_cache, recording, same_binary,
+    Binaries, StoredFor, base_method_differs, bench_executables, identical_head, identical_pass,
+    identical_pass_cache, recording, same_binary, text_digests,
 };
 use super::resolve::{NewTarget, Resolved, head_from_cache_or, narrowed, newly_measured};
 use super::rounds::{combine_rounds, round_duration};
@@ -232,17 +232,28 @@ pub(super) fn measure_ref_interleaved(
                 if let Some(target) = &wt_target {
                     crate::seed::seed_worktree(wt, target);
                 }
-                let digests = bench_text_digests(common, wt, wt_target.as_deref());
+                let exes = bench_executables(common, wt, wt_target.as_deref());
+                let digests = exes.as_ref().map_err(String::clone).and_then(text_digests);
+                if let Err(why) = &digests {
+                    println!("gate: the bench binaries cannot be compared: {why}");
+                }
+                let digests = digests.ok();
                 // Callgrind counts differ by method, and a path dependency on the
                 // harness is not pinned, so the sides can disagree.
                 let head_cg = runs.env().filter(|e| e.gating_backend == "callgrind");
                 let base_env = head_cg
-                    .zip(digests.as_ref())
-                    .filter(|(_, d)| d.head != d.base)
-                    .map(|(_, d)| invoke::host_env(&d.base_exe, common));
-                let harness = match head_cg.and_then(|head| {
-                    base_method_differs(head, digests.is_some(), base_env.as_ref())
-                }) {
+                    .filter(|_| digests.as_ref().is_none_or(|d| d.head != d.base))
+                    .map(|_| {
+                        let [_, base] = exes.as_ref().map_err(String::clone)?;
+                        invoke::host_env(base, common)
+                    });
+                if let Some(Err(why)) = &base_env {
+                    println!("gate: the merge-base's callgrind method cannot be read: {why}");
+                }
+                let harness = match head_cg
+                    .zip(base_env.as_ref())
+                    .and_then(|(head, base)| base_method_differs(head, base))
+                {
                     Some(base) => harness.with_method(&base, head_cg.map_or("", |h| h.method())),
                     None => harness,
                 };

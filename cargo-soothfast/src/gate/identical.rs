@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::binstore;
 use crate::gate_save::HeadRun;
-use crate::headrun::{self, binary_digest, ref_doc};
+use crate::headrun::{self, binary_digest, ref_doc, try_digest};
 use crate::invoke::{self, CommonArgs, Run};
 
 /// Whether this gate runs to record HEAD as a reference (`SOOTHFAST_RECORD=1`,
@@ -119,16 +119,12 @@ pub(super) fn identical_head(
 
 /// The callgrind method the merge-base counts with, when it is not HEAD's.
 /// `unknown` when it cannot be told: a comparison nobody could check is
-/// inconclusive, not matched. `base` is `None` for identical binaries.
+/// inconclusive, not matched.
 pub(super) fn base_method_differs(
     head: &invoke::HostEnv,
-    have_digests: bool,
-    base: Option<&Result<invoke::HostEnv, String>>,
+    base: &Result<invoke::HostEnv, String>,
 ) -> Option<String> {
-    if !have_digests {
-        return Some("unknown".into());
-    }
-    match base? {
+    match base {
         Ok(base) if base.gating_backend != "callgrind" => None,
         Ok(base) => (base.method() != head.method()).then(|| base.method().to_string()),
         Err(_) => Some("unknown".into()),
@@ -149,27 +145,30 @@ pub(super) struct Binaries {
     pub(super) base_exe: std::path::PathBuf,
 }
 
-/// Conservative: any build or extraction failure yields `None`, so the gate
-/// falls through to a real measurement.
-pub(super) fn bench_text_digests(
+/// The head and merge-base bench executables, or why the two are not at hand.
+pub(super) fn bench_executables(
     common: &CommonArgs,
     wt: &std::path::Path,
     wt_target: Option<&std::path::Path>,
-) -> Option<Binaries> {
-    let (Some(head), Some(base)) = (
-        invoke::bench_executable(common, None, None),
-        invoke::bench_executable(common, Some(wt), wt_target),
-    ) else {
-        return None;
-    };
+) -> Result<[std::path::PathBuf; 2], String> {
+    let head = invoke::bench_executable(common, None, None)
+        .ok_or("HEAD's bench executable did not build")?;
+    let base = invoke::bench_executable(common, Some(wt), wt_target)
+        .ok_or("the merge-base's bench executable did not build")?;
     if resolved_twice(&head, &base) {
-        return None;
+        return Err(format!("both sides resolved to {}", head.display()));
     }
-    Some(Binaries {
-        head: binary_digest(&head)?,
-        base: binary_digest(&base)?,
-        head_exe: head,
-        base_exe: base,
+    Ok([head, base])
+}
+
+/// Conservative: an executable that cannot be read is an `Err`, and the gate
+/// falls through to a real measurement.
+pub(super) fn text_digests([head, base]: &[std::path::PathBuf; 2]) -> Result<Binaries, String> {
+    Ok(Binaries {
+        head: try_digest(head)?,
+        base: try_digest(base)?,
+        head_exe: head.clone(),
+        base_exe: base.clone(),
     })
 }
 
@@ -336,17 +335,12 @@ mod tests {
     #[test]
     fn a_merge_base_that_counts_another_way_or_cannot_say_is_a_mismatch() {
         let head = callgrind_env(Some("one-process"));
-        let differs = |have, base| base_method_differs(&head, have, base);
+        let differs = |base| base_method_differs(&head, &base);
         let two = Ok(callgrind_env(None));
         let one = Ok(callgrind_env(Some("one-process")));
-        assert_eq!(differs(true, Some(&two)).as_deref(), Some("two-process"));
-        assert_eq!(differs(true, Some(&one)), None);
-        assert_eq!(differs(true, None), None);
-        assert_eq!(differs(false, None).as_deref(), Some("unknown"));
-        assert_eq!(
-            differs(true, Some(&Err("no".into()))).as_deref(),
-            Some("unknown")
-        );
+        assert_eq!(differs(two).as_deref(), Some("two-process"));
+        assert_eq!(differs(one), None);
+        assert_eq!(differs(Err("no".into())).as_deref(), Some("unknown"));
     }
 
     #[test]
@@ -354,6 +348,6 @@ mod tests {
         let head = callgrind_env(Some("one-process"));
         let mut walltime = callgrind_env(None);
         walltime.gating_backend = "walltime".into();
-        assert_eq!(base_method_differs(&head, true, Some(&Ok(walltime))), None);
+        assert_eq!(base_method_differs(&head, &Ok(walltime)), None);
     }
 }

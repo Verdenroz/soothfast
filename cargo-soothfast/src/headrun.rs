@@ -278,12 +278,18 @@ fn head_cache_id(digest: Option<&str>) -> Option<(String, String)> {
 
 /// Digest of a bench binary's loaded sections.
 pub fn binary_digest(exe: &Path) -> Option<String> {
+    try_digest(exe).ok()
+}
+
+/// [`binary_digest`], or why there is none.
+pub fn try_digest(exe: &Path) -> Result<String, String> {
     if let Some(digest) = binstore::attached(exe, "digest") {
-        return Some(digest);
+        return Ok(digest);
     }
-    let digest = loaded_section_bytes(exe).map(|b| runcache::hex_fnv(&b))?;
+    let bytes = loaded_section_bytes(exe).map_err(|why| format!("{}: {why}", exe.display()))?;
+    let digest = runcache::hex_fnv(&bytes);
     binstore::attach(exe, "digest", &digest);
-    Some(digest)
+    Ok(digest)
 }
 
 /// What HEAD's bench binary resolves on this host, asked of the binary itself.
@@ -579,35 +585,44 @@ pub fn ref_doc(run: &Run) -> Value {
 /// Every allocatable section carrying file contents, name-tagged and
 /// concatenated. Whole-file comparison would never match: debug info embeds
 /// the absolute build path, and the two sides build in different directories.
-pub fn loaded_section_bytes(exe: &Path) -> Option<Vec<u8>> {
+pub fn loaded_section_bytes(exe: &Path) -> Result<Vec<u8>, String> {
+    let unread = |e: std::io::Error| e.to_string();
+    let mut image = std::fs::File::open(exe).map_err(unread)?;
+    let len = image.metadata().map_err(unread)?.len();
     let out = std::process::Command::new("objdump")
         .arg("-h")
         .arg(exe)
         .output()
-        .ok()?;
+        .map_err(|e| format!("could not run objdump: {e}"))?;
     if !out.status.success() {
-        return None;
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let why = stderr.lines().last().unwrap_or("").trim();
+        return Err(format!("objdump exited {} ({why})", out.status));
     }
-    let mut image = std::fs::File::open(exe).ok()?;
-    let len = image.metadata().ok()?.len();
     let listing = String::from_utf8_lossy(&out.stdout);
     let mut buf = Vec::new();
     for section in codekey::section_headers(&listing) {
         if !digestible(section.name, section.flags) {
             continue;
         }
-        if section.offset.checked_add(section.size)? > len {
-            return None;
+        let end = section.offset.checked_add(section.size);
+        if end.is_none_or(|end| end > len) {
+            return Err(format!("section {} ends past the file", section.name));
         }
-        let size = usize::try_from(section.size).ok()?;
+        let size = usize::try_from(section.size).map_err(|e| e.to_string())?;
         buf.extend_from_slice(section.name.as_bytes());
         buf.push(0);
         let start = buf.len();
-        buf.resize(start.checked_add(size)?, 0);
-        image.seek(SeekFrom::Start(section.offset)).ok()?;
-        image.read_exact(&mut buf[start..]).ok()?;
+        buf.resize(start + size, 0);
+        image
+            .seek(SeekFrom::Start(section.offset))
+            .map_err(unread)?;
+        image.read_exact(&mut buf[start..]).map_err(unread)?;
     }
-    (!buf.is_empty()).then_some(buf)
+    if buf.is_empty() {
+        return Err("no loaded section".into());
+    }
+    Ok(buf)
 }
 
 /// Sections that carry the binary's identity: loaded into the image and
@@ -622,7 +637,7 @@ fn digestible(name: &str, flags: &str) -> bool {
 mod tests {
     use super::{
         Plan, Settled, cache_head, digestible, loaded_section_bytes, merge_stored, ref_doc,
-        reuse_plan, run_from_doc, settle, settled_doc, standing,
+        reuse_plan, run_from_doc, settle, settled_doc, standing, try_digest,
     };
     use crate::buildstamp::BuildStamp;
     use crate::codekey;
@@ -1191,18 +1206,19 @@ mod tests {
     }
 
     #[test]
-    fn section_extraction_returns_none_for_a_non_elf_file() {
+    fn section_extraction_says_why_a_non_elf_file_has_none() {
         let path = std::env::temp_dir().join(format!("soothfast-not-elf-{}", std::process::id()));
         std::fs::write(&path, b"just text, no sections").unwrap();
-        assert_eq!(loaded_section_bytes(&path), None);
+        assert!(!loaded_section_bytes(&path).unwrap_err().is_empty());
         let _ = std::fs::remove_file(&path);
     }
 
     #[test]
-    fn section_extraction_returns_none_for_a_missing_file() {
-        assert_eq!(
-            loaded_section_bytes(std::path::Path::new("/nonexistent/soothfast-bench")),
-            None
+    fn a_missing_executable_has_no_digest_and_is_named_in_the_reason() {
+        let why = try_digest(std::path::Path::new("/nonexistent/soothfast-bench")).unwrap_err();
+        assert!(
+            why.starts_with("/nonexistent/soothfast-bench: No such file"),
+            "{why}"
         );
     }
 
@@ -1213,7 +1229,7 @@ mod tests {
         }
         let exe = std::env::current_exe().unwrap();
         let a = loaded_section_bytes(&exe).expect("test binary has loadable sections");
-        assert_eq!(Some(a), loaded_section_bytes(&exe));
+        assert_eq!(Ok(a), loaded_section_bytes(&exe));
     }
 
     #[test]
@@ -1237,7 +1253,7 @@ mod tests {
                 whole.extend_from_slice(&image[start..start + section.size as usize]);
             }
         }
-        assert_eq!(loaded_section_bytes(&exe), Some(whole));
+        assert_eq!(loaded_section_bytes(&exe), Ok(whole));
     }
 
     #[test]
