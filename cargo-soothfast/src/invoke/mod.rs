@@ -1,6 +1,7 @@
 //! Subprocess plumbing: run the user's soothfast bench binary via `cargo bench`,
 //! parse its JSONL, and read/write baseline files.
 
+use std::process::Command;
 use std::time::Instant;
 
 mod args;
@@ -67,4 +68,37 @@ pub fn timed<T>(label: &str, f: impl FnOnce() -> T) -> T {
         start.elapsed().as_secs_f64()
     );
     out
+}
+
+/// `cargo [+toolchain] tree`, uncoloured whatever `CARGO_TERM_COLOR` says, since
+/// callers parse its lines and a coloured ` (*)` marker reads as a feature.
+pub(crate) fn cargo_tree(toolchain: Option<&str>) -> Command {
+    let mut cmd = Command::new("cargo");
+    if let Some(tc) = toolchain {
+        cmd.arg(format!("+{tc}"));
+    }
+    cmd.args(["tree", "--color", "never"]);
+    cmd
+}
+
+#[cfg(test)]
+mod cargo_tree_tests {
+    #[test]
+    fn cargo_tree_output_stays_plain_when_colour_is_forced() {
+        let out = super::cargo_tree(None)
+            .env("CARGO_TERM_COLOR", "always")
+            .args(["-p", "cargo-soothfast", "-e", "normal"])
+            .args(["--prefix", "none", "-f", "{lib}|{f}"])
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains("(*)"), "expected a repeated package: {text}");
+        assert!(!text.contains('\x1b'), "{text}");
+    }
 }

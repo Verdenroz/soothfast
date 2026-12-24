@@ -5,7 +5,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::Path;
-use std::process::Command;
 
 use super::CommonArgs;
 use super::bench::{bench_toolchain, joint_selection};
@@ -50,11 +49,7 @@ pub(crate) fn unified_features(
 /// `cargo tree` over the packages as a bench build resolves them: normal,
 /// build and dev dependencies, with each package's enabled features.
 fn resolved(commons: &[CommonArgs], dir: Option<&Path>) -> io::Result<Resolved> {
-    let mut cmd = Command::new("cargo");
-    if let Some(toolchain) = bench_toolchain() {
-        cmd.arg(format!("+{toolchain}"));
-    }
-    cmd.arg("tree");
+    let mut cmd = super::cargo_tree(bench_toolchain().as_deref());
     cmd.args(joint_selection(commons, dir)?);
     cmd.args([
         "-e",
