@@ -378,8 +378,9 @@ the entry for the runs after it.
 The store keeps the two newest executables per package, bench target, features
 and profile, which are HEAD's and the merge-base's: a saved cache is the
 binaries the branch runs and not its history. `cache merge` keeps the newest
-two of each group by the time they were made, and pruning by size removes
-whole entries, oldest payload first.
+two of each group by the time they were made, whatever they weigh, since the
+job is about to run them. Pruning by size removes whole entries, oldest
+payload first, and leaves the ones the run is using.
 
 ### Cache budget
 
@@ -403,7 +404,13 @@ so the action is conservative:
 Not covered, beyond what the rustdoc cache lists: a markdown file a proc
 macro or build script reads without saying so, the linker and C compiler a
 build script invokes, and anything a bench reads at run time besides its
-working directory and `CARGO_MANIFEST_DIR`. The store keeps 512 MiB at most.
+working directory and `CARGO_MANIFEST_DIR`.
+
+The store keeps 512 MiB, beyond which the least recently used executables are
+dropped. The ones a run is using are never among them, so HEAD's and the
+merge-base's are kept for the length of the run even when they are larger than
+that together. The action saves no more than the budget:
+`cargo soothfast cache trim` drops the excess from what it saves.
 
 ## Labels
 
@@ -433,6 +440,27 @@ the label was applied to: if the branch moves or the label comes off before
 the bot acts, it neither queues nor merges anything. The bot never
 watches statuses; GitHub's auto-merge, rulesets and merge queue decide when
 the merge happens.
+
+When GitHub refuses the merge, the bot comments on the pull request with
+GitHub's reason, and edits that comment if a later attempt is refused too. A
+refused `soothfast:update` gets a comment when someone has just applied the
+label; a refusal during a later sweep is only logged.
+
+The labels work the same way on a pull request from a fork, with two limits.
+The bot can update a fork's branch only while its author leaves "Allow edits
+by maintainers" ticked. Without it the bot skips `soothfast:update` and says
+so in a comment. `soothfast:merge` does not need it.
+
+The second is that GitHub refuses to let an App merge or update a fork whose
+branch lacks workflow changes made on the default branch, unless the App holds
+the Workflows permission. When a writer applies `soothfast:merge` or
+`soothfast:update` to a fork's pull request, the broker acts on it with a
+token that carries that permission. With it, a writer's label can also land a
+fork's own changes to `.github/workflows`, as the merge button can. Where the
+installation has not approved the permission, the bot works without it, and a
+refusal's comment names it. Later pushes and sweeps never use that token, so a
+fork that falls behind on workflow files after it was labelled needs the
+update label applied again.
 
 A pull request gate labelled `soothfast:perf-accepted` reports its
 regressions in the comment and passes; label the pull request, then re-run
@@ -551,7 +579,10 @@ Once per broker deployment (see `bot/`):
    Actions: Read-only is optional; it lets the broker verify the run a
    fork's verdict came from. Add it under the App's Permissions and events;
    until each installation accepts the new permission the broker keeps
-   working without it.
+   working without it. Workflows: Read and write is optional in the same way;
+   it lets a label land or update a fork that is behind on workflow files.
+   Only the token the broker uses for a writer's label on a fork carries it,
+   never one a job receives, a sweep's or a comment's.
 
 ### Reconciling missed deliveries
 

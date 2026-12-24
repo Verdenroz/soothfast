@@ -831,6 +831,9 @@ test("a sweep acts on open pull requests, returns its log and revokes", async ()
     { contents: "write", pull_requests: "write" },
   ]);
   assert.deepEqual(fake.revoked, ["ghs_minted"]);
+  assert.deepEqual(fake.minted, [
+    { contents: "write", pull_requests: "write" },
+  ]);
 });
 
 test("a sweep closes a conflicting landing the app opened", async () => {

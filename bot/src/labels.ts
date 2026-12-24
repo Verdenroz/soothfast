@@ -6,6 +6,15 @@ import {
   type PullRequest,
 } from "./github.ts";
 import {
+  MERGE_REFUSED,
+  UPDATE_REFUSED,
+  closedToEdits,
+  closedToEditsText,
+  fromFork,
+  mergeRefusedText,
+  updateRefusedText,
+} from "./refusal.ts";
+import {
   STACK_MERGE,
   HELD_UPDATE,
   UPDATE_CONFLICT,
@@ -43,6 +52,9 @@ export interface Run {
   defaultBranch: string;
   fresh: boolean;
   botLogin?: string;
+  // Mints a token that also holds workflows, or nothing where it is not granted.
+  forkToken?: () => Promise<string | undefined>;
+  workflows?: boolean;
   log: (message: string) => void;
 }
 
@@ -427,20 +439,41 @@ async function evaluate(
   const gate = await byWriters(context, pr, initial, labeler);
   const checked =
     gate.merge.length > 0 && !conflicts ? (await context.policy()).checks : 0;
-  const reason =
-    wantsUpdate(gate) && !conflicts
-      ? await updateReason(context, pr, quota)
-      : undefined;
+  const asked = labeler !== undefined && gate.update.includes(labeler.label);
+  const updatable =
+    wantsUpdate(gate) && !conflicts && (await openToEdits(run, pr, asked));
+  const reason = updatable ? await updateReason(context, pr, quota) : undefined;
   const actions = decide(pr, gate, checked, reason !== undefined, conflicts);
+  const applied = asked || gate.merge.length > 0;
+  const writes = actions.some(
+    (a) => a.kind === "update_branch" || a.kind === "enable_auto_merge",
+  );
+  const acting =
+    applied && !retargeted && writes
+      ? await withForkToken(context, pr)
+      : context;
   for (const action of actions) {
-    if (action.kind !== "update_branch") await perform(context, pr, action);
+    if (action.kind !== "update_branch") await perform(acting, pr, action);
     else if (
-      (await updateBranch(context, pr, retargeted)) &&
+      (await updateBranch(acting, pr, asked, retargeted)) &&
       reason === "strict" &&
       quota
     )
       quota.strict--;
   }
+}
+
+// Only a writer applying the label earns the wider token: a fork's author can
+// retarget the pull request, and a later push or sweep has nobody behind it.
+async function withForkToken(
+  context: Context,
+  pr: PullRequest,
+): Promise<Context> {
+  const { run } = context;
+  if (!fromFork(pr) || !run.forkToken) return context;
+  const token = await run.forkToken();
+  if (!token) return context;
+  return { ...context, run: { ...run, token, workflows: true } };
 }
 
 async function conflictsWithBase(
@@ -454,6 +487,24 @@ async function conflictsWithBase(
     run.token,
   );
   return conflicting(pr, live);
+}
+
+// A comment answers whoever just applied the label; later events only log.
+async function openToEdits(
+  run: Run,
+  pr: PullRequest,
+  asked: boolean,
+): Promise<boolean> {
+  if (!closedToEdits(pr)) return true;
+  run.log(`#${pr.number}: not updating, its fork does not allow edits`);
+  if (asked)
+    await note(
+      run,
+      pr.number,
+      UPDATE_REFUSED,
+      closedToEditsText(run.defaultBranch),
+    );
+  return false;
 }
 
 interface Quota {
@@ -554,9 +605,11 @@ function unchanged(
   seen: PullRequest,
   label: string,
   defaultBranch: string,
+  config: BotConfig,
 ) {
   return (
     current.base.ref === defaultBranch &&
+    present(current, config.ignoreLabels).length === 0 &&
     current.labels.some((l) => l.name === label) &&
     current.auto_merge === null &&
     !current.draft &&
@@ -564,13 +617,13 @@ function unchanged(
   );
 }
 
-const isAlreadyMergeable = (e: unknown) =>
-  e instanceof GitHubError &&
+const isAlreadyMergeable = (e: GitHubError) =>
   /(clean|unstable|has_hooks) status/i.test(e.message);
 
 async function updateBranch(
   { run }: Context,
   pr: PullRequest,
+  asked: boolean,
   retargeted: boolean,
 ): Promise<boolean> {
   const tag = `#${pr.number}`;
@@ -590,15 +643,23 @@ async function updateBranch(
           UPDATE_CONFLICT,
           conflictText(run.defaultBranch),
         );
+      else if (asked && !/expected head sha/i.test(e.message))
+        await note(
+          run,
+          pr.number,
+          UPDATE_REFUSED,
+          updateRefusedText(run, pr, e),
+        );
       return false;
     });
 }
 
 async function perform(
-  { run, config }: Context,
+  context: Context,
   pr: PullRequest,
   action: Action,
 ): Promise<void> {
+  const { run, config } = context;
   const { github, repository, token } = run;
   const tag = `#${pr.number}`;
   switch (action.kind) {
@@ -612,7 +673,7 @@ async function perform(
       return;
     case "enable_auto_merge": {
       const current = await github.pullRequest(repository, pr.number, token);
-      if (!unchanged(current, pr, action.label, run.defaultBranch)) {
+      if (!unchanged(current, pr, action.label, run.defaultBranch, config)) {
         run.log(
           `${tag}: not merging, it changed since ${action.label} was applied`,
         );
@@ -622,35 +683,47 @@ async function perform(
         await mergeLayer(run, config, pr, action.label);
         return;
       }
-      try {
-        await github.enableAutoMerge(
-          pr.node_id,
-          config.mergeMethod,
-          pr.head.sha,
-          token,
-        );
-        run.log(`${tag}: auto-merge enabled`);
-        return;
-      } catch (e) {
-        if (!isAlreadyMergeable(e)) throw e;
-      }
-      try {
-        await github.mergePullRequest(
-          repository,
-          pr.number,
-          pr.head.sha,
-          config.mergeMethod,
-          token,
-        );
-        run.log(`${tag}: merged (checks had already passed)`);
-      } catch (e) {
-        if (!(e instanceof GitHubError)) throw e;
-        run.log(`${tag}: could not merge (${e.status}: ${e.message})`);
-      }
+      await mergeOrQueue(context, pr, action.label);
       return;
     }
     case "skip":
       run.log(`${tag}: not merging, ${action.reason}`);
+  }
+}
+
+async function mergeOrQueue(
+  { run, config }: Context,
+  pr: PullRequest,
+  label: string,
+): Promise<void> {
+  const { github, repository, token } = run;
+  const { mergeMethod } = config;
+  const tag = `#${pr.number}`;
+  const refused = async (what: string, e: unknown) => {
+    if (!(e instanceof GitHubError)) throw e;
+    run.log(`${tag}: could not ${what} (${e.status}: ${e.message})`);
+    const text = mergeRefusedText(run, pr, label, e);
+    await note(run, pr.number, MERGE_REFUSED, text);
+  };
+  try {
+    await github.enableAutoMerge(pr.node_id, mergeMethod, pr.head.sha, token);
+    run.log(`${tag}: auto-merge enabled`);
+    return;
+  } catch (e) {
+    if (!(e instanceof GitHubError)) throw e;
+    if (!isAlreadyMergeable(e)) return refused("enable auto-merge", e);
+  }
+  try {
+    await github.mergePullRequest(
+      repository,
+      pr.number,
+      pr.head.sha,
+      mergeMethod,
+      token,
+    );
+    run.log(`${tag}: merged (checks had already passed)`);
+  } catch (e) {
+    await refused("merge", e);
   }
 }
 

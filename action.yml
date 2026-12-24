@@ -669,6 +669,14 @@ runs:
       run: |
         after="$("$GITHUB_ACTION_PATH/action/listing.sh" .soothfast/bins)"
         if [ "$after" != "$BEFORE" ]; then echo "changed=true" >>"$GITHUB_OUTPUT"; fi
+    # The store may exceed its budget while a run uses it, and a later step may
+    # still read all of it, so the save takes a trimmed store and it is put back.
+    - name: Cap the bench executables to save
+      if: always() && steps.bins-after.outputs.changed == 'true'
+      shell: bash
+      env:
+        CLI: ${{ steps.resolve.outputs.bin }}
+      run: "$GITHUB_ACTION_PATH/action/cap-bins.sh"
     - name: Save bench executables
       if: >-
         always() && steps.bins-after.outputs.changed == 'true'
@@ -677,6 +685,14 @@ runs:
       with:
         path: .soothfast/bins
         key: ${{ steps.bin-key.outputs.prefix }}-${{ github.ref_name }}-${{ github.sha }}
+    - name: Put the bench executables back
+      if: always() && steps.bins-after.outputs.changed == 'true'
+      shell: bash
+      run: |
+        if [ -d .soothfast-bins-live ]; then
+          rm -rf .soothfast/bins
+          mv .soothfast-bins-live .soothfast/bins
+        fi
 
     - name: Reconcile pull request labels
       if: steps.prepare.outputs.sweep == 'true' && steps.lanes.outputs.active == 'false'

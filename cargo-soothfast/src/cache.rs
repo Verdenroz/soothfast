@@ -1,19 +1,29 @@
 //! `cargo soothfast cache merge --from DIR`: fold a restored `.soothfast`
 //! cache layout into this project's, so one run can start from the union of
 //! two saved caches.
+//!
+//! `cargo soothfast cache trim`: bring the bench executables down to their
+//! budget, which a run may exceed, before they are saved.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::{binstore, itemcache, linkmap, runcache, rustdocstore, store};
 
 pub fn run(args: &[String]) -> i32 {
-    let [sub, flag, from] = args else {
-        return err("usage: cache merge --from DIR");
-    };
-    if sub != "merge" || flag != "--from" {
-        return err("usage: cache merge --from DIR");
+    match args {
+        [sub, flag, from] if sub == "merge" && flag == "--from" => merge(Path::new(from)),
+        [sub] if sub == "trim" => {
+            if let Some(dir) = runcache::state_dir("bins") {
+                binstore::trim(&dir);
+            }
+        }
+        _ => return err("usage: cache merge --from DIR | cache trim"),
     }
-    let from = Path::new(from);
+    0
+}
+
+fn merge(from: &Path) {
     if let Some(items) = runcache::state_dir("items") {
         itemcache::merge(&from.join("items"), &items);
     }
@@ -29,19 +39,19 @@ pub fn run(args: &[String]) -> i32 {
     if let Some(dir) = runcache::state_dir("bins") {
         merge_bins(&from.join("bins"), &dir);
     }
-    0
 }
 
 fn merge_rustdoc(from: &Path, into: &Path) {
     copy_missing(from, into);
-    store::prune(into, rustdocstore::MAX_BYTES);
+    store::prune(into, rustdocstore::MAX_BYTES, &BTreeSet::new());
     store::pointer::merge(from, into);
 }
 
+/// Nothing is dropped for its size: a job merges the executables it is about
+/// to run, which may exceed the budget together.
 fn merge_bins(from: &Path, into: &Path) {
     copy_missing(from, into);
-    binstore::keep_newest(into);
-    store::prune(into, binstore::MAX_BYTES);
+    binstore::keep_newest(into, &BTreeSet::new());
     store::pointer::merge(from, into);
 }
 
@@ -177,6 +187,22 @@ mod tests {
         merge_bins(&old, &new);
         repo.write("app/soothfast-gate.lock", "pruned\n");
         assert_eq!(read_bin(&repo, &new).as_deref(), Some("new"));
+    }
+
+    #[test]
+    fn merged_executables_are_kept_beyond_the_budget() {
+        let root = Repo::new("merge-large");
+        let (from, into) = (root.0.join("from"), root.0.join("into"));
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(&into).unwrap();
+        for name in ["a-1.bin", "b-1.bin"] {
+            let file = std::fs::File::create(into.join(name)).unwrap();
+            file.set_len(binstore::MAX_BYTES / 2 + 1).unwrap();
+        }
+        merge_bins(&from, &into);
+        assert_eq!(std::fs::read_dir(&into).unwrap().count(), 2);
+        binstore::trim(&into);
+        assert_eq!(std::fs::read_dir(&into).unwrap().count(), 1);
     }
 
     #[test]
