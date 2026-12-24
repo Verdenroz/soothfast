@@ -607,8 +607,66 @@ fn small_benchmark_instruction_noise_downgrades_a_walltime_fail() {
 
 #[test]
 fn small_benchmark_floor_does_not_mask_a_real_instruction_change() {
-    // 19965 -> 19645 is a 320-instruction, -1.60% move: past both the
+    // 19965 -> 20285 is a 320-instruction, +1.60% move: past both the
     // absolute floor and COUNTER_FLAT_PCT, so it must still corroborate a fail.
-    let (failures, _) = gate_failures(&issue93_reference(), &run_with(issue93_head(19645)));
+    let (failures, _) = gate_failures(&issue93_reference(), &run_with(issue93_head(20285)));
     assert_eq!(failures, 1);
+}
+
+fn async_bench_reference() -> Value {
+    reference(json!({
+        "fingerprint": "fp-old",
+        "walltime": { "median_ns": 84966.9, "mad_ns": 400.0, "p99_ns": 90000.0 },
+        "callgrind": { "ir": 666193 },
+        "alloc": { "allocs": 433, "bytes": 172995 },
+    }))
+}
+
+fn async_bench_head(ir: u64) -> ItemMetrics {
+    ItemMetrics {
+        fingerprint: "fp-new".into(),
+        median_ns: Some(104723.5),
+        ir: Some(ir),
+        allocs: Some(433),
+        bytes: Some(172995),
+        ..ItemMetrics::default()
+    }
+}
+
+#[test]
+fn fewer_instructions_downgrade_a_walltime_fail() {
+    let (failures, failing) = gate_failures(
+        &async_bench_reference(),
+        &run_with(async_bench_head(661966)),
+    );
+    assert_eq!(failures, 0);
+    assert!(failing.is_empty(), "a SOFT item must not enter triage");
+}
+
+#[test]
+fn ir_drift_under_one_percent_downgrades_a_walltime_fail() {
+    let (failures, _) = gate_failures(
+        &async_bench_reference(),
+        &run_with(async_bench_head(670856)),
+    );
+    assert_eq!(failures, 0);
+}
+
+#[test]
+fn ir_growth_past_one_percent_still_fails_walltime() {
+    let (failures, _) = gate_failures(
+        &async_bench_reference(),
+        &run_with(async_bench_head(673000)),
+    );
+    assert_eq!(failures, 1);
+}
+
+#[test]
+fn fewer_allocations_downgrade_a_walltime_fail() {
+    let head = ItemMetrics {
+        allocs: Some(56),
+        ..incident_head()
+    };
+    let (failures, _) = gate_failures(&incident_reference("fp-unchanged"), &run_with(head));
+    assert_eq!(failures, 0);
 }

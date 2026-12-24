@@ -23,16 +23,16 @@ pub(super) const SIZE_THRESHOLD_PCT: u64 = 5;
 pub(super) const ASYNC_THRESHOLD_PCT: u64 = 5;
 /// Compile time is noisy: soft (warn-only) at +25%.
 pub(super) const BUILD_MS_SOFT_PCT: f64 = 25.0;
-/// A deterministic counter within this of the reference reads as "flat" —
-/// wide enough for perfcnt's tiny run-to-run wobble, far below any real change.
-pub(crate) const COUNTER_FLAT_PCT: f64 = 0.5;
-/// Absolute floor alongside `COUNTER_FLAT_PCT`: below ~30K instructions the
-/// 0.5% cutoff is tighter than perfcnt's own run-to-run wobble.
+/// A deterministic counter within this of the reference reads as "flat": wide
+/// enough for the ~0.7% Ir drift of async benches on identical code.
+pub(crate) const COUNTER_FLAT_PCT: f64 = 1.0;
+/// Absolute floor alongside `COUNTER_FLAT_PCT`: below ~15K instructions the
+/// 1% cutoff is tighter than perfcnt's own run-to-run wobble.
 pub(crate) const COUNTER_FLAT_ABS: u64 = 150;
 /// `gate accept --headroom` floor for deterministic counters: a delta must
 /// clear this before it counts as "close to failing," so a bench parked
 /// near the line by measurement noise alone never qualifies.
-pub(super) const HEADROOM_COUNTER_FLOOR_PCT: f64 = 3.0 * COUNTER_FLAT_PCT;
+pub(super) const HEADROOM_COUNTER_FLOOR_PCT: f64 = 1.5;
 
 /// Effective walltime threshold: the fixed +10%, raised to 3x the measured
 /// A/A noise floor when that is higher. A fixed threshold is ~2 sigma on a
