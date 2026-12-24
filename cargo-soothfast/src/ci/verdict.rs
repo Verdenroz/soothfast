@@ -34,8 +34,8 @@ impl Args {
 /// Entry point for `ci verdict`: `[--expect NAME:KIND]... [--accepted LABEL]
 /// [--out FILE] [--landing] [--pull-request N --head SHA --proposal DIR]`.
 /// The last three put what a comment could accept in the body, write it to
-/// `DIR/proposal.json` and print its checksum. Exits 1 when a job errored, recorded nothing it was
-/// expected to, or regressed without a waiver.
+/// `DIR/proposal.json` and print its checksum. Exits 1 when a job errored,
+/// recorded nothing it was expected to, or regressed without a waiver.
 pub fn run(env: &CiEnv, args: &[String]) -> i32 {
     let result = parse(args).and_then(|args| {
         let dir = env
