@@ -99,18 +99,12 @@ fn parse(args: &[String]) -> Result<Args, String> {
                 let number = value()?.parse().ok().filter(|n| *n > 0);
                 parsed.pull_request = Some(number.ok_or("--pull-request needs a number")?);
             }
-            "--head" => parsed.head = Some(commit(value()?)?),
+            "--head" => parsed.head = Some(value()?),
             "--proposal" => parsed.proposal = Some(PathBuf::from(value()?)),
             other => return Err(format!("unknown verdict argument {other:?}")),
         }
     }
     Ok(parsed)
-}
-
-fn commit(sha: String) -> Result<String, String> {
-    let hex = sha.len() == 40 && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-    hex.then_some(sha)
-        .ok_or_else(|| "--head needs a 40 hex commit".into())
 }
 
 #[cfg(test)]
@@ -249,7 +243,6 @@ mod tests {
         assert_eq!(run(&env(Some(&dir)), &argv(&["--expect", "core"])), 2);
         assert_eq!(run(&env(Some(&dir)), &argv(&["--out"])), 2);
         assert_eq!(run(&env(Some(&dir)), &argv(&["--pull-request", "0"])), 2);
-        assert_eq!(run(&env(Some(&dir)), &argv(&["--head", "abc"])), 2);
         assert_eq!(run(&env(None), &[]), 2);
         fs::remove_dir_all(dir).unwrap();
     }

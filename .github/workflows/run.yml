@@ -1782,10 +1782,13 @@ jobs:
           pattern: soothfast-result-*
           path: ${{ runner.temp }}/soothfast-results
       - name: Post the verdict
+        id: post
         env:
           CLI: ${{ steps.soothfast.outputs.bin }}
           RESULTS: ${{ runner.temp }}/soothfast-results
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PROPOSAL: ${{ runner.temp }}/soothfast-accept
           BASE_REF: ${{ github.base_ref }}
           GH_TOKEN: ${{ github.token }}
           EXPECT_RUST: ${{ needs.plan.outputs.packages }}
@@ -1796,6 +1799,16 @@ jobs:
           EXPECT_CHECK: ${{ needs.plan.outputs.checks_expect }}
           LANDING: ${{ needs.plan.outputs.landing }}
         run: ./.soothfast-action/action/verdict.sh
+      # A failing gate is what there is to accept, so this outlives the step's exit status.
+      - name: Upload what a comment can accept
+        if: "!cancelled() && steps.post.outputs.accept_checksum != ''"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: soothfast-accept-${{ steps.post.outputs.accept_checksum }}
+          path: ${{ runner.temp }}/soothfast-accept/proposal.json
+          # A re-run that records the same numbers uploads the same name again.
+          overwrite: true
+          retention-days: 14
       - name: Upload the verdict for comment.yml
         if: "!cancelled()"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
