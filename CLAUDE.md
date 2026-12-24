@@ -398,6 +398,17 @@ workflows run, plus `prepare.sh`, `prebuild.sh`, `gate.sh` and `comment.sh`
 around the `cargo soothfast ci` kinds; `docs/ci.md` is the adopter-facing
 description.
 
+**Accept from a comment** (`[bot] accept = true`). `gate` and `docs check`
+append what an accept would write to the file `SOOTHFAST_ACCEPTABLE` names,
+which `run_recorded` sets for the gate, import and docs lanes. `ci verdict`
+folds those files into `proposal.json` (`cargo-soothfast/src/proposal/`),
+offers `/soothfast accept <head> <checksum>` in the comment, and the workflow
+uploads the file as `soothfast-accept-<checksum>`. The broker commits the
+accepted entries only from a proposal a run of that head uploaded. The same
+results must render the same bytes, since `comment.yml` renders a fork's
+section again. `bot/test/fixtures/` holds the proposal and lock files both
+sides are tested against.
+
 All third-party actions are pinned to a full commit SHA (never a mutable
 tag), every job declares explicit least-privilege `permissions:`, every
 step starts with `step-security/harden-runner`, and checkouts that don't
