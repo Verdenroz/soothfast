@@ -10,6 +10,7 @@ import {
   UPDATE_REFUSED,
   closedToEdits,
   closedToEditsText,
+  fromFork,
   mergeRefusedText,
   updateRefusedText,
 } from "./refusal.ts";
@@ -51,6 +52,9 @@ export interface Run {
   defaultBranch: string;
   fresh: boolean;
   botLogin?: string;
+  // Mints a token that also holds workflows, or nothing where it is not granted.
+  forkToken?: () => Promise<string | undefined>;
+  workflows?: boolean;
   log: (message: string) => void;
 }
 
@@ -436,15 +440,36 @@ async function evaluate(
     wantsUpdate(gate) && !conflicts && (await openToEdits(run, pr, asked));
   const reason = updatable ? await updateReason(context, pr, quota) : undefined;
   const actions = decide(pr, gate, checked, reason !== undefined, conflicts);
+  const applied = asked || gate.merge.length > 0;
+  const writes = actions.some(
+    (a) => a.kind === "update_branch" || a.kind === "enable_auto_merge",
+  );
+  const acting =
+    applied && !retargeted && writes
+      ? await withForkToken(context, pr)
+      : context;
   for (const action of actions) {
-    if (action.kind !== "update_branch") await perform(context, pr, action);
+    if (action.kind !== "update_branch") await perform(acting, pr, action);
     else if (
-      (await updateBranch(context, pr, asked, retargeted)) &&
+      (await updateBranch(acting, pr, asked, retargeted)) &&
       reason === "strict" &&
       quota
     )
       quota.strict--;
   }
+}
+
+// Only a writer applying the label earns the wider token: a fork's author can
+// retarget the pull request, and a later push or sweep has nobody behind it.
+async function withForkToken(
+  context: Context,
+  pr: PullRequest,
+): Promise<Context> {
+  const { run } = context;
+  if (!fromFork(pr) || !run.forkToken) return context;
+  const token = await run.forkToken();
+  if (!token) return context;
+  return { ...context, run: { ...run, token, workflows: true } };
 }
 
 async function conflictsWithBase(
@@ -588,29 +613,8 @@ function unchanged(
   );
 }
 
-const MERGEABLE_STATES: readonly string[] = ["clean", "unstable", "has_hooks"];
-
-const saysMergeable = (e: GitHubError) =>
+const isAlreadyMergeable = (e: GitHubError) =>
   /(clean|unstable|has_hooks) status/i.test(e.message);
-
-// GitHub refuses to queue a merge it could make at once. When the refusal does
-// not say so, only a live read showing the checks passed may stand in for it:
-// a direct merge by an App that bypasses the branch rules would skip them.
-async function readsMergeable(
-  { run, config }: Context,
-  pr: PullRequest,
-  label: string,
-): Promise<boolean> {
-  const live = await run.github.pullRequest(
-    run.repository,
-    pr.number,
-    run.token,
-  );
-  return (
-    MERGEABLE_STATES.includes(live.mergeable_state ?? "") &&
-    unchanged(live, pr, label, run.defaultBranch, config)
-  );
-}
 
 async function updateBranch(
   { run }: Context,
@@ -635,12 +639,12 @@ async function updateBranch(
           UPDATE_CONFLICT,
           conflictText(run.defaultBranch),
         );
-      else if (asked)
+      else if (asked && !/expected head sha/i.test(e.message))
         await note(
           run,
           pr.number,
           UPDATE_REFUSED,
-          updateRefusedText(run.defaultBranch, pr.head.sha, e),
+          updateRefusedText(run, pr, e),
         );
       return false;
     });
@@ -684,18 +688,17 @@ async function perform(
 }
 
 async function mergeOrQueue(
-  context: Context,
+  { run, config }: Context,
   pr: PullRequest,
   label: string,
 ): Promise<void> {
-  const { run, config } = context;
   const { github, repository, token } = run;
   const { mergeMethod } = config;
   const tag = `#${pr.number}`;
   const refused = async (what: string, e: unknown) => {
     if (!(e instanceof GitHubError)) throw e;
     run.log(`${tag}: could not ${what} (${e.status}: ${e.message})`);
-    const text = mergeRefusedText(label, pr.head.sha, e);
+    const text = mergeRefusedText(run, pr, label, e);
     await note(run, pr.number, MERGE_REFUSED, text);
   };
   try {
@@ -704,8 +707,7 @@ async function mergeOrQueue(
     return;
   } catch (e) {
     if (!(e instanceof GitHubError)) throw e;
-    if (!saysMergeable(e) && !(await readsMergeable(context, pr, label)))
-      return refused("enable auto-merge", e);
+    if (!isAlreadyMergeable(e)) return refused("enable auto-merge", e);
   }
   try {
     await github.mergePullRequest(

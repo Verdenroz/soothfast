@@ -427,7 +427,6 @@ test("other enable errors are commented and do not merge", async () => {
     pulls: [pull({ names: [MERGE] })],
     permissions: { alice: "write" },
     enableError: new GitHubError(200, "Auto merge is not allowed"),
-    live: { mergeable_state: "blocked" },
     ...checks,
   });
   await evaluateOne(run, 5, labeledBy("alice"));

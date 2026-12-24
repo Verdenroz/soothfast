@@ -41,8 +41,6 @@ interface World {
   enableError?: Error;
   mergeError?: Error;
   updateError?: Error;
-  live?: Partial<PullRequest>;
-  afterRefusal?: Partial<PullRequest>;
   permission?: string;
   open?: PullRequest[];
 }
@@ -77,8 +75,7 @@ function fakeRun(pr: PullRequest, world: World = {}) {
       return { status: "diverged", files: [] };
     },
     async pullRequest() {
-      const refused = calls.some((c) => c.startsWith("enable"));
-      return { ...pr, ...world.live, ...(refused && world.afterRefusal) };
+      return pr;
     },
     async enableAutoMerge(_id: string, _method: string, oid: string) {
       calls.push(`enable @${oid}`);
@@ -116,7 +113,6 @@ function fakeRun(pr: PullRequest, world: World = {}) {
 }
 
 const alice = (label: string) => ({ label, login: "alice" });
-const REFUSAL = new GitHubError(200, "Resource not accessible by integration");
 
 test("a writer's merge label queues a fork's pull request at its labelled head", async () => {
   const pr = forked(MERGE, { maintainer_can_modify: false });
@@ -126,50 +122,26 @@ test("a writer's merge label queues a fork's pull request at its labelled head",
   assert.equal(comments.length, 0);
 });
 
-test("a green fork is merged at its labelled head whatever words refuse auto-merge", async () => {
-  for (const mergeable_state of ["clean", "unstable", "has_hooks"]) {
-    const pr = forked(MERGE);
-    const { run, calls, comments } = fakeRun(pr, {
-      enableError: REFUSAL,
-      live: { mergeable_state },
-    });
-    await evaluatePullRequest(run, pr, alice(MERGE));
-    assert.deepEqual(calls, ["enable @abc123", "merge 7@abc123"]);
-    assert.equal(comments.length, 0);
-  }
-});
-
-test("a refused fork that is not known to be green gets a comment and no merge", async () => {
-  for (const mergeable_state of ["blocked", "behind", "dirty", "unknown"]) {
-    const pr = forked(MERGE);
-    const { run, calls, comments } = fakeRun(pr, {
-      enableError: REFUSAL,
-      live: { mergeable_state },
-    });
-    await evaluatePullRequest(run, pr, alice(MERGE));
-    assert.deepEqual(calls, ["enable @abc123"]);
-    assert.ok(comments[0].body.startsWith(MERGE_REFUSED));
-    assert.match(comments[0].body, /`Resource not accessible by integration`/);
-  }
-});
-
-for (const [name, change] of [
-  ["put on hold", { labels: [{ name: MERGE }, { name: "do-not-merge" }] }],
-  ["unlabelled", { labels: [] }],
-  ["pushed to", { head: { ...forked(MERGE).head, sha: "def456" } }],
-  ["retargeted", { base: { ...forked(MERGE).base, ref: "release" } }],
-] as const) {
-  test(`a green fork ${name} during the refusal is not merged`, async () => {
-    const pr = forked(MERGE);
-    const { run, calls } = fakeRun(pr, {
-      enableError: REFUSAL,
-      live: { mergeable_state: "clean" },
-      afterRefusal: change as Partial<PullRequest>,
-    });
-    await evaluatePullRequest(run, pr, alice(MERGE));
-    assert.deepEqual(calls, ["enable @abc123"]);
+test("a green fork is merged at its labelled head", async () => {
+  const pr = forked(MERGE);
+  const { run, calls, comments } = fakeRun(pr, {
+    enableError: new GitHubError(200, "Pull request is in clean status"),
   });
-}
+  await evaluatePullRequest(run, pr, alice(MERGE));
+  assert.deepEqual(calls, ["enable @abc123", "merge 7@abc123"]);
+  assert.equal(comments.length, 0);
+});
+
+test("a fork refused for another reason gets a comment and no merge", async () => {
+  const pr = forked(MERGE);
+  const { run, calls, comments } = fakeRun(pr, {
+    enableError: new GitHubError(200, "Auto merge is not allowed"),
+  });
+  await evaluatePullRequest(run, pr, alice(MERGE));
+  assert.deepEqual(calls, ["enable @abc123"]);
+  assert.ok(comments[0].body.startsWith(MERGE_REFUSED));
+  assert.match(comments[0].body, /`Auto merge is not allowed`/);
+});
 
 test("a merge refused twice keeps one comment with GitHub's latest reason", async () => {
   const pr = forked(MERGE);
@@ -222,6 +194,35 @@ test("a fork closed to edits is still merged", async () => {
   assert.equal(comments.length, 0);
 });
 
+test("a fork update refused over workflow files names the permission", async () => {
+  const wordings = [
+    "Resource not accessible by integration",
+    "refusing to allow a GitHub App to create or update workflow `.github/workflows/ci.yml` without `workflows` permission",
+  ];
+  for (const wording of wordings) {
+    const pr = forked(UPDATE);
+    const { run, comments } = fakeRun(pr, {
+      updateError: new GitHubError(403, wording),
+    });
+    await evaluatePullRequest(run, pr, alice(UPDATE));
+    assert.match(comments[0].body, /only with the Workflows permission/);
+    assert.match(comments[0].body, /Approve that permission/);
+  }
+});
+
+test("an update that lost a race to another push is only logged", async () => {
+  const pr = forked(UPDATE);
+  const { run, logs, comments } = fakeRun(pr, {
+    updateError: new GitHubError(
+      422,
+      "expected head sha didn't match current head ref.",
+    ),
+  });
+  await evaluatePullRequest(run, pr, alice(UPDATE));
+  assert.match(logs[0], /could not update/);
+  assert.equal(comments.length, 0);
+});
+
 test("a sweep logs a refused fork update without commenting", async () => {
   const listed = forked(UPDATE, { maintainer_can_modify: undefined });
   const { run, logs, comments } = fakeRun(listed, {
@@ -244,8 +245,9 @@ test("only a fork is closed to edits", () => {
 
 test("GitHub's reason cannot leave its code span", () => {
   const text = mergeRefusedText(
+    { defaultBranch: "main" },
+    forked(MERGE),
     MERGE,
-    "abc123",
     new GitHubError(405, "branch `x` @team\n# heading"),
   );
   assert.ok(text.includes("`branch x @team # heading`"));

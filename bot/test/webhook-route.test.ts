@@ -26,10 +26,14 @@ const pullRequest = {
   labels: [{ name: "soothfast:merge" }],
   auto_merge: null,
   user: { login: "alice" },
-  head: { sha: "abc123", ref: "feature" },
+  head: {
+    sha: "abc123",
+    ref: "feature",
+    repo: { id: 42, full_name: "acme/widgets" },
+  },
   updated_at: "2026-01-01T00:00:00Z",
   state: "open",
-  base: { ref: "main" },
+  base: { ref: "main", repo: { id: 42, full_name: "acme/widgets" } },
 };
 
 function fakeGitHub(
@@ -38,9 +42,14 @@ function fakeGitHub(
     open?: object[];
     live?: object;
     toml?: string;
+    refuseWorkflows?: Error;
+    mergeError?: Error;
+    held?: string;
   } = {},
 ) {
   const calls: string[] = [];
+  const comments: string[] = [];
+  const used: string[] = [];
   const minted: { installation: number; repository: number; perms: object }[] =
     [];
   const revoked: string[] = [];
@@ -51,7 +60,10 @@ function fakeGitHub(
     },
     async mintToken(installation: number, repository: number, perms: object) {
       minted.push({ installation, repository, perms });
-      return { token: "ghs_minted", expires_at: "2026-01-01T01:00:00Z" };
+      if ("workflows" in perms && opts.refuseWorkflows)
+        throw opts.refuseWorkflows;
+      const token = "workflows" in perms ? "ghs_workflows" : "ghs_minted";
+      return { token, expires_at: "2026-01-01T01:00:00Z" };
     },
     async fileContents() {
       reads.push(1);
@@ -77,14 +89,35 @@ function fakeGitHub(
     async pullRequest() {
       return { ...pullRequest, ...opts.live };
     },
-    async enableAutoMerge(id: string, method: string, oid: string) {
+    async enableAutoMerge(
+      id: string,
+      method: string,
+      oid: string,
+      token: string,
+    ) {
+      used.push(token);
       calls.push(`enable ${id} ${method} ${oid}`);
+      if (opts.mergeError) throw new GitHubError(200, "is in clean status");
+    },
+    async mergePullRequest(_r: string, number: number, sha: string) {
+      calls.push(`merge ${number}@${sha}`);
+      if (opts.mergeError) throw opts.mergeError;
+    },
+    async listComments() {
+      const user = { login: "soothfast-bot[bot]" };
+      return opts.held ? [{ id: 1, body: opts.held, user }] : [];
+    },
+    async lastLabeler() {
+      return "alice";
+    },
+    async createComment(_r: string, _n: number, body: string) {
+      comments.push(body);
     },
     async revoke(token: string) {
       revoked.push(token);
     },
   } as unknown as GitHubApi;
-  return { github, calls, minted, revoked, reads };
+  return { github, calls, comments, used, minted, revoked, reads };
 }
 
 const repository = {
@@ -142,6 +175,117 @@ test("the token is scoped to the payload's installation and repository", async (
       perms: { contents: "write", pull_requests: "write" },
     },
   ]);
+});
+
+const LAND = { contents: "write", pull_requests: "write" };
+const WITH_WORKFLOWS = { ...LAND, workflows: "write" };
+const NOT_GRANTED = new GitHubError(422, "permissions not granted");
+const FORBIDDEN = new GitHubError(
+  403,
+  "Resource not accessible by integration",
+);
+const forkPull = {
+  ...pullRequest,
+  head: {
+    sha: "abc123",
+    ref: "feature",
+    repo: { id: 9, full_name: "mallory/widgets" },
+  },
+};
+const forkLabeled = () => ({ ...labeled(), pull_request: forkPull });
+const perms = (fake: ReturnType<typeof fakeGitHub>) =>
+  fake.minted.map((m) => m.perms);
+
+test("a label on a fork's pull request asks for workflows", async () => {
+  const fake = fakeGitHub({ live: forkPull });
+  await deliver(fake, forkLabeled());
+  assert.deepEqual(perms(fake), [LAND, WITH_WORKFLOWS]);
+  assert.deepEqual(fake.calls, ["enable PR_node5 squash abc123"]);
+  assert.deepEqual(fake.used, ["ghs_workflows"]);
+  assert.deepEqual(fake.revoked, ["ghs_minted", "ghs_workflows"]);
+});
+
+test("an installation without workflows still acts on the fork's label", async () => {
+  const fake = fakeGitHub({ live: forkPull, refuseWorkflows: NOT_GRANTED });
+  await deliver(fake, forkLabeled());
+  assert.deepEqual(perms(fake), [LAND, WITH_WORKFLOWS]);
+  assert.deepEqual(fake.calls, ["enable PR_node5 squash abc123"]);
+  assert.deepEqual(fake.used, ["ghs_minted"]);
+  assert.deepEqual(fake.revoked, ["ghs_minted"]);
+  assert.deepEqual(fake.comments, []);
+});
+
+test("a fork refused without workflows is told which permission is missing", async () => {
+  const fake = fakeGitHub({
+    live: forkPull,
+    refuseWorkflows: NOT_GRANTED,
+    mergeError: FORBIDDEN,
+  });
+  await deliver(fake, forkLabeled());
+  assert.match(fake.comments[0], /Approve that permission/);
+  assert.match(fake.comments[0], /bring the branch up to date with `main`/);
+});
+
+test("a fork refused with workflows is not told to approve it", async () => {
+  const fake = fakeGitHub({ live: forkPull, mergeError: FORBIDDEN });
+  await deliver(fake, forkLabeled());
+  assert.match(fake.comments[0], /The App holds it here/);
+  assert.doesNotMatch(fake.comments[0], /Approve that permission/);
+});
+
+test("a workflows mint that fails otherwise is not retried", async () => {
+  const fake = fakeGitHub({ refuseWorkflows: new GitHubError(500, "boom") });
+  await deliver(fake, forkLabeled());
+  assert.deepEqual(perms(fake), [LAND, WITH_WORKFLOWS]);
+  assert.deepEqual(fake.calls, []);
+  assert.deepEqual(fake.revoked, ["ghs_minted"]);
+});
+
+test("a label that does not act never asks for workflows", async () => {
+  const cases = [
+    { ...forkLabeled(), sender: { login: "mallory" } },
+    { ...forkLabeled(), label: { name: "bug" } },
+    { ...labeled() },
+  ];
+  for (const payload of cases) {
+    const fake = fakeGitHub({ live: forkPull });
+    await deliver(fake, payload);
+    assert.deepEqual(perms(fake), [LAND]);
+  }
+});
+
+test("a fork retargeted onto the default branch never asks for workflows", async () => {
+  const fake = fakeGitHub({
+    live: forkPull,
+    held: `<!-- soothfast-stack-merge -->\n<!-- held soothfast:merge at abc123 -->`,
+  });
+  const retargeted = {
+    ...forkLabeled(),
+    action: "edited",
+    label: undefined,
+    changes: { base: {} },
+  };
+  await deliver(fake, retargeted);
+  assert.deepEqual(perms(fake), [LAND]);
+  assert.deepEqual(fake.used, ["ghs_minted"]);
+});
+
+test("a fork's own push and a default-branch push never ask for workflows", async () => {
+  const pushed = {
+    ...forkLabeled(),
+    action: "synchronize",
+    label: undefined,
+  };
+  const fake = fakeGitHub({ open: [forkPull] });
+  await deliver(fake, pushed);
+  const push = {
+    ref: "refs/heads/main",
+    sender: { login: "alice" },
+    installation: { id: 7 },
+    repository,
+  };
+  await deliver(fake, push, { event: "push" });
+  assert.deepEqual(perms(fake), [LAND, LAND]);
 });
 
 test("the token is revoked after the work", async () => {
