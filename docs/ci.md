@@ -747,6 +747,9 @@ The bot changes nothing, and says why, when:
 - the pull request is closed, or its head has moved past the commit named,
   since the numbers were measured on that commit;
 - the head branch is the default branch;
+- soothfast-bot's own verdict comment does not offer that checksum for the
+  head, so a command printed in a job's output or in another comment does
+  nothing;
 - no unexpired proposal with that checksum was uploaded by a run of that
   commit, or its bytes do not match it;
 - an item is not in the proposal;
@@ -758,6 +761,12 @@ A pull request from a fork works the same way: the fork's own run uploads the
 proposal and `comment.yml` renders the command. The bot commits to the fork
 when it allows edits from maintainers. When it does not, the reply holds the
 files to add by hand.
+
+The numbers in a fork's offer are the ones its own run reported, and the
+reference column is its claim too. The bot refuses walltime from a fork,
+because the gate never compares a walltime reference with a later run. For
+every other metric an accept stops applying once the reference turns out
+cheaper than claimed, so an inflated one fails the next gate.
 
 ## Bringing your own token
 

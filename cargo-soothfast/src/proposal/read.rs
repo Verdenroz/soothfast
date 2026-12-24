@@ -13,6 +13,8 @@ use crate::gate_lock;
 const ITEM_CHARS: usize = 500;
 const METRIC_CHARS: usize = 40;
 const FINGERPRINT_CHARS: usize = 16;
+const SUPERSEDES: usize = 100;
+const SLUG_CHARS: usize = 120;
 const FILE_LIMIT: u64 = 4 << 20;
 
 /// By item; `None` marks one two lanes disagree about.
@@ -89,7 +91,9 @@ fn is_item(item: &str) -> bool {
         && item.chars().count() <= ITEM_CHARS
         && !item.starts_with(edge)
         && !item.ends_with(edge)
-        && !item.chars().any(|c| c.is_control() || c == '`')
+        && !item
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '`' | '\u{2028}' | '\u{2029}'))
         && !ends_the_section(item)
 }
 
@@ -107,14 +111,22 @@ fn gate_entry(v: &Value) -> Option<gate_lock::Record> {
         let found = v[key].as_str()?;
         hex(found, 0..=FINGERPRINT_CHARS).then(|| found.to_string())
     };
+    let metrics = numbers(&v["metrics"])?;
+    let reference = numbers(&v["reference"])?;
+    if metrics.is_empty() || !metrics.keys().eq(reference.keys()) {
+        return None;
+    }
+    let supersedes = v["supersedes"].as_array()?;
+    if supersedes.len() > SUPERSEDES {
+        return None;
+    }
     Some(gate_lock::Record {
         item: v["item"].as_str().filter(|i| is_item(i))?.to_string(),
         base_fingerprint: fingerprint("base_fingerprint")?,
         head_fingerprint: fingerprint("head_fingerprint")?,
-        metrics: numbers(&v["metrics"])?,
-        reference: numbers(&v["reference"])?,
-        supersedes: v["supersedes"]
-            .as_array()?
+        metrics,
+        reference,
+        supersedes: supersedes
             .iter()
             .map(|name| name.as_str().filter(|n| is_record(n)).map(String::from))
             .collect::<Option<_>>()?,
@@ -139,7 +151,11 @@ fn numbers(v: &Value) -> Option<BTreeMap<String, f64>> {
 }
 
 fn is_record(name: &str) -> bool {
-    !name.chars().any(|c| c.is_control() || c == '/') && gate_lock::is_record_name(name)
+    let slug = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-');
+    gate_lock::is_record_name(name)
+        && name
+            .split_once('@')
+            .is_some_and(|(s, _)| s.len() <= SLUG_CHARS && s.bytes().all(slug))
 }
 
 fn docs_entry(v: &Value) -> Option<DocsEntry> {

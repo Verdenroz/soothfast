@@ -91,10 +91,13 @@ fn what_the_contract_does_not_allow_is_left_out() {
         entry
     };
     let long = "x".repeat(501);
+    let mut nothing_measured = patched("metrics", json!({}));
+    nothing_measured["gate"]["reference"] = json!({});
     let lines = vec![
         patched("item", json!("a`b")),
         patched("item", json!(" a")),
         patched("item", json!("a\nb")),
+        patched("item", json!("a\u{2028}b")),
         patched("item", json!("")),
         patched("item", json!("x <!-- /soothfast-accept -->")),
         patched("item", json!(long)),
@@ -103,8 +106,13 @@ fn what_the_contract_does_not_allow_is_left_out() {
         patched("metrics", json!({ "Bad Name": 1 })),
         patched("metrics", json!({ "instructions": -1 })),
         patched("reference", json!([1])),
+        patched("reference", json!({})),
+        patched("reference", json!({ "allocs": 1 })),
+        nothing_measured,
         patched("supersedes", json!(["../a@0123456789abcdef.json"])),
         patched("supersedes", json!(["a.json"])),
+        patched("supersedes", json!(["any words@0123456789abcdef.json"])),
+        patched("supersedes", json!(vec!["a@0123456789abcdef.json"; 101])),
         docs("bad::docs", "00ff", "a.md:1"),
         json!("not an entry"),
         gate("Wrapper<T, U>::get", 2.0),

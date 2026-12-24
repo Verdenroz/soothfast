@@ -9,6 +9,7 @@ import {
   MOVED,
   checksum,
   command,
+  offer,
   play,
   proposal,
   type World,
@@ -59,12 +60,12 @@ test("a writer's command commits the lock files and reports them", async () => {
 
 test("plurals follow the counts and absent parts are left out", async () => {
   const content = proposal({
-    gate: [GATE, { ...GATE, item: "pkg::other", reference: {} }],
+    gate: [GATE, { ...GATE, item: "pkg::other" }],
   });
   const body = command(content, ["gate pkg::bench", "gate pkg::other"]);
   const { commits, replies, calls } = await play({ content, body });
   assert.equal(commits[0].headline, "chore: accept 2 regressions");
-  assert.match(replies[0], /instructions: new -> 412345/);
+  assert.match(replies[0], /gate pkg::other\n  instructions: 288000 -> 412345/);
   assert.equal(calls.filter((c) => c === "fileContents").length, 1);
 });
 
@@ -111,9 +112,24 @@ test("a moved head is refused", async () => {
   await refused({ pr: { state: "closed" } }, /not open/);
 });
 
-test("a wrong checksum is refused", async () => {
-  const body = command().replace(checksum(proposal()), "0".repeat(32));
-  await refused({ body }, /checksum/);
+test("only a proposal the bot's verdict offers for the head is taken", async () => {
+  const sum = checksum(proposal());
+  for (const comments of [
+    [],
+    [offer("0".repeat(32))],
+    [offer(sum, MOVED)],
+    [{ ...offer(sum), user: { login: "mallory" } }],
+    [{ ...offer(sum), body: `<!-- soothfast-verdict -->\n${command()}` }],
+  ]) {
+    const { calls } = await refused({ comments }, /does not offer this/);
+    assert.ok(!calls.includes("artifacts"));
+  }
+});
+
+test("an artifact that is not what its checksum says is refused", async () => {
+  const sum = "0".repeat(32);
+  const body = command().replace(checksum(proposal()), sum);
+  await refused({ body, comments: [offer(sum)] }, /have the checksum/);
 });
 
 test("an artifact of another head or an expired one is not used", async () => {
@@ -229,6 +245,15 @@ test("a fork that allows edits gets the commit", async () => {
     pr: { maintainer_can_modify: true },
   });
   assert.equal(commits[0].repository, "bob/widgets");
+});
+
+test("walltime from a fork is refused and from the repository is not", async () => {
+  const walltime = { walltime_median_ns: 5 };
+  const gate = [{ ...GATE, metrics: walltime, reference: walltime }];
+  const content = proposal({ gate });
+  const { replies } = await refused({ content, head: fork }, /Walltime/);
+  assert.match(replies[0], /gate pkg::bench/);
+  assert.equal((await play({ content })).commits.length, 1);
 });
 
 test("a fork that does not allow edits gets the files", async () => {
@@ -388,5 +413,5 @@ test("the longest commit path stays far under 50 subrequests", async () => {
     fail: { createCommit: new GitHubError(200, "no") },
   });
   // The app slug is one more, and the artifact download is two.
-  assert.equal(calls.length + 2, 16);
+  assert.equal(calls.length + 2, 17);
 });

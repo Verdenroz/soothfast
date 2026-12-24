@@ -81,8 +81,7 @@ export function successText(
     ...gate.flatMap((e) => [
       `gate ${e.item}`,
       ...Object.entries(e.metrics).map(
-        ([name, value]) =>
-          `  ${name}: ${e.reference[name] ?? "new"} -> ${value}`,
+        ([name, value]) => `  ${name}: ${e.reference[name]} -> ${value}`,
       ),
     ]),
     ...docs.flatMap((e) => [`docs ${e.item}`, ...e.at.map((at) => `  ${at}`)]),

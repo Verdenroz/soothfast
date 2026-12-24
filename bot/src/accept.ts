@@ -156,10 +156,8 @@ async function requireEnabled({ github, token, work }: Context) {
     );
 }
 
-async function offer(
-  { app, github, token, work }: Context,
-  pr: PullRequest,
-): Promise<string> {
+/** What the bot's own verdict comment offers for the head of `pr`. */
+async function offered({ app, github, token, work }: Context, pr: PullRequest) {
   const comments = await github.listComments(
     work.target.repository,
     work.number,
@@ -168,9 +166,13 @@ async function offer(
   const verdict = comments.find(
     (c) => c.user?.login === app.botLogin && c.body.startsWith(VERDICT),
   );
-  const offered = verdict && offeredCommand(verdict.body, pr.head.sha);
-  return offered
-    ? offerText(offered.command, offered.docs)
+  return verdict && offeredCommand(verdict.body, pr.head.sha);
+}
+
+async function offer(context: Context, pr: PullRequest): Promise<string> {
+  const found = await offered(context, pr);
+  return found
+    ? offerText(found.command, found.docs)
     : `There is nothing to accept at commit \`${short(pr.head.sha)}\` yet.`;
 }
 
@@ -180,8 +182,14 @@ async function apply(
   command: Accept,
 ): Promise<string> {
   requireHead(context.work, pr, command.head);
+  // A pull request's output can print a command for a proposal nobody was shown.
+  if ((await offered(context, pr))?.checksum !== command.checksum)
+    throw new Refusal(
+      "soothfast-bot's verdict comment does not offer this proposal. Comment `/soothfast accept` alone to get the command it does offer.",
+    );
   const proposal = await proposalFor(context, pr, command.checksum);
   const accepted = select(proposal, command);
+  if (isFork(context.work, pr)) requireChecked(accepted);
   if (accepted.docs.length > 0) await requireMigrated(context, pr.head.sha);
   const files = await lockFiles(accepted, command.reason, context.app.now);
   return commit(context, pr, accepted, command.reason, files);
@@ -226,6 +234,20 @@ function select(proposal: Proposal, command: Accept): Accepted {
       missing.join("\n"),
     );
   return { gate, docs };
+}
+
+const isFork = ({ target }: AcceptWork, pr: PullRequest) =>
+  pr.head.repo?.full_name !== target.repository;
+
+// The gate never compares a walltime reference with a later run, so a fork's
+// claim about one would go unchecked.
+function requireChecked({ gate }: Accepted): void {
+  const walltime = gate.filter((e) => "walltime_median_ns" in e.metrics);
+  if (walltime.length > 0)
+    throw new Refusal(
+      "Walltime measured by a fork's own run cannot be accepted from a comment. Run `cargo soothfast gate accept` on the branch.",
+      walltime.map((e) => `gate ${e.item}`).join("\n"),
+    );
 }
 
 async function requireMigrated(
@@ -275,7 +297,7 @@ async function commit(
   const { app, github, work } = context;
   // decideRun has matched the run's head repository, so there is one.
   const repository = pr.head.repo!.full_name;
-  const fork = repository !== work.target.repository;
+  const fork = isFork(work, pr);
   if (fork && !pr.maintainer_can_modify)
     return byHandText("This fork does not allow edits from maintainers", files);
   const { token } = await mint(app, work, COMMIT_TOKEN);

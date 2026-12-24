@@ -45,6 +45,21 @@ export const command = (
     "reason: the new path is right",
   ].join("\n");
 
+// The bot's verdict comment, offering `sum` for `head`.
+export const offer = (sum: string, head = HEAD) => ({
+  user: { login: BOT },
+  body: [
+    "<!-- soothfast-verdict -->",
+    "<!-- soothfast-accept -->",
+    "```text",
+    `/soothfast accept ${head.slice(0, 12)} ${sum}`,
+    "gate pkg::bench",
+    "reason: ",
+    "```",
+    "<!-- /soothfast-accept -->",
+  ].join("\n"),
+});
+
 export interface World {
   body?: string;
   permission?: string;
@@ -136,7 +151,7 @@ export async function play(world: World = {}) {
         commits.push({ ...commit, token });
         return { oid: "c".repeat(40), url: "https://github.com/c" };
       },
-      listComments: () => world.comments ?? [],
+      listComments: () => world.comments ?? [offer(checksum(content))],
       createComment: (_r: string, _n: number, body: string) => {
         replies.push(body);
       },

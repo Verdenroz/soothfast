@@ -56,6 +56,12 @@ test("values out of shape are refused", () => {
     { reference: { ["a".repeat(41)]: 1 } },
     { supersedes: ["../a@0123456789abcdef.json"] },
     { supersedes: ["a.json"] },
+    { supersedes: ["any words@0123456789abcdef.json"] },
+    { supersedes: Array(101).fill("a@0123456789abcdef.json") },
+    { metrics: {}, reference: {} },
+    { reference: {} },
+    { reference: { allocs: 1 } },
+    { item: "a\u2028b" },
   ];
   for (const patch of bad)
     refused({ ...proposal, gate: [{ ...gate, ...patch }] });

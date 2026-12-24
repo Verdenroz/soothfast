@@ -25,6 +25,7 @@ export interface Proposal {
 }
 
 const ENTRIES_MAX = 800;
+const SUPERSEDES_MAX = 100;
 
 type Check = (value: unknown) => boolean;
 
@@ -62,14 +63,27 @@ const numbers: Check = (value) =>
       (n as number) >= 0,
   );
 
-const gateEntry = shape({
+const gateShape = shape({
   item,
   base_fingerprint: matches(/^[0-9a-f]{0,16}$/),
   head_fingerprint: matches(/^[0-9a-f]{0,16}$/),
   metrics: numbers,
   reference: numbers,
-  supersedes: list(matches(/^[^/\p{Cc}]*@[0-9a-fA-F]{16}\.json$/u)),
+  supersedes: list(matches(/^[A-Za-z0-9._-]{0,120}@[0-9a-fA-F]{16}\.json$/)),
 });
+
+// The verdict shows a writer one row per metric, beside its reference.
+const gateEntry: Check = (value) => {
+  if (!gateShape(value)) return false;
+  const { metrics, reference, supersedes } = value as GateEntry;
+  const names = Object.keys(metrics);
+  return (
+    names.length > 0 &&
+    names.length === Object.keys(reference).length &&
+    names.every((name) => Object.hasOwn(reference, name)) &&
+    supersedes.length <= SUPERSEDES_MAX
+  );
+};
 
 const docsEntry = shape({
   item,

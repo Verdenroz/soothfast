@@ -26,7 +26,7 @@ export function isItem(item: string): boolean {
     length >= 1 &&
     length <= ITEM_MAX &&
     item.trim() === item &&
-    !/[\p{Cc}\p{Cs}`]/u.test(item)
+    !/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}`]/u.test(item)
   );
 }
 
@@ -99,6 +99,6 @@ export function offeredCommand(verdict: string, head: string) {
     .filter((line) => /^docs \S/.test(line) && !kept.includes(line));
   const parsed = parseCommand([...kept, ...docs, "reason: x"].join("\n"));
   return parsed.kind === "accept" && head.startsWith(parsed.head)
-    ? { command: lines.join("\n"), docs }
+    ? { command: lines.join("\n"), docs, checksum: parsed.checksum }
     : undefined;
 }
