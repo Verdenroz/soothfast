@@ -26,9 +26,18 @@ test("labels = true opts in and keeps the other defaults", () => {
   });
 });
 
+test("accept is off by default and needs no labels", () => {
+  assert.equal(parsed("[bot]\nlabels = true\n").accept, false);
+  assert.deepEqual(parsed("[bot]\naccept = true\n"), {
+    ...DEFAULTS,
+    accept: true,
+  });
+});
+
 test("every key can be overridden", () => {
   const config = parsed(`[bot]
 labels = true
+accept = true
 merge_labels = ["ship", 'land']
 update_labels = []
 update_all = true
@@ -38,6 +47,7 @@ merge_method = "rebase"
 `);
   assert.deepEqual(config, {
     labels: true,
+    accept: true,
     mergeLabels: ["ship", "land"],
     updateLabels: [],
     updateAll: true,

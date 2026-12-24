@@ -1,5 +1,6 @@
 //! Gating result files imported from another harness instead of measuring.
 
+use super::accept::offer;
 use super::args::GateArgs;
 use super::compare::{CompareCtx, compare};
 use super::outcome::err;
@@ -85,15 +86,17 @@ pub(super) fn run_imported(g: &GateArgs, root: &std::path::Path) -> i32 {
         walltime_advisory,
     };
     let mut failing_ids = Vec::new();
+    let mut failing = Vec::new();
     let failures = compare(
         &reference,
         &current,
         "",
         &ctx,
         &mut failing_ids,
-        &mut Vec::new(),
+        &mut failing,
         &mut Vec::new(),
     );
+    offer(&reference, &current, &ctx.accepts.records, &failing);
     if failures > 0 {
         println!("gate: FAILED ({failures} regression(s))");
         1

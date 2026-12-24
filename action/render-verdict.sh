@@ -9,7 +9,8 @@
 # EXPECT_DOCS, EXPECT_TEST, EXPECT_CHECK (space-separated names of the results
 # each kind must have), EXPECT_SHARDS (I/N of each Rust gate leg, which
 # expects every package once per leg) and LANDING (true when the plan ran no
-# lane for a bot landing).
+# lane for a bot landing), PROPOSAL with HEAD_SHA (a directory to write what a
+# comment could accept to; its checksum is printed as accept-checksum=HEX).
 set -euo pipefail
 
 # shellcheck source=action/labels.sh
@@ -38,4 +39,7 @@ fi
 landing=()
 [ "${LANDING:-}" != true ] || landing=(--landing)
 
-exec "$CLI" ci --results "$RESULTS" verdict --out "$OUT" "${expect[@]}" "${accepted[@]}" "${landing[@]}"
+offer=()
+[ -z "${PROPOSAL:-}" ] || offer=(--pull-request "$PR_NUMBER" --head "$HEAD_SHA" --proposal "$PROPOSAL")
+
+exec "$CLI" ci --results "$RESULTS" verdict --out "$OUT" "${expect[@]}" "${accepted[@]}" "${landing[@]}" "${offer[@]}"

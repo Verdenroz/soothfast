@@ -88,7 +88,7 @@ fn file_name(item: &str, content: &str) -> String {
     format!("{slug}@{hash:016x}.json")
 }
 
-pub(super) fn is_record_name(name: &str) -> bool {
+pub fn is_record_name(name: &str) -> bool {
     name.strip_suffix(".json")
         .and_then(|stem| stem.rsplit_once('@'))
         .is_some_and(|(_, hash)| hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()))

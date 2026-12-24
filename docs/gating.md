@@ -911,6 +911,10 @@ metric as `ACPT`, naming the file and the justification inline, instead of
 ACPT  mylib::bt_no_trade_risk_metrics instructions 288000.0 -> 412345.0 (+43.2%) per soothfast.lock.d/gate/mylib.bt_no_trade_risk_metrics@9c1f04b2a7d3e815.json: "risk block now runs on zero-trade paths (bug fix)"
 ```
 
+Where [accepting from a comment](ci.md#accept-from-a-comment) is on, a
+writer can record the same files from the pull request, with the justification
+taken from the comment's `reason:`.
+
 ### One file per accept
 
 Each accept of each bench writes a new file, and `gate accept` never edits or

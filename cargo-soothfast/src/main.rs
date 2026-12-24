@@ -52,6 +52,7 @@ mod mcp;
 mod plan;
 mod prebuild;
 mod project_surface;
+mod proposal;
 mod refrun;
 mod refsurface;
 mod report;

@@ -1,3 +1,4 @@
+import { COMMAND_MAX, isAccept } from "./command.ts";
 import { utf8 } from "./encoding.ts";
 import type { PullRequest } from "./github.ts";
 
@@ -21,7 +22,16 @@ interface Target {
   defaultBranch: string;
 }
 
+export interface AcceptWork {
+  kind: "accept";
+  target: Target;
+  number: number;
+  login: string;
+  body: string;
+}
+
 export type Work =
+  | AcceptWork
   | {
       kind: "pull_request";
       target: Target;
@@ -47,7 +57,13 @@ interface Payload {
   commits?: { added: string[]; modified: string[]; removed: string[] }[];
   label?: { name: string };
   changes?: { base?: object };
-  sender: { login: string };
+  sender: { login: string; type?: string };
+  issue?: { number: number; state: string; pull_request?: object };
+  comment?: {
+    body: string;
+    user: { login: string; type: string };
+    performed_via_github_app: object | null;
+  };
   installation: { id: number };
   repository: { id: number; full_name: string; default_branch: string };
   pull_request?: PullRequest & { state: string };
@@ -113,13 +129,15 @@ const touchesConfig = ({ commits, forced }: Payload) =>
   );
 
 export function route(event: string, payload: Payload): Work | undefined {
-  if (event !== "push" && event !== "pull_request") return undefined;
+  if (!["push", "pull_request", "issue_comment"].includes(event))
+    return undefined;
   const target: Target = {
     installation: payload.installation.id,
     repositoryId: payload.repository.id,
     repository: payload.repository.full_name,
     defaultBranch: payload.repository.default_branch,
   };
+  if (event === "issue_comment") return acceptWork(payload, target);
   if (event === "push") {
     const toDefault = payload.ref === `refs/heads/${target.defaultBranch}`;
     return toDefault && !payload.deleted
@@ -142,4 +160,27 @@ export function route(event: string, payload: Payload): Work | undefined {
   const retargeted =
     action === "edited" && pr.base.ref === target.defaultBranch;
   return { kind: "pull_request", target, pr, labeler, retargeted };
+}
+
+// Only a comment a person has just typed, never one edited or posted by an app.
+function acceptWork(
+  { action, sender, issue, comment }: Payload,
+  target: Target,
+): AcceptWork | undefined {
+  const typed =
+    action === "created" &&
+    issue?.pull_request &&
+    issue.state === "open" &&
+    comment?.user.type === "User" &&
+    sender.type === "User" &&
+    comment.performed_via_github_app === null &&
+    isAccept(comment.body);
+  if (!typed) return undefined;
+  return {
+    kind: "accept",
+    target,
+    number: issue.number,
+    login: comment.user.login,
+    body: comment.body.trim().slice(0, COMMAND_MAX + 1),
+  };
 }

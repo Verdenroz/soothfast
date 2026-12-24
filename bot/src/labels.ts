@@ -78,7 +78,11 @@ const CONFIG_TTL_MS = 60_000;
 type Parsed = ReturnType<typeof parseBotConfig>;
 const configs = new Map<number, { fetchedAt: number; parsed: Parsed }>();
 
-const WRITE_PERMISSIONS: readonly string[] = ["admin", "maintain", "write"];
+export const WRITE_PERMISSIONS: readonly string[] = [
+  "admin",
+  "maintain",
+  "write",
+];
 const CHECK_RULES: readonly string[] = [
   "required_status_checks",
   "merge_queue",

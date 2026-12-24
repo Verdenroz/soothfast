@@ -1,3 +1,4 @@
+import { accept } from "./accept.ts";
 import {
   appJwt,
   GitHubError,
@@ -29,7 +30,7 @@ import {
   type Decision,
   type OidcClaims,
 } from "./policy.ts";
-import { receive, type Work } from "./webhook.ts";
+import { receive, type AcceptWork, type Work } from "./webhook.ts";
 
 export interface Env {
   GITHUB_APP_CLIENT_ID: string;
@@ -174,6 +175,7 @@ async function webhook(
 }
 
 async function act(work: Work, env: Env, deps: Deps): Promise<void> {
+  if (work.kind === "accept") return answerAccept(work, env, deps);
   const { target } = work;
   const fresh = work.kind === "push" && work.configChanged;
   const off = fresh
@@ -224,6 +226,26 @@ async function act(work: Work, env: Env, deps: Deps): Promise<void> {
   } finally {
     await Promise.all(tokens.map((t) => revoke(t, deps)));
   }
+}
+
+// `accept` is its own switch, so this runs whether or not labels are on.
+async function answerAccept(
+  work: AcceptWork,
+  env: Env,
+  deps: Deps,
+): Promise<void> {
+  const jwt = await appJwt(
+    env.GITHUB_APP_CLIENT_ID,
+    await privateKey(env.GITHUB_APP_PRIVATE_KEY),
+    deps.now?.(),
+  );
+  const slug = await appSlug(deps.github, env.GITHUB_APP_CLIENT_ID, jwt);
+  await accept(work, {
+    github: deps.github,
+    jwt,
+    botLogin: `${slug}[bot]`,
+    now: deps.now?.() ?? Math.floor(Date.now() / 1000),
+  });
 }
 
 const makeRun = (

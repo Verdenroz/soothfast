@@ -103,6 +103,7 @@ none) echo "No results were found for this run, so there is no verdict. Read the
 large) echo "The results of this run are too large to render here. Read the run." >"$verdict" ;;
 ok)
   OUT="$verdict" GH_REPO="$GITHUB_REPOSITORY" PR_NUMBER="$number" LABELS_REF=HEAD \
+    PROPOSAL="${RUNNER_TEMP:-/tmp}/soothfast-accept" \
     "$(dirname "$0")/render-verdict.sh" || rc=$?
   [ "$rc" -le 1 ] || exit "$rc"
   ;;

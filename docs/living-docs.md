@@ -46,6 +46,10 @@ binds edit different files, so they merge with plain git. Two that change the
 same bind conflict, because the merged code needs its prose checked again:
 delete the conflicted file, re-read the prose, and run `docs accept`.
 
+Where [accepting from a comment](ci.md#accept-from-a-comment) is on, a writer
+can lock an unlocked or stale bind from the pull request after re-reading its
+prose.
+
 `docs accept` writes a file only for a bind that is new or whose fingerprint
 changed. Running it with explicit PATHS therefore leaves binds outside that
 scope alone.

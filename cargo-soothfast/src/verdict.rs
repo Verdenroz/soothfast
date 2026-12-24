@@ -23,7 +23,7 @@ pub(crate) const ADVISORY_EXIT: i32 = 75;
 const SHORT_SHA: usize = 7;
 const NOTE_SHA: usize = 12;
 const RECORD_LIMIT: u64 = 4 << 20;
-const BODY_LIMIT: usize = 65_000;
+pub(crate) const BODY_LIMIT: usize = 65_000;
 const TRUNCATED: &str = "output truncated";
 const LANDING_NOTE: &str = "\nNo lane ran: this pull request is a soothfast-bot landing, which holds only regenerated files.\n";
 
@@ -545,20 +545,23 @@ fn merge(args: &[String]) -> Result<i32, String> {
     }
     let dir = dir.ok_or("merge needs a results directory")?;
     let out = out.ok_or("merge needs --out")?;
-    merge_dir(&dir, Path::new(&out), accepted.as_deref(), &expect, false)
+    let out = Path::new(&out);
+    merge_dir(&dir, out, accepted.as_deref(), &expect, false, "")
 }
 
 /// Folds the records under `dir` into the comment body at `out`. Each
 /// `expect` entry is a `(name, kind)` that must have a record, and a
 /// regression is waived when `accepted` names the label that waived it.
 /// `landing` says the plan ran no lane because the pull request is a bot
-/// landing. Returns 1 when the run fails.
+/// landing. `offer` is what a comment could accept, shown above the jobs'
+/// output. Returns 1 when the run fails.
 pub(crate) fn merge_dir(
     dir: &Path,
     out: &Path,
     accepted: Option<&str>,
     expect: &[(String, String)],
     landing: bool,
+    offer: &str,
 ) -> Result<i32, String> {
     let raw = read_records(dir);
     let seen: BTreeSet<String> = raw.iter().map(|r| r.name.clone()).collect();
@@ -570,7 +573,7 @@ pub(crate) fn merge_dir(
         }
     }
     records.sort_by(|a, b| (a.verdict, &a.name).cmp(&(b.verdict, &b.name)));
-    let mut body = fit(&records, accepted);
+    let mut body = fit(&records, accepted, offer);
     if landing {
         body.push_str(LANDING_NOTE);
     }
@@ -722,15 +725,15 @@ fn fails(records: &[Record], accepted: bool) -> bool {
 
 /// The comment body under GitHub's size limit: sections are emptied from the
 /// end of the sort order, so passing output goes first and errors keep theirs.
-fn fit(records: &[Record], accepted: Option<&str>) -> String {
+fn fit(records: &[Record], accepted: Option<&str>, offer: &str) -> String {
     let mut records = records.to_vec();
-    let mut body = render(&records, accepted);
+    let mut body = render(&records, accepted, offer);
     for i in (0..records.len()).rev() {
         if body.chars().count() <= BODY_LIMIT {
             break;
         }
         records[i].tail = TRUNCATED.into();
-        body = render(&records, accepted);
+        body = render(&records, accepted, offer);
     }
     body
 }
@@ -814,7 +817,7 @@ fn section(r: &Record) -> String {
     out
 }
 
-fn render(records: &[Record], accepted: Option<&str>) -> String {
+fn render(records: &[Record], accepted: Option<&str>, offer: &str) -> String {
     let count = |v: Verdict| records.iter().filter(|r| r.verdict == v).count();
     let advisory = match count(Verdict::Advisory) {
         0 => String::new(),
@@ -833,6 +836,7 @@ fn render(records: &[Record], accepted: Option<&str>) -> String {
     if let Some(label) = accepted.filter(|_| count(Verdict::Regressed) > 0) {
         out.push_str(&format!("\nRegressions accepted by the `{label}` label.\n"));
     }
+    out.push_str(offer);
     let (open, settled): (Vec<&Record>, Vec<&Record>) =
         records.iter().partition(|r| r.verdict < Verdict::Pass);
     for r in open {
@@ -930,10 +934,10 @@ mod tests {
             with("coverage-a", vec![figure("documented", 4, 4, Some(80))]),
             rec("spec-a", Verdict::Pass, ""),
         ];
-        let body = render(&records, None);
+        let body = render(&records, None, "");
         let table = "| package | documented | documented_strict |\n| --- | --- | --- |\n| a | 100% (min 80) | n/a |\n| b | 75% (min 80, not met) | 25% |\n";
         assert!(body.contains(table), "{body}");
-        assert!(!render(&records[2..], None).contains("| package |"));
+        assert!(!render(&records[2..], None, "").contains("| package |"));
     }
 
     #[test]
@@ -952,7 +956,7 @@ mod tests {
             coverage: vec![figure("x|y", 1, 1, None)],
             ..rec("coverage-a", Verdict::Pass, "")
         };
-        assert!(!render(&[r], None).contains("| package |"));
+        assert!(!render(&[r], None, "").contains("| package |"));
     }
 
     #[test]
@@ -1012,13 +1016,13 @@ mod tests {
             rec("c", Verdict::Errored, ""),
         ];
         records.sort_by(|a, b| (a.verdict, &a.name).cmp(&(b.verdict, &b.name)));
-        let body = render(&records, None);
+        let body = render(&records, None, "");
         assert!(body.contains("3 projects: 0 regressed, 1 errored, 1 advisory, 1 pass"));
         assert!(body.contains("do not fail the run"));
         assert!(body.contains("### `b`\nadvisory | rust"), "{body}");
         let order = |name: &str| body.find(&format!("### `{name}`")).unwrap();
         assert!(order("c") < order("b") && order("b") < order("a"));
-        assert!(!render(&[rec("a", Verdict::Pass, "")], None).contains("advisory"));
+        assert!(!render(&[rec("a", Verdict::Pass, "")], None, "").contains("advisory"));
     }
 
     #[test]
@@ -1063,7 +1067,7 @@ mod tests {
         }
         let flaky = read("flaky").unwrap();
         assert!(flaky.flaky && flaky.verdict == Verdict::Pass);
-        assert!(render(&[flaky], None).contains("pass (flaky) | test | 12s"));
+        assert!(render(&[flaky], None, "").contains("pass (flaky) | test | 12s"));
         assert_eq!(read("failed").unwrap().verdict, Verdict::Errored);
         assert_eq!(read("exploded"), None);
     }
@@ -1094,7 +1098,7 @@ mod tests {
         let r = build("docs".into(), "docs".into(), 0, &out, 5);
         assert!(r.unevaluated && r.verdict == Verdict::Pass);
         assert_eq!(Record::from_json(&r.to_json()), Some(r.clone()));
-        let body = render(&[r], None);
+        let body = render(&[r], None, "");
         assert!(body.contains("pass (claims not evaluated) | docs | 5s"));
         assert!(body.contains("1 projects: 0 regressed, 0 errored, 1 pass"));
         assert!(!build("rust".into(), "rust".into(), 0, &out, 5).unevaluated);
@@ -1164,7 +1168,7 @@ mod tests {
         fs::write(dir.join("one.json"), record.to_string()).unwrap();
         fs::write(dir.join("two\n# forged.json"), "{}").unwrap();
         let out = dir.join("body.md");
-        merge_dir(&dir, &out, None, &[], false).unwrap();
+        merge_dir(&dir, &out, None, &[], false, "").unwrap();
         let body = fs::read_to_string(&out).unwrap();
         assert!(
             !body.lines().any(|l| l.starts_with("##")
@@ -1202,7 +1206,7 @@ mod tests {
             fs::write(dir.join(format!("{i}.json")), record.to_string()).unwrap();
         }
         let out = dir.join("body.md");
-        merge_dir(&dir, &out, None, &[], false).unwrap();
+        merge_dir(&dir, &out, None, &[], false, "").unwrap();
         let body = fs::read_to_string(&out).unwrap();
         assert_eq!(
             body,
@@ -1328,9 +1332,20 @@ mod tests {
             rec("b", Verdict::Pass, &big),
             rec("c", Verdict::Pass, &big),
         ];
-        let body = fit(&records, None);
+        let body = fit(&records, None, "");
         assert!(body.chars().count() <= BODY_LIMIT);
         assert!(body.contains("kept") && body.contains(TRUNCATED));
+    }
+
+    #[test]
+    fn an_offer_leads_the_sections_and_outlasts_their_output() {
+        let long = "x".repeat(20_000);
+        let records: Vec<Record> = (0..6)
+            .map(|i| rec(&format!("p{i}"), Verdict::Regressed, &long))
+            .collect();
+        let body = fit(&records, None, "\nOFFER\n");
+        assert!(body.chars().count() <= BODY_LIMIT);
+        assert!(body.find("OFFER").unwrap() < body.find("### `p0`").unwrap());
     }
 
     #[test]
@@ -1415,7 +1430,7 @@ mod tests {
             rec("d", Verdict::NothingToCompare, ""),
         ];
         records.sort_by(|a, b| (a.verdict, &a.name).cmp(&(b.verdict, &b.name)));
-        let body = render(&records, None);
+        let body = render(&records, None, "");
         let pos = |n: &str| body.find(&format!("### `{n}`\n")).unwrap();
         assert!(pos("c") < pos("b") && pos("b") < pos("a") && pos("a") < pos("d"));
         assert!(body.contains("4 projects: 1 regressed, 1 errored, 2 pass"));
@@ -1432,7 +1447,7 @@ mod tests {
             cov,
         ];
         records.sort_by(|a, b| (a.verdict, &a.name).cmp(&(b.verdict, &b.name)));
-        let body = render(&records, None);
+        let body = render(&records, None, "");
         assert!(body.starts_with(
             "## soothfast verdict\n4 projects: 1 regressed, 0 errored, 1 advisory, 2 pass\n"
         ));
@@ -1455,7 +1470,7 @@ mod tests {
 
     #[test]
     fn an_all_pass_verdict_is_a_headline_over_folded_sections() {
-        let body = render(&[rec("a", Verdict::Pass, "fine")], None);
+        let body = render(&[rec("a", Verdict::Pass, "fine")], None, "");
         let (head, rest) = body.split_once("<details>").unwrap();
         assert!(!head.contains("###"), "{body}");
         assert!(rest.contains("### `a`\npass"), "{body}");
@@ -1469,7 +1484,7 @@ mod tests {
             rec("b", Verdict::Pass, &big),
             rec("c", Verdict::Pass, &big),
         ];
-        let body = fit(&records, None);
+        let body = fit(&records, None, "");
         assert!(body.chars().count() <= BODY_LIMIT);
         assert!(body.contains("FAIL  kept") && body.contains(TRUNCATED));
         assert!(body.ends_with("</details>\n"), "{body}");
@@ -1477,16 +1492,18 @@ mod tests {
 
     #[test]
     fn fences_in_the_output_cannot_close_the_block() {
-        let body = render(&[rec("a", Verdict::Pass, "x\n```\n@everyone")], None);
+        let body = render(&[rec("a", Verdict::Pass, "x\n```\n@everyone")], None, "");
         assert_eq!(body.matches("```").count(), 2);
     }
 
     #[test]
     fn the_comment_names_the_label_that_waived() {
         let reg = [rec("a", Verdict::Regressed, "")];
-        let body = render(&reg, Some("ship-it"));
+        let body = render(&reg, Some("ship-it"), "");
         assert!(body.contains("Regressions accepted by the `ship-it` label."));
-        assert!(!render(&[rec("a", Verdict::Pass, "")], Some("ship-it")).contains("accepted by"));
+        assert!(
+            !render(&[rec("a", Verdict::Pass, "")], Some("ship-it"), "").contains("accepted by")
+        );
     }
 
     #[test]
@@ -1542,7 +1559,7 @@ mod tests {
     #[test]
     fn a_carried_pass_is_shown_with_the_commit_it_came_from() {
         let dir = carried_in("render");
-        let body = render(&read_records(&dir), None);
+        let body = render(&read_records(&dir), None, "");
         fs::remove_dir_all(&dir).unwrap();
         assert!(body.contains("### `core`\npass (carried from abababa) | rust | 0s"));
         assert!(body.contains("1 projects: 0 regressed, 0 errored, 1 pass"));
@@ -1553,9 +1570,9 @@ mod tests {
         let dir = carried_in("expect");
         let out = dir.join("comment.md");
         let expect = [("core".to_string(), "rust".to_string())];
-        assert_eq!(merge_dir(&dir, &out, None, &expect, false), Ok(0));
+        assert_eq!(merge_dir(&dir, &out, None, &expect, false, ""), Ok(0));
         let missing = [("other".to_string(), "rust".to_string())];
-        assert_eq!(merge_dir(&dir, &out, None, &missing, false), Ok(1));
+        assert_eq!(merge_dir(&dir, &out, None, &missing, false, ""), Ok(1));
         fs::remove_dir_all(&dir).unwrap();
     }
 }
