@@ -13,6 +13,7 @@ use super::resolve::{Resolved, nothing_measured, resolve};
 use crate::config::{self, Group};
 use crate::gate_lock;
 use crate::invoke::{self, Run};
+use crate::proposal;
 
 /// Record a reviewed delta under `soothfast.lock.d/gate/`, so a future `gate`
 /// treats it as the new ceiling for that bench and metric instead of a
@@ -133,12 +134,10 @@ fn accept_parsed(a: AcceptArgs, walltime_advisory: bool) -> i32 {
         println!("WARN: {id} is not currently failing or headroom-eligible — skipped");
     }
 
-    let mut by_id: BTreeMap<&str, Vec<&FailedMetric>> = BTreeMap::new();
-    for m in &candidates {
-        if selected_ids.contains(m.id.as_str()) {
-            by_id.entry(m.id.as_str()).or_default().push(m);
-        }
-    }
+    let selected = candidates
+        .iter()
+        .filter(|m| selected_ids.contains(m.id.as_str()));
+    let by_id = by_item(selected);
     if by_id.is_empty() {
         return partial(&format!(
             "none of the named benches ({}) are currently failing or headroom-eligible",
@@ -184,36 +183,12 @@ impl Reviewed<'_> {
             .map(|d| d.as_secs())
             .unwrap_or(0);
         for (id, metrics) in by_id {
-            let by_metric = |value: fn(&FailedMetric) -> f64| {
-                metrics
-                    .iter()
-                    .map(|m| (m.metric.clone(), value(m)))
-                    .collect()
-            };
             let record = gate_lock::Record {
-                item: id.to_string(),
-                base_fingerprint: self.reference["items"][*id]["fingerprint"]
-                    .as_str()
-                    .unwrap_or("")
-                    .to_string(),
-                head_fingerprint: self
-                    .current
-                    .items
-                    .get(*id)
-                    .map(|m| m.fingerprint.clone())
-                    .unwrap_or_default(),
-                metrics: by_metric(|m| m.new_value),
-                reference: by_metric(|m| m.old_value),
                 justifications: vec![gate_lock::Justification {
                     text: self.justification.to_string(),
                     accepted_unix,
                 }],
-                supersedes: present
-                    .iter()
-                    .filter(|r| r.item == *id)
-                    .map(|r| r.name.clone())
-                    .collect(),
-                ..gate_lock::Record::default()
+                ..record_for(self.reference, self.current, present, id, metrics)
             };
             let written = gate_lock::add(root, record)?;
             println!(
@@ -225,6 +200,67 @@ impl Reviewed<'_> {
         }
         Ok(())
     }
+}
+
+/// The record an accept of `metrics` writes, before its justification.
+fn record_for(
+    reference: &Value,
+    current: &Run,
+    present: &[gate_lock::Record],
+    id: &str,
+    metrics: &[&FailedMetric],
+) -> gate_lock::Record {
+    let by_metric = |value: fn(&FailedMetric) -> f64| {
+        metrics
+            .iter()
+            .map(|m| (m.metric.clone(), value(m)))
+            .collect()
+    };
+    gate_lock::Record {
+        item: id.to_string(),
+        base_fingerprint: reference["items"][id]["fingerprint"]
+            .as_str()
+            .unwrap_or("")
+            .to_string(),
+        head_fingerprint: current
+            .items
+            .get(id)
+            .map(|m| m.fingerprint.clone())
+            .unwrap_or_default(),
+        metrics: by_metric(|m| m.new_value),
+        reference: by_metric(|m| m.old_value),
+        supersedes: present
+            .iter()
+            .filter(|r| r.item == id)
+            .map(|r| r.name.clone())
+            .collect(),
+        ..gate_lock::Record::default()
+    }
+}
+
+fn by_item<'a>(
+    metrics: impl IntoIterator<Item = &'a FailedMetric>,
+) -> BTreeMap<&'a str, Vec<&'a FailedMetric>> {
+    let mut by_id: BTreeMap<&str, Vec<&FailedMetric>> = BTreeMap::new();
+    for m in metrics {
+        by_id.entry(m.id.as_str()).or_default().push(m);
+    }
+    by_id
+}
+
+/// Records what an accept of the `failing` metrics would write.
+pub(super) fn offer(
+    reference: &Value,
+    current: &Run,
+    present: &[gate_lock::Record],
+    failing: &[FailedMetric],
+) {
+    let entries: Vec<proposal::Entry> = by_item(failing)
+        .iter()
+        .map(|(id, metrics)| record_for(reference, current, present, id, metrics))
+        .map(proposal::Entry::Gate)
+        .collect();
+    proposal::record(&entries);
 }
 
 #[cfg(test)]

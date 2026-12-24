@@ -10,7 +10,7 @@ use soothfast_docs::{diff, gentests, lockfile, markdown, reference, surface};
 use crate::config::{Config, Group, Settings};
 use crate::{
     buildstamp, config, docs_binds, docs_claims, docs_generated, docs_stats, docs_support, glob,
-    invoke,
+    invoke, proposal,
 };
 
 #[derive(Default)]
@@ -561,6 +561,7 @@ fn check_scanned(a: &DocsArgs, scanned: &Scanned) -> i32 {
                 lockfile::format_advice(lock.version)
             );
         } else {
+            let mut unaccepted = proposal::Unaccepted::default();
             for (file, doc, _) in &scanned.docs {
                 for bind in &doc.binds {
                     for target in bind.targets() {
@@ -575,6 +576,7 @@ fn check_scanned(a: &DocsArgs, scanned: &Scanned) -> i32 {
                         match lock.get(target) {
                             None => {
                                 failures += 1;
+                                unaccepted.add(target, &current, file, bind.line);
                                 let pkg: String =
                                     a.pkgs.iter().map(|pkg| format!(" -p {pkg}")).collect();
                                 println!(
@@ -593,6 +595,7 @@ fn check_scanned(a: &DocsArgs, scanned: &Scanned) -> i32 {
                             }
                             Some((_, locked)) if locked != current => {
                                 failures += 1;
+                                unaccepted.add(target, &current, file, bind.line);
                                 println!(
                                     "FAIL  {file}:{} bind {target}: STALE — code changed under this prose; re-verify, then `docs accept`",
                                     bind.line
@@ -603,6 +606,7 @@ fn check_scanned(a: &DocsArgs, scanned: &Scanned) -> i32 {
                     }
                 }
             }
+            unaccepted.record(&lock);
         }
     }
 

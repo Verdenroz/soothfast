@@ -24,7 +24,7 @@ pub(crate) mod unchanged;
 pub(crate) use self::unchanged::{bench_inputs_unchanged, bench_inputs_untouched};
 mod walltime;
 
-use self::accept::accept_cmd;
+use self::accept::{accept_cmd, offer};
 use self::args::{GateArgs, ImportArgs, against_ref_in, packages_in, with_package};
 use self::compare::{CompareCtx, compare, reuse_hint};
 use self::harness::{
@@ -202,15 +202,20 @@ pub fn run(args: &[String]) -> i32 {
         headroom_pct: None,
         walltime_advisory,
     };
+    let mut failing = Vec::new();
     regressions += compare(
         &reference,
         &current,
         "",
         &ctx,
         &mut failing_ids,
-        &mut Vec::new(),
+        &mut failing,
         &mut Vec::new(),
     );
+    // Numbers from another harness are not this change's to accept.
+    if !harness.is_mismatched() {
+        offer(&reference, &current, &ctx.accepts.records, &failing);
+    }
 
     // Ratchet: also compare against a long-lived baseline (e.g. last release)
     // so ten +4% regressions can't compound past a single gate.
