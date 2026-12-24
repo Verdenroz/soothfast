@@ -212,6 +212,18 @@ pub fn has_bot_table(text: &str) -> bool {
         .any(|(_, line)| table_name(line) == Some("bot"))
 }
 
+/// An advice line for a `[bot]` table that does not say whether a comment may
+/// accept.
+pub(super) fn accept_advice(text: &str) -> Option<&'static str> {
+    let says = bot_keys(text).iter().any(|(_, line)| {
+        line.split_once('=')
+            .is_some_and(|(key, _)| key.trim() == "accept")
+    });
+    (has_bot_table(text) && !says).then_some(
+        "advice   soothfast.toml [bot]: accept = true turns on the `/soothfast accept` pull request comment",
+    )
+}
+
 /// The logical lines under the `[bot]` header, with their line numbers.
 fn bot_keys(text: &str) -> Vec<(usize, String)> {
     let mut in_bot = false;
@@ -315,6 +327,21 @@ mod tests {
         assert_eq!(accept_enabled("[other]\naccept = true\n"), Ok(false));
         assert_eq!(accept_enabled("[bot]\naccept = false\n"), Ok(false));
         assert_eq!(accept_enabled("[bot]\naccept = true\n"), Ok(true));
+    }
+
+    #[test]
+    fn a_bot_table_silent_on_accept_gets_advice() {
+        for text in ["[bot]\n", "[bot]\nlabels = true\n\n[x]\naccept = true\n"] {
+            assert!(accept_advice(text).unwrap().contains("accept = true"));
+        }
+        for text in [
+            "",
+            "[gate]\n",
+            "[bot]\naccept = true\n",
+            "[bot]\nlabels = true\naccept = false\n",
+        ] {
+            assert_eq!(accept_advice(text), None, "{text}");
+        }
     }
 
     #[test]
