@@ -43,7 +43,7 @@ fn assemble(
     // rendering every bind as "not locked" would misstate verification.
     let binds = lockfile::read(root)
         .map_err(|e| format!("cannot read soothfast.lock: {e}"))?
-        .binds;
+        .binds();
 
     let mut plugins: Vec<Box<dyn soothfast_site::SitePlugin>> =
         vec![Box::new(evidence::Evidence::new(baseline_data, binds))];

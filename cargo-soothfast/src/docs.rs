@@ -543,7 +543,7 @@ fn check_scanned(a: &DocsArgs, scanned: &Scanned) -> i32 {
             Ok(l) => l,
             Err(e) => return err(&format!("cannot read soothfast.lock: {e}")),
         };
-        if lock.version != lockfile::VERSION && !lock.binds.is_empty() {
+        if lock.file_format() != lockfile::VERSION && !lock.file.is_empty() {
             failures += 1;
             let advice = if lock.version < lockfile::VERSION {
                 "re-verify each bind, then `docs accept`"
@@ -557,6 +557,7 @@ fn check_scanned(a: &DocsArgs, scanned: &Scanned) -> i32 {
                 lockfile::VERSION
             );
         } else {
+            let locked = lock.binds();
             for (file, doc, _) in &scanned.docs {
                 for bind in &doc.binds {
                     for target in bind.targets() {
@@ -568,7 +569,7 @@ fn check_scanned(a: &DocsArgs, scanned: &Scanned) -> i32 {
                                 continue;
                             }
                         };
-                        match lock.binds.get(target) {
+                        match locked.get(target) {
                             None => {
                                 failures += 1;
                                 let pkg: String =
@@ -604,8 +605,8 @@ fn check_scanned(a: &DocsArgs, scanned: &Scanned) -> i32 {
             Ok(l) => l,
             Err(e) => return err(&format!("cannot read soothfast.lock: {e}")),
         };
-        if lock.version == lockfile::VERSION {
-            for target in lockfile::orphans(&lock.binds, &bound_targets(scanned)) {
+        if lock.file_format() == lockfile::VERSION {
+            for target in lockfile::orphans(&lock.binds(), &bound_targets(scanned)) {
                 failures += 1;
                 println!(
                     "FAIL  bind {target} is locked but no page binds it; `cargo soothfast docs accept --allow-gone` drops it"
@@ -1512,7 +1513,7 @@ mod tests {
         let run =
             |f: fn(&DocsArgs, &super::Scanned) -> i32| f(&a, &scan_at(&a, dir.clone()).unwrap());
         assert_eq!(run(accept_scanned), 0);
-        let lock = soothfast_docs::lockfile::read(&dir).unwrap().binds;
+        let lock = soothfast_docs::lockfile::read(&dir).unwrap().binds();
         assert_eq!(
             lock.keys().map(String::as_str).collect::<Vec<_>>(),
             ["src/other.py#other", "src/util.py#parse"]
@@ -1577,7 +1578,7 @@ mod tests {
     }
 
     fn locked(dir: &std::path::Path) -> usize {
-        soothfast_docs::lockfile::read(dir).unwrap().binds.len()
+        soothfast_docs::lockfile::read(dir).unwrap().binds().len()
     }
 
     #[test]
