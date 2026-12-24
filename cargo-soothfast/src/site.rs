@@ -11,7 +11,7 @@ use soothfast_site::{BuildInput, SiteConfig, build, config, evidence, nav, searc
 
 use crate::{invoke, trend};
 
-/// Load config + baseline + lockfile into a ready BuildInput. Re-run per
+/// Load config + baseline + docs lock into a ready BuildInput. Re-run per
 /// rebuild in serve mode so config/baseline edits are picked up.
 fn assemble(
     root: &Path,
@@ -42,8 +42,8 @@ fn assemble(
     // A missing lockfile is fine (no binds yet); a corrupt one is not —
     // rendering every bind as "not locked" would misstate verification.
     let binds = lockfile::read(root)
-        .map_err(|e| format!("cannot read soothfast.lock: {e}"))?
-        .binds;
+        .map_err(|e| format!("cannot read the docs lock: {e}"))?
+        .binds();
 
     let mut plugins: Vec<Box<dyn soothfast_site::SitePlugin>> =
         vec![Box::new(evidence::Evidence::new(baseline_data, binds))];

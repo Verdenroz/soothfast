@@ -101,7 +101,7 @@ ok      2 checks
 ```
 
 The checks cover the CLI against the `soothfast` version Cargo.lock pins, the
-last `gate` verdict and its triage, `soothfast.lock` once markdown carries
+last `gate` verdict and its triage, the docs lock once markdown carries
 `bind` markers, the files `init` writes against what `init --check` would
 report, and the last `test` run. The `init` check reads without the network,
 so a release pin that is not already in the workflow reads as the tag. Its
