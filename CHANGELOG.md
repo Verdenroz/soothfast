@@ -12,7 +12,13 @@
 
 ### 🐛 Fixes
 
+- Let labels land forks behind on workflow files (#675)
+- Keep bench executables a run is using (#674)
 - invoke: Read cargo tree output uncoloured (#670)
+
+### 🔧 Internal
+
+- Count instructions when measuring baselines (#676)
 
 
 ## 0.16.0 - 2026-12-20
