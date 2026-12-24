@@ -4,6 +4,7 @@ export type UpdateMode = "needed" | "always";
 
 export interface BotConfig {
   labels: boolean;
+  accept: boolean;
   mergeLabels: string[];
   updateLabels: string[];
   updateAll: boolean;
@@ -21,6 +22,7 @@ class ConfigError extends Error {}
 
 export const DEFAULTS: BotConfig = {
   labels: false,
+  accept: false,
   mergeLabels: ["soothfast:merge"],
   updateLabels: ["soothfast:update"],
   updateAll: false,
@@ -126,6 +128,7 @@ function build(entries: Map<string, Value>): BotConfig {
   // `cargo soothfast plan`; the broker only checks their types.
   const config = {
     labels: take("labels", DEFAULTS.labels, isFlag, "true or false"),
+    accept: take("accept", DEFAULTS.accept, isFlag, "true or false"),
     mergeLabels: take("merge_labels", DEFAULTS.mergeLabels, isList, LIST),
     updateLabels: take("update_labels", DEFAULTS.updateLabels, isList, LIST),
     updateAll: take("update_all", DEFAULTS.updateAll, isFlag, "true or false"),

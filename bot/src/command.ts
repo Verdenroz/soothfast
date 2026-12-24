@@ -79,3 +79,26 @@ function withItems(
     return malformed("There is no `gate` or `docs` line");
   return { kind: "accept", gate, docs, ...rest };
 }
+
+const BLOCK = /<!-- soothfast-accept -->([\s\S]*?)<!-- \/soothfast-accept -->/;
+const FENCED = /^```text\n([\s\S]*?)^```$/m;
+
+/**
+ * The command a verdict comment offers for `head`: its first accept block's
+ * fenced command, and the docs lines listed beside it.
+ */
+export function offeredCommand(verdict: string, head: string) {
+  const block = BLOCK.exec(verdict.replace(/\r\n/g, "\n"))?.[1];
+  const fenced = block ? FENCED.exec(block) : null;
+  if (!block || !fenced || !isAccept(fenced[1])) return undefined;
+  const lines = fenced[1].trimEnd().split("\n");
+  const kept = lines.filter((line) => !line.startsWith("reason:"));
+  const docs = block
+    .replace(fenced[0], "")
+    .split("\n")
+    .filter((line) => /^docs \S/.test(line) && !kept.includes(line));
+  const parsed = parseCommand([...kept, ...docs, "reason: x"].join("\n"));
+  return parsed.kind === "accept" && head.startsWith(parsed.head)
+    ? { command: lines.join("\n"), docs }
+    : undefined;
+}

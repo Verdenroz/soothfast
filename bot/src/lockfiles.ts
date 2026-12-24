@@ -18,8 +18,11 @@ const NAME_MAX = 150;
 const hex = (bytes: Uint8Array) =>
   Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 
-async function sha256(content: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", utf8(content));
+export async function sha256(content: string | Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    typeof content === "string" ? utf8(content) : content,
+  );
   return hex(new Uint8Array(digest));
 }
 
