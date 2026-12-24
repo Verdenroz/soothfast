@@ -2,15 +2,15 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/Verdenroz/soothfast/master/schemas/lock.schema.json",
   "title": "soothfast.lock",
-  "description": "Committed fingerprints of every bound item, at the workspace root. `docs check` reports a bind stale when its current fingerprint differs from the locked one; `docs accept` re-locks. Readers ignore unknown keys and default every missing key, so no key is required; a missing file reads as an empty map.",
+  "description": "Committed fingerprints of bound items, at the workspace root. `docs accept` writes one file per item under `soothfast.lock.d/docs/`, holding `<format> <fingerprint>`, then the item when its file name is cut; an entry there wins over this file's. `docs check` reports a bind stale when its current fingerprint differs from the locked one. Readers ignore unknown keys and default every missing key, so no key is required; a missing file reads as an empty map.",
   "type": "object",
   "properties": {
     "version": {
-      "description": "Lockfile format. Currently 2, bumped whenever the fingerprint input changes. A file without it reads as 1; a lower version than the build's reads as needing one re-accept, and a higher one is refused by `docs accept`.",
+      "description": "1 and 2 are fingerprint formats, currently 2. 3 marks a repository that locks binds in `soothfast.lock.d/docs/`, with this file's entries in format 2. A file without it reads as 1; an older format reads as needing one re-accept, and a newer one is refused by `docs accept`.",
       "type": "integer"
     },
     "binds": {
-      "description": "Bound item path to hex fingerprint. Entries whose value is not a string are ignored.",
+      "description": "Bound item path to hex fingerprint. Entries whose value is not a string are ignored, as is the `moved to soothfast.lock.d/docs/` marker a file with no other entry holds.",
       "type": "object",
       "additionalProperties": { "type": "string" }
     }

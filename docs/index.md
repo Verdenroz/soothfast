@@ -36,7 +36,7 @@ costs under five thousand allocations.
 - **[Gating](gating.md)**: how `cargo soothfast gate` picks a reference,
   what counts as a regression, and what a ratchet is for.
 - **[Living docs](living-docs.md)**: bind and claim marker syntax, the
-  `soothfast.lock` fingerprint ledger, and the fence tags that turn a
+  committed fingerprint lock, and the fence tags that turn a
   markdown code block into a checked test or a captured example.
 - **[Spec reconciliation](spec.md)**: `#[route]` reconciled against
   OpenAPI, AsyncAPI, GraphQL and MCP specs, plus the endpoint reference it

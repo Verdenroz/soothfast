@@ -103,8 +103,8 @@ soothfast-macros                      soothfast-spec → soothfast-sdk
   `claim` markers (`markdown.rs`, `claims.rs`), generates and runs doc tests
   from fenced code blocks (`gentests.rs`), diffs public API across refs
   (`diff.rs`), renders API reference fragments (`reference.rs`), and persists
-  `soothfast.lock` (bind/claim fingerprints so accepted prose doesn't silently
-  drift, `lockfile.rs`).
+  bind fingerprints under `soothfast.lock.d/docs/`, one file per item so
+  accepts merge, reading older `soothfast.lock` entries too (`lockfile.rs`).
 - **`soothfast-lang`** — the language engine: tree-sitter symbol discovery
   for Java, Kotlin, Python, JavaScript, TypeScript and TSX (`scan.rs` walks
   the parse tree, `classify.rs` holds each grammar's node kinds), and
