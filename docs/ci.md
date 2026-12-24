@@ -378,8 +378,9 @@ the entry for the runs after it.
 The store keeps the two newest executables per package, bench target, features
 and profile, which are HEAD's and the merge-base's: a saved cache is the
 binaries the branch runs and not its history. `cache merge` keeps the newest
-two of each group by the time they were made, and pruning by size removes
-whole entries, oldest payload first.
+two of each group by the time they were made, whatever they weigh, since the
+job is about to run them. Pruning by size removes whole entries, oldest
+payload first, and leaves the ones the run is using.
 
 ### Cache budget
 
@@ -403,7 +404,13 @@ so the action is conservative:
 Not covered, beyond what the rustdoc cache lists: a markdown file a proc
 macro or build script reads without saying so, the linker and C compiler a
 build script invokes, and anything a bench reads at run time besides its
-working directory and `CARGO_MANIFEST_DIR`. The store keeps 512 MiB at most.
+working directory and `CARGO_MANIFEST_DIR`.
+
+The store keeps 512 MiB, beyond which the least recently used executables are
+dropped. The ones a run is using are never among them, so HEAD's and the
+merge-base's are kept for the length of the run even when they are larger than
+that together. The action saves no more than the budget:
+`cargo soothfast cache trim` drops the excess from what it saves.
 
 ## Labels
 
