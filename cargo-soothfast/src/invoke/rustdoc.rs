@@ -219,8 +219,8 @@ pub(super) fn tree_features(
     dir: Option<&Path>,
     features: Features<'_>,
 ) -> io::Result<BTreeMap<String, String>> {
-    let mut cmd = Command::new("cargo");
-    cmd.args([&format!("+{}", rustdoc_toolchain()), "tree", "-p", pkg]);
+    let mut cmd = super::cargo_tree(Some(&rustdoc_toolchain()));
+    cmd.args(["-p", pkg]);
     match features {
         Features::Requested(Some(f)) => {
             cmd.args(["--features", f]);
