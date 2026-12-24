@@ -38,6 +38,7 @@ jobs:
       - run: runner/test.sh
       - run: action/test-pick-runner.sh
       - run: action/test-run-started.sh
+      - run: action/test-labels.sh
 
   # The Worker holds the App private key; the deploy token is the only
   # credential this repo keeps for it.

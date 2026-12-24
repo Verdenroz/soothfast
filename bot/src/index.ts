@@ -17,6 +17,7 @@ import { githubJwks, OidcError, verifyOidc, type JwksLookup } from "./oidc.ts";
 import {
   AUDIENCE,
   COMMENT_MAX_BYTES,
+  FORK_PERMISSIONS,
   PERMISSIONS,
   RUN_PERMISSIONS,
   decideBranch,
@@ -188,28 +189,40 @@ async function act(work: Work, env: Env, deps: Deps): Promise<void> {
     deps.now?.(),
   );
   const slug = await appSlug(deps.github, env.GITHUB_APP_CLIENT_ID, jwt);
-  const { token } = await deps.github.mintToken(
-    target.installation,
-    target.repositoryId,
-    PERMISSIONS.land,
-    jwt,
-  );
-  const run = makeRun(
-    deps,
-    token,
-    target.repositoryId,
-    target.repository,
-    target.defaultBranch,
-    fresh,
-    `${slug}[bot]`,
-    (m) => console.log(`${target.repository}: ${m}`),
-  );
+  const tokens: string[] = [];
+  const mint = async (permissions: Record<string, string>) => {
+    const minted = await deps.github.mintToken(
+      target.installation,
+      target.repositoryId,
+      permissions,
+      jwt,
+    );
+    tokens.push(minted.token);
+    return minted.token;
+  };
+  const token = await mint(PERMISSIONS.land);
+  const run: Run = {
+    ...makeRun(
+      deps,
+      token,
+      target.repositoryId,
+      target.repository,
+      target.defaultBranch,
+      fresh,
+      `${slug}[bot]`,
+      (m) => console.log(`${target.repository}: ${m}`),
+    ),
+    forkToken: () =>
+      mint(FORK_PERMISSIONS).catch((e: unknown) =>
+        mintRefused(e) ? undefined : Promise.reject(e),
+      ),
+  };
   try {
     if (work.kind === "pull_request")
       await evaluatePullRequest(run, work.pr, work.labeler, work.retargeted);
     else await evaluateOpen(run);
   } finally {
-    await revoke(token, deps);
+    await Promise.all(tokens.map((t) => revoke(t, deps)));
   }
 }
 

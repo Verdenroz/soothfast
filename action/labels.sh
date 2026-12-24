@@ -45,7 +45,10 @@ labelled_by_writer() {
   actor=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${pr}/events" \
     --jq ".[] | select(.event == \"labeled\" and .label.name == \"${label}\") | .actor.login" | tail -n 1)
   [ -n "$actor" ] || return 1
-  permission=$(gh api "repos/${GITHUB_REPOSITORY}/collaborators/${actor}/permission" --jq .permission) || return 1
+  permission=$(gh api "repos/${GITHUB_REPOSITORY}/collaborators/${actor}/permission" --jq .permission) || {
+    echo "::warning::#${pr}: ignoring ${label}, could not read whether ${actor} can write here"
+    return 1
+  }
   case "$permission" in
   admin | maintain | write) return 0 ;;
   *)
