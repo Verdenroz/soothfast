@@ -66,6 +66,7 @@ impl BotLabels {
                 }
             }
         }
+        accept_enabled(text)?;
         labels.styles = label_styles(text)?;
         Ok(labels)
     }
@@ -103,6 +104,7 @@ impl Landing {
             slug: DEFAULT_SLUG.to_string(),
             paths: Vec::new(),
         };
+        accept_enabled(text)?;
         for (lineno, line) in bot_keys(text) {
             let Some((key, value)) = line.split_once('=') else {
                 continue;
@@ -124,6 +126,26 @@ impl Landing {
         }
         Ok(landing)
     }
+}
+
+/// Whether `[bot] accept = true` lets a pull request comment accept.
+pub fn accept_enabled(text: &str) -> Result<bool, String> {
+    let mut enabled = false;
+    for (lineno, line) in bot_keys(text) {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if key.trim() != "accept" {
+            continue;
+        }
+        let Ok(TomlValue::Bool(value)) = parse_value(value.trim()) else {
+            return Err(format!(
+                "line {lineno}: `accept` under [bot] is true or false"
+            ));
+        };
+        enabled = value;
+    }
+    Ok(enabled)
 }
 
 /// The `[[bot.label]]` entries of the text.
@@ -285,6 +307,26 @@ mod tests {
     fn the_bot_table_is_found_by_its_header() {
         assert!(has_bot_table("[gate]\n\n[bot]\nlabels = true\n"));
         assert!(!has_bot_table("[bot.extra]\n# [bot]\n"));
+    }
+
+    #[test]
+    fn accept_is_off_until_bot_turns_it_on() {
+        assert_eq!(accept_enabled(""), Ok(false));
+        assert_eq!(accept_enabled("[other]\naccept = true\n"), Ok(false));
+        assert_eq!(accept_enabled("[bot]\naccept = false\n"), Ok(false));
+        assert_eq!(accept_enabled("[bot]\naccept = true\n"), Ok(true));
+    }
+
+    #[test]
+    fn an_accept_that_is_not_a_bool_is_an_error_wherever_bot_is_read() {
+        let text = "[bot]\naccept = \"yes\"\n";
+        for err in [
+            accept_enabled(text).unwrap_err(),
+            BotLabels::parse(text).unwrap_err(),
+            Landing::parse(text).unwrap_err(),
+        ] {
+            assert!(err.contains("`accept`"), "{err}");
+        }
     }
 
     #[test]

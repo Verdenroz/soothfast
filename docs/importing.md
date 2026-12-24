@@ -90,7 +90,8 @@ baseline, restricted to items imported under the same prefix, or a second import
 file, for a reference you keep as raw harness output. The comparison is the
 one `gate` always runs: walltime medians gate at +10%, an item in the
 reference but not in the run is `GONE` and fails (`--allow-gone` accepts
-it), and `soothfast-gate.lock` accepts apply. `--ratchet`, `--against-ref`,
+it), and accepts in `soothfast.lock.d/gate/` and `soothfast-gate.lock` apply.
+`--ratchet`, `--against-ref`,
 `--deps`, `--save-baseline`, `--shard` and `-p` are not available with
 `--import`, and `--baseline` cannot be combined with `--reference-import`.
 `--filter` gates the items whose name contains it.

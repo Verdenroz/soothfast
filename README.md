@@ -116,7 +116,7 @@ $ cargo soothfast gate -p mylib --against-ref origin/master --ratchet v1.0  # me
 $ cargo soothfast docs gen-tests -p mylib                 # markdown blocks -> tests + capture examples
 $ cargo soothfast docs capture -p mylib                   # run examples, splice real output into docs
 $ cargo soothfast docs check -p mylib                     # binds + claims + generated-artifact manifest
-$ cargo soothfast docs accept -p mylib                    # re-lock soothfast.lock after verifying prose
+$ cargo soothfast docs accept -p mylib                    # lock each bind after verifying prose
 $ cargo soothfast spec check -p myserver                  # #[route] vs OpenAPI/GraphQL/MCP specs
 $ cargo soothfast report render -p mylib                  # perf tables, trend SVGs, badges
 $ cargo soothfast mcp -p mylib                            # agent-facing server on stdio

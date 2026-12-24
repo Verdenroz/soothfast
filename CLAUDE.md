@@ -103,8 +103,8 @@ soothfast-macros                      soothfast-spec → soothfast-sdk
   `claim` markers (`markdown.rs`, `claims.rs`), generates and runs doc tests
   from fenced code blocks (`gentests.rs`), diffs public API across refs
   (`diff.rs`), renders API reference fragments (`reference.rs`), and persists
-  `soothfast.lock` (bind/claim fingerprints so accepted prose doesn't silently
-  drift, `lockfile.rs`).
+  bind fingerprints under `soothfast.lock.d/docs/`, one file per item so
+  accepts merge, reading older `soothfast.lock` entries too (`lockfile.rs`).
 - **`soothfast-lang`** — the language engine: tree-sitter symbol discovery
   for Java, Kotlin, Python, JavaScript, TypeScript and TSX (`scan.rs` walks
   the parse tree, `classify.rs` holds each grammar's node kinds), and
@@ -399,6 +399,17 @@ runs `action/bot-token.sh` and `land.sh`, the same two scripts these
 workflows run, plus `prepare.sh`, `prebuild.sh`, `gate.sh` and `comment.sh`
 around the `cargo soothfast ci` kinds; `docs/ci.md` is the adopter-facing
 description.
+
+**Accept from a comment** (`[bot] accept = true`). `gate` and `docs check`
+append what an accept would write to the file `SOOTHFAST_ACCEPTABLE` names,
+which `run_recorded` sets for the gate, import and docs lanes. `ci verdict`
+folds those files into `proposal.json` (`cargo-soothfast/src/proposal/`),
+offers `/soothfast accept <head> <checksum>` in the comment, and the workflow
+uploads the file as `soothfast-accept-<checksum>`. The broker commits the
+accepted entries only from a proposal a run of that head uploaded. The same
+results must render the same bytes, since `comment.yml` renders a fork's
+section again. `bot/test/fixtures/` holds the proposal and lock files both
+sides are tested against.
 
 All third-party actions are pinned to a full commit SHA (never a mutable
 tag), every job declares explicit least-privilege `permissions:`, every

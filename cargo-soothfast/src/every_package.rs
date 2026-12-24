@@ -73,7 +73,7 @@ fn scope(argv: &[String]) -> Option<Scope> {
     let sub = argv.get(1).map(String::as_str);
     let (group, needs) = match (argv.first()?.as_str(), sub) {
         ("measure", _) => (Group::Gate, Needs::Bench),
-        ("gate", Some("accept")) => return None,
+        ("gate", Some("accept" | "migrate")) => return None,
         ("gate", _) if has("--import") => return None,
         ("gate", _) => (Group::Gate, Needs::Bench),
         ("spec" | "sdk", Some("gate")) => (Group::Spec, Needs::SpecEntry),
@@ -168,6 +168,7 @@ mod tests {
     fn commands_with_their_own_meaning_are_left_alone() {
         for a in [
             &["gate", "accept"][..],
+            &["gate", "migrate"],
             &["gate", "--import", "jmh", "f"],
             &["coverage", "docs"],
             &["coverage", "docs", "--dir", "d", "--lang", "py"],

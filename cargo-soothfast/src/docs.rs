@@ -1,4 +1,4 @@
-//! `cargo soothfast docs <check|accept|gen-tests|capture|diff|reference|stats>` —
+//! `cargo soothfast docs <check|accept|migrate|gen-tests|capture|diff|reference|stats>` —
 //! the docs-engine commands, driving `soothfast-docs`.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -10,7 +10,7 @@ use soothfast_docs::{diff, gentests, lockfile, markdown, reference, surface};
 use crate::config::{Config, Group, Settings};
 use crate::{
     buildstamp, config, docs_binds, docs_claims, docs_generated, docs_stats, docs_support, glob,
-    invoke,
+    invoke, proposal,
 };
 
 #[derive(Default)]
@@ -112,7 +112,7 @@ fn takes_package(sub: &str) -> bool {
 pub fn run(args: &[String]) -> i32 {
     let Some(sub) = args.first().cloned() else {
         eprintln!(
-            "soothfast: usage: cargo soothfast docs check|accept|gen-tests|capture|diff|reference|routes|stats|build|serve|gh-deploy"
+            "soothfast: usage: cargo soothfast docs check|accept|migrate|gen-tests|capture|diff|reference|routes|stats|build|serve|gh-deploy"
         );
         return 2;
     };
@@ -229,6 +229,10 @@ pub fn run(args: &[String]) -> i32 {
     match sub.as_str() {
         "check" => check(&a),
         "accept" => accept(&a),
+        "migrate" if a.pkg.is_some() || !a.paths.is_empty() => {
+            err("docs migrate takes no -p and no PATH args (it moves the whole lock)")
+        }
+        "migrate" => migrate(&invoke::project_root()),
         "gen-tests" => gen_tests(&a),
         "capture" => capture(&a),
         "diff" => surface_diff(&a),
@@ -534,29 +538,30 @@ fn check_scanned(a: &DocsArgs, scanned: &Scanned) -> i32 {
 
     // 1. Bind fingerprints vs soothfast.lock.
     let any_binds = !a.claims_only && scanned.docs.iter().any(|(_, d, _)| !d.binds.is_empty());
+    let lock = if a.claims_only {
+        lockfile::Lock::default()
+    } else {
+        match lockfile::read(&scanned.root) {
+            Ok(l) => l,
+            Err(e) => return err(&format!("cannot read the docs lock: {e}")),
+        }
+    };
     if any_binds {
         let surfs = match surfaces_for_binds(a, scanned) {
             Ok(s) => s,
             Err(e) => return err(&format!("binds present but surface unavailable: {e}")),
         };
-        let lock = match lockfile::read(&scanned.root) {
-            Ok(l) => l,
-            Err(e) => return err(&format!("cannot read soothfast.lock: {e}")),
-        };
-        if lock.version != lockfile::VERSION && !lock.binds.is_empty() {
+        if lock.file_format() != lockfile::VERSION && !lock.file.is_empty() {
             failures += 1;
-            let advice = if lock.version < lockfile::VERSION {
-                "re-verify each bind, then `docs accept`"
-            } else {
-                "upgrade cargo-soothfast to match"
-            };
             println!(
-                "FAIL  {} is format v{}, this build derives v{}: fingerprints are not comparable across formats, so {advice}",
+                "FAIL  {} is format v{}, this build derives v{}: fingerprints are not comparable across formats, so {}",
                 lockfile::LOCKFILE,
                 lock.version,
-                lockfile::VERSION
+                lockfile::VERSION,
+                lockfile::format_advice(lock.version)
             );
         } else {
+            let mut unaccepted = proposal::Unaccepted::default();
             for (file, doc, _) in &scanned.docs {
                 for bind in &doc.binds {
                     for target in bind.targets() {
@@ -568,9 +573,10 @@ fn check_scanned(a: &DocsArgs, scanned: &Scanned) -> i32 {
                                 continue;
                             }
                         };
-                        match lock.binds.get(target) {
+                        match lock.get(target) {
                             None => {
                                 failures += 1;
+                                unaccepted.add(target, &current, file, bind.line);
                                 let pkg: String =
                                     a.pkgs.iter().map(|pkg| format!(" -p {pkg}")).collect();
                                 println!(
@@ -578,8 +584,18 @@ fn check_scanned(a: &DocsArgs, scanned: &Scanned) -> i32 {
                                     bind.line
                                 );
                             }
-                            Some(locked) if *locked != current => {
+                            Some((format, _)) if format != lockfile::VERSION => {
                                 failures += 1;
+                                println!(
+                                    "FAIL  {file}:{} bind {target}: locked in format v{format}, this build derives v{}: {}",
+                                    bind.line,
+                                    lockfile::VERSION,
+                                    lockfile::format_advice(format)
+                                );
+                            }
+                            Some((_, locked)) if locked != current => {
+                                failures += 1;
+                                unaccepted.add(target, &current, file, bind.line);
                                 println!(
                                     "FAIL  {file}:{} bind {target}: STALE — code changed under this prose; re-verify, then `docs accept`",
                                     bind.line
@@ -590,6 +606,7 @@ fn check_scanned(a: &DocsArgs, scanned: &Scanned) -> i32 {
                     }
                 }
             }
+            unaccepted.record(&lock);
         }
     }
 
@@ -600,17 +617,11 @@ fn check_scanned(a: &DocsArgs, scanned: &Scanned) -> i32 {
         Err(e) => return err(&e),
     };
     if full && !a.claims_only {
-        let lock = match lockfile::read(&scanned.root) {
-            Ok(l) => l,
-            Err(e) => return err(&format!("cannot read soothfast.lock: {e}")),
-        };
-        if lock.version == lockfile::VERSION {
-            for target in lockfile::orphans(&lock.binds, &bound_targets(scanned)) {
-                failures += 1;
-                println!(
-                    "FAIL  bind {target} is locked but no page binds it; `cargo soothfast docs accept --allow-gone` drops it"
-                );
-            }
+        for target in lockfile::orphans(&lock.current_binds(), &bound_targets(scanned)) {
+            failures += 1;
+            println!(
+                "FAIL  bind {target} is locked but no page binds it; `cargo soothfast docs accept --allow-gone` drops it"
+            );
         }
     }
 
@@ -727,33 +738,31 @@ fn accept_scanned(a: &DocsArgs, scanned: &Scanned) -> i32 {
             }
         }
     }
-    // Explicit PATHS scan a subset of docs: locks for binds in out-of-scope
-    // files survive. A full scan keeps orphans too unless --allow-gone.
-    let mut kept = match lockfile::read(&scanned.root).and_then(lockfile::comparable) {
-        Ok(binds) => binds,
+    let bound = bound_targets(scanned);
+    let done = match lockfile::accept(&scanned.root, &fresh, &bound, a.allow_gone) {
+        Ok(done) => done,
         Err(e) => return err(&e),
     };
-    let orphans = lockfile::orphans(&kept, &bound_targets(scanned));
-    if a.allow_gone {
-        kept.retain(|target, _| !orphans.contains(target));
+    println!("docs accept: locked {} bind(s)", done.locked);
+    if full && !a.allow_gone && done.orphans > 0 {
+        println!(
+            "kept {} locked bind(s) no page binds; `docs accept --allow-gone` drops them",
+            done.orphans
+        );
     }
-    let binds = lockfile::merge(&kept, &fresh);
-    match lockfile::write(&scanned.root, &binds) {
-        Ok(()) => {
+    0
+}
+
+fn migrate(root: &Path) -> i32 {
+    match lockfile::migrate(root) {
+        Ok(moved) => {
             println!(
-                "docs accept: locked {} bind(s) in {}",
-                binds.len(),
-                lockfile::LOCKFILE
+                "docs migrate: moved {moved} bind(s) to {}",
+                lockfile::FOLDER
             );
-            if full && !a.allow_gone && !orphans.is_empty() {
-                println!(
-                    "kept {} locked bind(s) no page binds; `docs accept --allow-gone` drops them",
-                    orphans.len()
-                );
-            }
             0
         }
-        Err(e) => err(&format!("cannot write lockfile: {e}")),
+        Err(e) => err(&e),
     }
 }
 
@@ -1477,6 +1486,14 @@ mod tests {
     }
 
     #[test]
+    fn migrate_takes_no_package_or_path() {
+        let run =
+            |args: &[&str]| super::run(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(run(&["migrate", "-p", "demo"]), 2);
+        assert_eq!(run(&["migrate", "Cargo.toml"]), 2);
+    }
+
+    #[test]
     fn no_claims_checks_binds_and_leaves_claims_unmentioned() {
         let dir = project_without_cargo("noclaims");
         std::fs::write(
@@ -1512,7 +1529,7 @@ mod tests {
         let run =
             |f: fn(&DocsArgs, &super::Scanned) -> i32| f(&a, &scan_at(&a, dir.clone()).unwrap());
         assert_eq!(run(accept_scanned), 0);
-        let lock = soothfast_docs::lockfile::read(&dir).unwrap().binds;
+        let lock = soothfast_docs::lockfile::read(&dir).unwrap().binds();
         assert_eq!(
             lock.keys().map(String::as_str).collect::<Vec<_>>(),
             ["src/other.py#other", "src/util.py#parse"]
@@ -1523,6 +1540,28 @@ mod tests {
         assert_eq!(run(check_scanned), 1);
         assert_eq!(run(accept_scanned), 0);
         assert_eq!(run(check_scanned), 0);
+    }
+
+    #[test]
+    fn check_judges_the_format_of_each_folder_entry() {
+        let dir = project_without_cargo("entry-format");
+        let a = DocsArgs::default();
+        assert_eq!(accept_scanned(&a, &scan_at(&a, dir.clone()).unwrap()), 0);
+        let entry = dir
+            .join(soothfast_docs::lockfile::FOLDER)
+            .join(soothfast_docs::lockfile::file_name("src/util.py#parse"));
+        let accepted = std::fs::read_to_string(&entry).unwrap();
+        for (format, code) in [("1", 1), ("3", 1), ("2", 0)] {
+            let text = accepted.replacen('2', format, 1);
+            std::fs::write(&entry, text).unwrap();
+            assert_eq!(
+                check_scanned(&a, &scan_at(&a, dir.clone()).unwrap()),
+                code,
+                "format {format}"
+            );
+        }
+        std::fs::write(&entry, "junk\n").unwrap();
+        assert_eq!(check_scanned(&a, &scan_at(&a, dir).unwrap()), 2);
     }
 
     #[test]
@@ -1577,7 +1616,7 @@ mod tests {
     }
 
     fn locked(dir: &std::path::Path) -> usize {
-        soothfast_docs::lockfile::read(dir).unwrap().binds.len()
+        soothfast_docs::lockfile::read(dir).unwrap().binds().len()
     }
 
     #[test]

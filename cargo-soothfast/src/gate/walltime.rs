@@ -2,8 +2,10 @@
 
 use serde_json::Value;
 
-use super::thresholds::{COUNTER_FLAT_ABS, COUNTER_FLAT_PCT};
-use crate::gate_lock;
+use super::compare::CompareCtx;
+use super::thresholds::{
+    COUNTER_FLAT_ABS, COUNTER_FLAT_PCT, INSTRUCTIONS_THRESHOLD_PCT, IR_THRESHOLD_PCT, counter_limit,
+};
 use crate::invoke::ItemMetrics;
 
 /// Why a walltime overrun is a SOFT warning instead of a hard fail, if it is.
@@ -33,25 +35,28 @@ pub(super) fn walltime_downgrade(
 /// while a walltime-only pathology (lock contention, syscalls) past that
 /// ceiling still fails.
 pub(super) fn accepted_counters_walltime_downgrade(
-    entries: &gate_lock::Entries,
+    ctx: &CompareCtx,
     id: &str,
     old: &Value,
-    old_fp: &str,
+    cur: &ItemMetrics,
     delta: f64,
     wall_limit: f64,
 ) -> Option<&'static str> {
-    if gate_lock::is_stale(entries, id, old_fp) {
-        return None;
-    }
-    let entry = entries.get(id)?;
-    let ratio = |metric: &str, table: &str, field: &str| {
-        let accepted = *entry.metrics.get(metric)?;
+    let old_fp = old["fingerprint"].as_str().unwrap_or("");
+    let ratio = |metric: &str, table: &str, field: &str, pct: f64| {
         let reference = old[table][field].as_f64().filter(|r| *r > 0.0)?;
+        let limit = counter_limit(pct, cur);
+        let accepted = ctx.ceiling(id, metric, old_fp, reference, limit)?.value;
         Some((accepted - reference) / reference * 100.0)
     };
     let accepted_ratio = match (
-        ratio("instructions", "perfcnt", "instructions"),
-        ratio("callgrind_ir", "callgrind", "ir"),
+        ratio(
+            "instructions",
+            "perfcnt",
+            "instructions",
+            INSTRUCTIONS_THRESHOLD_PCT,
+        ),
+        ratio("callgrind_ir", "callgrind", "ir", IR_THRESHOLD_PCT),
     ) {
         (Some(a), Some(b)) => a.max(b),
         (Some(a), None) | (None, Some(a)) => a,

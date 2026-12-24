@@ -51,7 +51,9 @@ for tool in gh jq; do
 done
 export GH_TOKEN="$TOKEN"
 entries=$(mktemp)
-trap 'rm -f "$entries"; gh api -X DELETE /installation/token >/dev/null || true' EXIT
+listing=$(mktemp)
+present=$(mktemp)
+trap 'rm -f "$entries" "$listing" "$present"; gh api -X DELETE /installation/token >/dev/null || true' EXIT
 repo="repos/${GITHUB_REPOSITORY}"
 
 default=$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name)
@@ -104,7 +106,20 @@ for _ in 1 2 3; do
     base_tree=$(gh api "$repo/git/commits/$base" --jq .tree.sha)
   fi
 
-  tree=$(jq -s --arg base "$base_tree" '{base_tree: $base, tree: .}' "$entries" \
+  # The trees API rejects the deletion of a path the base tree does not hold.
+  wanted=$entries
+  if jq -se 'any(.[]; .sha == null)' "$entries" >/dev/null; then
+    gh api "$repo/git/trees/$base_tree?recursive=1" >"$listing"
+    jq -c --slurpfile t "$listing" '[$t[0].tree[].path] as $have
+      | select(.sha != null or $t[0].truncated or (.path | IN($have[])))' "$entries" >"$present"
+    wanted=$present
+  fi
+  if [ ! -s "$wanted" ]; then
+    echo "land: nothing to commit"
+    exit 0
+  fi
+
+  tree=$(jq -s --arg base "$base_tree" '{base_tree: $base, tree: .}' "$wanted" \
     | gh api "$repo/git/trees" --input - --jq .sha)
   if [ "$tree" = "$base_tree" ]; then
     echo "land: nothing to commit"

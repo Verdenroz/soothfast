@@ -52,6 +52,7 @@ mod mcp;
 mod plan;
 mod prebuild;
 mod project_surface;
+mod proposal;
 mod refrun;
 mod refsurface;
 mod report;
@@ -261,13 +262,17 @@ commands:
            outside a cargo workspace; walltime is the only metric)
   gate     accept -p PKG --against-ref REF --justification \"...\"
            [--only ID]... [--headroom PCT]
-           (records currently-failing benches into soothfast-gate.lock as a
-           reviewed one-time ceiling; gate reports them ACPT, not FAIL, until
-           a real baseline absorbs the new cost and the entry is pruned)
+           (records currently-failing benches under soothfast.lock.d/gate/, one
+           new file per bench, as a reviewed one-time ceiling; gate reports
+           them ACPT, not FAIL, until a real baseline absorbs the new cost
+           and the record is deleted)
            (--headroom PCT also records passing metrics within PCT points of
            the threshold, past measurement noise, on the same reviewed
            change; --only names outside the recordable set are skipped, not
            fatal, and the command still exits 3, not 0, if any were)
+  gate     migrate
+           (moves every soothfast-gate.lock entry into a record under
+           soothfast.lock.d/gate/ and deletes the file)
   baseline merge --into NAME [--expect N] [--packages \"A B\"] [--not-gated EVENT]
            [--plan FILE]... FILE...
            (one baseline from exactly these files: the shard baselines of
@@ -296,6 +301,8 @@ commands:
            (check --against-ref REF: a claim the merge-base made unchanged,
            on an item the baseline lists as unmeasured, is reported not
            evaluated; any other claim with no measurement fails)
+  docs     migrate
+           (moves every soothfast.lock entry into soothfast.lock.d/docs)
   docs     capture -p PKG [--check] [PATHS...]
   docs     diff -p PKG --against-ref REF [--features F]
   docs     reference -p PKG [--baseline NAME] [--features F] [--out DIR]

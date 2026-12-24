@@ -652,11 +652,10 @@ the switch behave like this:
 - `report changelog --against-ref` measures the last release with that
   release's own harness. Until a release ships with a harness that knows
   `cpu`, the changelog's perf delta against it is left out with a warning.
-- Numbers in claims, and the ceilings in `soothfast-gate.lock`, were taken
-  under the old mask. A claim that was close to its limit may now fail, and
-  a locked entry no longer describes the new counts. Rewording the claim or
-  running `gate accept` again is a maintainer's call; nothing does it for
-  you.
+- Numbers in claims, and accepted ceilings, were taken under the old mask.
+  A claim that was close to its limit may now fail, and an accept no longer
+  describes the new counts. Rewording the claim or running `gate accept`
+  again is a maintainer's call; nothing does it for you.
 
 ## When the harness moves under a PR
 
@@ -901,52 +900,110 @@ $ cargo soothfast gate accept -p mylib --against-ref origin/master \
 ```
 
 `gate accept` re-runs the same comparison `gate` would, and for every
-metric that's currently failing, records its new value into a committed
-`soothfast-gate.lock` — a top-level file, like `soothfast.lock`, not under
-`.soothfast/`, so the acceptance and its justification land in the PR diff
-where a reviewer actually sees them. A later `gate` run reports a covered
-metric as `ACPT`, naming the lock file and the justification inline, instead
-of `FAIL`:
+metric that's currently failing, records its new value in a committed file
+under `soothfast.lock.d/gate/`. The folder sits at the workspace root, not
+under `.soothfast/`, so the acceptance and its justification land in the PR
+diff where a reviewer sees them. A later `gate` run reports a covered
+metric as `ACPT`, naming the file and the justification inline, instead of
+`FAIL`:
 
 ```console
-ACPT  mylib::bt_no_trade_risk_metrics instructions 288000.0 -> 412345.0 (+43.2%) per soothfast-gate.lock: "risk block now runs on zero-trade paths (bug fix)"
+ACPT  mylib::bt_no_trade_risk_metrics instructions 288000.0 -> 412345.0 (+43.2%) per soothfast.lock.d/gate/mylib.bt_no_trade_risk_metrics@9c1f04b2a7d3e815.json: "risk block now runs on zero-trade paths (bug fix)"
 ```
 
-An entry stays until a baseline saved on the default branch measures the
-item at the fingerprint it was accepted at. That save drops the entry, and
-the default branch's regeneration lands the shrunken lock. Removing it
-changes no gate. An entry applies only when the gate's merge-base measures
-the item at the entry's base fingerprint, the code before the accepted
-change. A pull request whose merge-base already holds the accepted change
-measures something else there, so the entry cannot match. A pull request
-still on an older merge-base reads its own branch's copy of the lock, which
-the landing does not touch, and once it takes the default branch its
-merge-base has moved past that fingerprint too.
+Where [accepting from a comment](ci.md#accept-from-a-comment) is on, a
+writer can record the same files from the pull request, with the justification
+taken from the comment's `reason:`.
 
-Two things keep this from becoming a second, quieter tolerance:
+### One file per accept
 
-- **The ceiling is one-sided, anchored at the accepted value, not a band
-  around it.** A metric at or under the accepted number always passes, no
-  matter how far below the *original* reference it lands — a follow-up fix
-  that claws back most of an accepted regression is an improvement, not a
-  new review target.
-- **It expires on its own.** The next `--save-baseline` (`gate` or
-  `measure`) that captures the accepted value as the new normal removes the
-  lock entry for that bench automatically. Removal happens in the checkout
-  that saved the baseline, which in CI is never committed, so the committed
-  file keeps the entry until `gate accept` next writes it. Deleting such an
-  entry by hand is safe while the reference carries the accepted fingerprint,
-  but it would stop accepting the bench if the reference returned to the
-  entry's `base_fingerprint`, for example through a revert, so the lock's
-  owner decides.
+Each accept of each bench writes a new file, and `gate accept` never edits or
+deletes one. Two pull requests that accept regressions therefore add
+different files and merge with plain git, on GitHub's merge button too. A
+file is named for the bench and for a hash of its content:
+
+```json
+{
+  "base_fingerprint": "4f1d2c9a",
+  "head_fingerprint": "b7e09c31",
+  "item": "mylib::bt_no_trade_risk_metrics",
+  "justifications": [
+    { "accepted_unix": 1798070400, "text": "risk block now runs on zero-trade paths (bug fix)" }
+  ],
+  "metrics": { "instructions": 412345.0 },
+  "reference": { "instructions": 288000.0 },
+  "supersedes": [],
+  "version": 1
+}
+```
+
+`supersedes` lists the files the same bench already had. A later accept
+replaces them for the metrics it holds, so an older, higher value stops
+counting, and a metric only an earlier file holds stays accepted. A metric
+still under an accepted ceiling is not failing, so `gate accept` does not
+record it again.
+When two branches accepted the same bench, neither file replaces the other.
+Each is judged on its own and the highest one that applies is the ceiling.
+They are never added up, so if both changes together cost more than either
+one did, accept again.
+
+A file that does not parse, has no `item`, or has a newer `version` stops
+`gate accept`. `gate` warns, names the file, and treats nothing as accepted.
+
+### When an accept applies
+
+An accept applies only while the reference is the one it was reviewed
+against: the gate's merge-base measures the item at the file's
+`base_fingerprint`, and the reference value is no more than the metric's
+threshold below the file's `reference` value. A base that has since become
+cheaper would widen what you agreed to, so the gate fails again with a `NOTE`
+pointing back at `gate accept`. `--ratchet` compares with an older, cheaper
+number on purpose, so there only the fingerprint is checked. Walltime differs
+between machines by more than its threshold, so for `walltime_median_ns` only
+the fingerprint is checked too.
+
+The ceiling is one-sided, anchored at the accepted value, not a band around
+it. A metric at or under the accepted number always passes, however far below
+the original reference it lands. A follow-up fix that claws back most of an
+accepted regression is an improvement, not a new review target.
 
 `gate accept` refuses a bench that isn't currently failing, unless it also
-clears `--headroom` (below) — accepting ahead of an actual regression would
-otherwise let the lock file fill with speculative headroom instead of a
-record of what really shifted. If the reference side moves past the
-reviewed commit before the accept is consumed, the entry goes stale and the
-next `gate` fails again with a `NOTE` pointing back at `gate accept` — the
-review was against a specific old state, and that state moved.
+clears `--headroom` (below). Accepting ahead of an actual regression would
+fill the folder with speculative headroom instead of a record of what really
+shifted.
+
+### When an accept expires
+
+A baseline saved on the default branch that measures the item at a file's
+`head_fingerprint` has absorbed the accept. That `--save-baseline` (`gate` or
+`measure`) deletes the file and every file it supersedes, so a deletion never
+brings an older ceiling back, and the default branch's regeneration lands the
+removal. It changes no gate: a pull request whose merge-base already holds the
+accepted change measures something else there, and one on an older merge-base
+reads its own branch's copy of the folder.
+
+A save in any other checkout deletes the files there too. If it was not meant
+to, restore them with git.
+
+### `soothfast-gate.lock`
+
+Earlier releases kept every accept in one file, `soothfast-gate.lock`. `gate`
+still reads it, and a file in the folder overrides it for the same bench and
+metric. `gate accept` leaves it alone. To move its entries into the folder and
+delete it:
+
+```console
+$ cargo soothfast gate migrate
+```
+
+The files it writes depend only on the entries, so two branches that migrate
+the same lock merge cleanly. Running it again does nothing.
+
+Raise the soothfast version everywhere before accepting with a release that
+writes the folder. An older CLI does not read it, so it fails a regression
+accepted there. Its own `gate accept` still writes `soothfast-gate.lock`,
+which a file in the folder overrides for the same bench and metric, and its
+regeneration leaves the folder alone.
 
 ## Accepting a near-threshold population
 
@@ -954,7 +1011,7 @@ One change can legitimately move a broad population of benches at once — a
 shared-code refactor, say — leaving some sitting just under the threshold
 with ordinary run-to-run measurement noise. Since `accept` only ever
 records what's failing *right now*, a different subset of that population
-flips over on every fresh `gate` run, and the lock file never converges.
+flips over on every fresh `gate` run, and the accepts never converge.
 
 ```console
 $ cargo soothfast gate accept -p mylib --against-ref origin/master \
@@ -970,7 +1027,7 @@ scoping still narrows what a headroom sweep can touch.
 
 Naming a bench via `--only` that isn't in the recordable set (failing, or
 headroom-eligible) is a skip, not a hard stop: `gate accept` still records
-everything else, still writes `soothfast-gate.lock`, and prints a `WARN`
+everything else, still writes its files, and prints a `WARN`
 for the name it skipped. The exit code says which happened: `0` means every
 named bench (or, with no `--only`, everything failing or headroom-eligible)
 was recorded; `3` means at least one named bench was skipped, including the

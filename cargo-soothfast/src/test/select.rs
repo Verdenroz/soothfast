@@ -423,6 +423,17 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_lock_file_reaches_what_the_lockfile_does() {
+        let cfg = TestConfig {
+            ignore: vec!["*.md".into(), "docs/**".into()],
+            ..TestConfig::default()
+        };
+        for file in ["soothfast.lock", "soothfast.lock.d/docs/a.b@00000000"] {
+            assert_eq!(classify(&graph(), &cfg, file), Scope::Workspace, "{file}");
+        }
+    }
+
+    #[test]
     fn a_package_with_its_transitive_dependencies() {
         let pkgs = graph();
         let got = |name| {

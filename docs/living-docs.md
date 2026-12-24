@@ -10,7 +10,8 @@ page is itself checked by the mechanism it describes.
 `<!-- soothfast:bind path::to::item -->` marks the prose that follows as a
 claim about that item's *behavior*. `cargo soothfast docs accept` records
 the item's current source fingerprint (FNV-1a over its source span, with
-ordinary comments stripped and whitespace normalized) in `soothfast.lock`.
+ordinary comments stripped and whitespace normalized) under
+`soothfast.lock.d/docs/`.
 `cargo soothfast docs check` recomputes it and fails the build as soon as it
 no longer matches, which means the code changed under prose nobody re-read.
 Rewording a `//` comment inside the item leaves the fingerprint alone; a
@@ -37,9 +38,47 @@ trait instead.
 names (`-` and `_` are interchangeable), and a bind naming a crate that is
 not among the `-p` packages fails with a request to add it.
 
-`soothfast.lock` is plain JSON: `{"version": 2, "binds": {"item::path":
-"<16-hex-digit fingerprint>"}}`. Running `docs accept` with explicit PATHS
-merges into the existing lock, so binds outside that scope survive.
+### The lock folder
+
+Each bound item is locked in its own file under `soothfast.lock.d/docs/` at
+the workspace root. Commit the folder. Two pull requests that accept different
+binds edit different files, so they merge with plain git. Two that change the
+same bind conflict, because the merged code needs its prose checked again:
+delete the conflicted file, re-read the prose, and run `docs accept`.
+
+Where [accepting from a comment](ci.md#accept-from-a-comment) is on, a writer
+can lock an unlocked or stale bind from the pull request after re-reading its
+prose.
+
+`docs accept` writes a file only for a bind that is new or whose fingerprint
+changed. Running it with explicit PATHS therefore leaves binds outside that
+scope alone.
+
+The file name is the item path with `::` written as `.`, every other byte
+outside `[A-Za-z0-9_-]` percent-encoded, then `@` and eight hex digits of a
+hash of the path, so `mylib::sorted` locks in `mylib.sorted@` plus the hash.
+The content is one line, the fingerprint format and the fingerprint:
+`2 00ff00ff00ff00ff`. An item that encodes to more than 150 bytes is cut there
+in the name, followed by all sixteen hex digits of the hash, and the line names
+it as a third field: `2 00ff00ff00ff00ff <item>`. A file whose name or content
+does not read is an error that names it. Dotfiles are ignored.
+
+#### Moving from `soothfast.lock`
+
+`soothfast.lock` entries are still read, and a folder file wins over the entry
+for the same item. Entries move one at a time as their binds change.
+`cargo soothfast docs migrate` moves all the rest at once. It needs no build,
+and running it again changes nothing. A branch that changes a bind while
+another branch migrates it conflicts on that bind's file. A format v1 lock is
+refused: run `docs accept` instead.
+
+Once the folder is in use, `soothfast.lock` says `"version": 3`. When no entry
+is left in it, it stays as a stub whose single marker entry says where the
+binds are. Keep the stub committed. A release that only reads the file sees
+the version and fails `docs check` asking for an upgrade, and its `docs
+accept` refuses to write.
+
+### Orphans and formats
 
 A locked bind that no scanned page binds is an orphan. When the scan covers
 every `[docs] paths` page, `docs check` fails on each one and `docs accept`
@@ -48,8 +87,9 @@ PATHS, or with a package's own `docs` paths, neither reports orphans, since
 the bind may sit on a page that was not scanned, and `--allow-gone` is a
 usage error.
 
-A lock written under an older `version` reports as needing one re-accept
-rather than as prose that drifted.
+A lock written under an older fingerprint format reports as needing one
+re-accept rather than as prose that drifted. A newer one asks for an upgrade,
+and `docs accept` refuses to overwrite it.
 
 ### Binding code in other languages
 
@@ -88,7 +128,7 @@ Symbol names follow these rules:
   guessed.
 
 The lock key is the whole target string and the fingerprint is the symbol's
-own, so Rust binds and the `soothfast.lock` format are unchanged. Failures
+own, so file binds lock the same way Rust binds do. Failures
 read `unsupported language for PATH`, `file not found`, or `symbol not found
 in PATH`; `not locked` and `STALE` behave as for Rust items. Claims are
 unchanged and still read the measurement baseline.
@@ -322,7 +362,7 @@ items are outside the gate.
 | `covers=path::to::item` | attaches a bind/claim's chip to this block instead of rendering it standalone (comma-separated for several items, no spaces) |
 
 `cargo soothfast docs check -p PKG` runs three checks in order: bind
-fingerprints against `soothfast.lock`, claims against `--baseline`, then a
+fingerprints against the lock, claims against `--baseline`, then a
 fresh generation of every test and example in memory, diffed against what is
 on disk. A stale `docs gen-tests` or `docs capture` run therefore fails CI
 just like a stale bind or a violated claim.

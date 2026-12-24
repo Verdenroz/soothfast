@@ -76,4 +76,22 @@ impl TempRepo {
             "x",
         ]);
     }
+
+    pub fn commit_all(&self) {
+        self.git(&["add", "-A"]);
+        self.commit();
+    }
+
+    pub fn merge(&self, branch: &str) {
+        self.git(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "merge",
+            "-q",
+            "--no-edit",
+            branch,
+        ]);
+    }
 }

@@ -101,7 +101,7 @@ ok      2 checks
 ```
 
 The checks cover the CLI against the `soothfast` version Cargo.lock pins, the
-last `gate` verdict and its triage, `soothfast.lock` once markdown carries
+last `gate` verdict and its triage, the docs lock once markdown carries
 `bind` markers, the files `init` writes against what `init --check` would
 report, and the last `test` run. The `init` check reads without the network,
 so a release pin that is not already in the workflow reads as the tag. Its
@@ -492,6 +492,7 @@ nothing as the bot instead of failing the job.
 ```toml
 [bot]
 labels = true                       # default false
+accept = false                      # true: see "Accept from a comment"
 merge_labels = ["soothfast:merge"]
 update_labels = ["soothfast:update"]
 update_all = false                  # true: keep every open, non-draft PR up to date
@@ -572,17 +573,19 @@ Once per broker deployment (see `bot/`):
 
 1. In the App's settings, set the webhook URL to
    `https://<worker>/webhook`, choose a secret, and subscribe to the Pull
-   request and Push events.
+   request, Push and Issue comment events.
 2. Store the same secret in the Worker: `wrangler secret put
    GITHUB_WEBHOOK_SECRET`. Without it `/webhook` answers 500.
 3. The App needs Contents write, Pull requests write and Metadata read.
-   Actions: Read-only is optional; it lets the broker verify the run a
-   fork's verdict came from. Add it under the App's Permissions and events;
-   until each installation accepts the new permission the broker keeps
-   working without it. Workflows: Read and write is optional in the same way;
-   it lets a label land or update a fork that is behind on workflow files.
-   Only the token the broker uses for a writer's label on a fork carries it,
-   never one a job receives, a sweep's or a comment's.
+   Issues: Read-only delivers the Issue comment event. Actions: Read-only
+   lets the broker read a proposal (see [Accept from a
+   comment](#accept-from-a-comment)) and verify the run a fork's verdict
+   came from. Add them under the App's Permissions and events; until each
+   installation accepts a new permission the broker keeps working without
+   it. Workflows: Read and write is optional in the same way; it lets a
+   label land or update a fork that is behind on workflow files. Only the
+   token the broker uses for a writer's label on a fork carries it, never
+   one a job receives, a sweep's or a comment's.
 
 ### Reconciling missed deliveries
 
@@ -676,6 +679,85 @@ each layer with its own base branch.
 
 With `bot-token` there is no broker, so the label sweep leaves a notice and
 does nothing; only a broker, hosted or self-hosted, acts on labels.
+
+## Accept from a comment
+
+A writer can accept a gate regression or a stale docs bind from the pull
+request, without checking the branch out. It is off until `soothfast.toml`
+turns it on:
+
+```toml
+[bot]
+accept = true                       # default false
+```
+
+Add the key only once the broker in use knows it. A broker refuses a `[bot]`
+table with a key it does not know, which also stops the labels. The verdict
+job reads the key from the base branch and the broker from the default
+branch, so it takes effect once it has merged. `labels` does not have to be
+on.
+
+The App needs the Issue comment event with Issues: Read-only, and Actions:
+Read-only. Until an installation approves them, a comment does nothing or
+the bot's reply says which is missing.
+
+### What the verdict offers
+
+When a run has something to accept, the verdict comment lists it above the
+jobs' output, with the command to post:
+
+```text
+/soothfast accept 0123456789ab 9f2c4a1b7d8e3f60a5b4c3d2e1f00918
+gate mylib::bt_no_trade_risk_metrics
+reason: risk block now runs on zero-trade paths (bug fix)
+```
+
+The first line names the pull request's head and the checksum of the
+proposal the run uploaded as `soothfast-accept-<checksum>`, kept for 14
+days. Then one line per item, `gate ITEM` or `docs ITEM`, in any order.
+Delete the lines you do not want to accept. Everything after `reason:` is
+the reason, up to 2000 characters over as many lines as it takes. A comment
+holding only `/soothfast accept` gets the current command as a reply.
+
+The verdict offers the metrics a gate is failing, as `gate accept` would
+record them. It does not offer near misses, ratchet failures, missing items,
+failed claims or numbers measured against a mismatched harness. It offers
+the binds `docs check` reports as not locked or STALE, but only when
+`soothfast.lock` is version 3. A docs bind is never put in the command for
+you unless it is the only thing to accept: re-read its prose first, then add
+its `docs` line. A proposal over 800 items or 1 MiB, or too long for the
+comment, is not offered, and the comment says to use the CLI.
+
+This comes from the `verdict` job of the reusable workflow. The
+`soothfast-gate.yml` comment and a plain `action.yml` setup do not offer it.
+
+### What the bot does with it
+
+Only someone with write, maintain or admin permission on the repository can
+accept; the bot does not answer anyone else. It commits the files `gate
+accept` and `docs accept` would write to the pull request's branch, as
+soothfast-bot, and replies with what it accepted. The reason is stored in
+each gate record and in the commit message; a docs lock file holds only a
+fingerprint, so the commit message is where a docs accept says why. The
+commit starts a new run, which is what turns the verdict green.
+
+The bot changes nothing, and says why, when:
+
+- accepting is off, or the comment is not the command above;
+- the pull request is closed, or its head has moved past the commit named,
+  since the numbers were measured on that commit;
+- the head branch is the default branch;
+- no unexpired proposal with that checksum was uploaded by a run of that
+  commit, or its bytes do not match it;
+- an item is not in the proposal;
+- a `docs` item is named and `soothfast.lock` is not version 3 (run `cargo
+  soothfast docs migrate` first);
+- GitHub refuses the commit.
+
+A pull request from a fork works the same way: the fork's own run uploads the
+proposal and `comment.yml` renders the command. The bot commits to the fork
+when it allows edits from maintainers. When it does not, the reply holds the
+files to add by hand.
 
 ## Bringing your own token
 
@@ -1221,18 +1303,21 @@ A pull request is a landing only when all of these hold:
   API in the plan job.
 - Every file it changes against the base is one regeneration writes, or
   matches a `[bot] landing_paths` glob, and none is a `soothfast.toml`.
-  `soothfast-gate.lock` counts only when the change drops entries and leaves
-  every other one as it was.
+  `soothfast-gate.lock` and the files under `soothfast.lock.d/gate/` count
+  only when the change removes accepts and leaves every other one as it was.
+  No `landing_paths` glob widens this.
 
 The files regeneration writes are `CHANGELOG.md` when the repository drafts
 one, each `[[spec]]` file with `mode = "generate"`, everything under each
 `[[sdk]] out` directory, each doc holding a capture block that `ci capture`
-covers, and `soothfast-gate.lock` when the baseline it saves absorbs an
-accept. A save absorbs an entry once the default branch's measurement of
-the item has the fingerprint the accept was recorded at, so the entry can no
-longer match a gate and is dropped. Regeneration lands the lock only for
-such a removal: an entry added or changed is a decision `gate accept`
-records by hand, and a bot never lands one. List anything else a job of your own lands through
+covers, and the accepts the baseline it saves has absorbed. A save absorbs
+an accept once the default branch's measurement of the item has the
+fingerprint it was recorded at, so it can no longer match a gate and is
+dropped. Regeneration lands only such a removal: an accept added or changed is
+a decision `gate accept` records by hand, and a bot never lands one. Removing
+a file under `soothfast.lock.d/gate/` while one it superseded stays is not a
+removal either, since it would revive the older ceiling. List anything else a
+job of your own lands through
 `land.sh` in `landing_paths`, including what a `regen-run` hook writes:
 
 ```toml

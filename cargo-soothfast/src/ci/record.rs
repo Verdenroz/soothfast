@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 use super::env::CiEnv;
-use crate::verdict;
+use crate::{proposal, verdict};
 
 /// Where the job `name` leaves its record under `dir`.
 pub fn result_path(dir: &Path, name: &str) -> PathBuf {
@@ -18,6 +18,11 @@ pub fn result_path(dir: &Path, name: &str) -> PathBuf {
 /// Where the job `name`'s output is saved under `dir`.
 pub fn log_path(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!("{}.log", file_stem(name)))
+}
+
+/// Where the job `name`'s command leaves what could be accepted.
+fn acceptable_path(dir: &Path, name: &str) -> PathBuf {
+    dir.join(format!("{}.accept", file_stem(name)))
 }
 
 /// A shard's name (`pkg#1/2`) holds a slash, which must not become a path.
@@ -40,6 +45,14 @@ pub fn run_recorded(env: &CiEnv, name: &str, kind: &str, cmd: &mut Command) -> i
         return 2;
     }
     let _ = fs::remove_file(&result);
+    let acceptable = acceptable_path(dir, name);
+    let _ = fs::remove_file(&acceptable);
+    // A test run's own throwaway gates must not add to what this run offers.
+    if matches!(kind, "rust" | "import" | "docs") {
+        cmd.env(proposal::ENV, &acceptable);
+    } else {
+        cmd.env_remove(proposal::ENV);
+    }
     let code = tee(cmd, &log);
     if fs::metadata(&result).is_ok_and(|m| m.len() > 0) {
         return code;
@@ -174,6 +187,20 @@ mod tests {
             run_recorded(&ci_env(None), "job", "test", &mut sh("exit 5")),
             5
         );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_lane_an_accept_can_answer_is_told_where_to_record() {
+        let dir = scratch("acceptable");
+        let env = ci_env(Some(&dir));
+        let echo = "echo \"[$SOOTHFAST_ACCEPTABLE]\"";
+        for (kind, named) in [("rust", true), ("docs", true), ("test", false)] {
+            run_recorded(&env, "core#1/2", kind, &mut sh(echo));
+            let want = format!("[{}]", dir.join("core#1-2.accept").display());
+            let log = fs::read_to_string(log_path(&dir, "core#1/2")).unwrap();
+            assert_eq!(log.trim() == want, named, "{kind}: {log}");
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 
