@@ -542,12 +542,13 @@ own regressions. When the base branch's table cannot be read (an older
 <code>cargo soothfast</code>, no file there, a malformed table), the gate warns and
 accepts only <code>soothfast:perf-accepted</code>.</p>
 <h3 id="configuration">Configuration<a class="anchor" href="#configuration" aria-label="Link to this section">#</a></h3>
-<p>The broker acts only on a <code>[bot]</code> table with <code>labels = true</code> in
-<code>soothfast.toml</code>; repositories without it are left alone. <code>cargo soothfast
-init</code> turns the bot on: it writes the table, writes the reconcile job and
-creates the labels with <code>gh</code>; if <code>gh</code> cannot, init warns and <code>cargo soothfast
-init --labels</code> creates them later. <code>--no-labels</code> skips those three, and
-<code>--no-bot</code> skips the bot altogether (no schedule, no labels job, no
+<p>The broker acts on labels only where <code>soothfast.toml</code> has a <code>[bot]</code> table with
+<code>labels = true</code>. <code>cargo soothfast init</code> turns the bot on: it writes the table
+with <code>labels</code> and <code>accept</code> set to <code>true</code>, writes the reconcile job and creates
+the labels with <code>gh</code>; if <code>gh</code> cannot, init warns and <code>cargo soothfast init
+--labels</code> creates them later. It never edits a <code>[bot]</code> table that is already
+there, and says when one does not set <code>accept</code>. <code>--no-labels</code> skips those
+three, and <code>--no-bot</code> skips the bot altogether (no schedule, no labels job, no
 changelog regeneration).</p>
 <p>Two one-time steps remain: install the <a href="https://github.com/apps/soothfast-bot">soothfast-bot
 App</a> on the repository, and let the
@@ -694,14 +695,15 @@ does nothing; only a broker, hosted or self-hosted, acts on labels.</p>
 <h2 id="accept-from-a-comment">Accept from a comment<a class="anchor" href="#accept-from-a-comment" aria-label="Link to this section">#</a></h2>
 <p>A writer can accept a gate regression or a stale docs bind from the pull
 request, without checking the branch out. It is off until <code>soothfast.toml</code>
-turns it on:</p>
+turns it on. <code>cargo soothfast init</code> writes the key with a new <code>[bot]</code> table; add
+it by hand to a table that is already there:</p>
 <figure class="code"><figcaption class="code-bar"><span class="code-lang">toml</span><button class="code-copy" type="button" data-copy>Copy</button></figcaption><pre><code><span class="tok-kw">[bot]</span>
 <span class="tok-ty">accept </span>= true                       # default false</code></pre></figure>
-<p>Add the key only once the broker in use knows it. A broker refuses a <code>[bot]</code>
-table with a key it does not know, which also stops the labels. The verdict
-job reads the key from the base branch and the broker from the default
-branch, so it takes effect once it has merged. <code>labels</code> does not have to be
-on.</p>
+<p>Set the key only once the broker in use knows it, and take out the one <code>init</code>
+wrote if your own broker does not yet. A broker refuses a <code>[bot]</code> table with a
+key it does not know, which also stops the labels. The verdict job reads the
+key from the base branch and the broker from the default branch, so it takes
+effect once it has merged. <code>labels</code> does not have to be on.</p>
 <p>The App needs the Issue comment event with Issues: Read-only, and Actions:
 Read-only. Until an installation approves them, a comment does nothing or
 the bot's reply says which is missing.</p>
