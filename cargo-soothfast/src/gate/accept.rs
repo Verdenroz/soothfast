@@ -76,10 +76,11 @@ fn accept_parsed(a: AcceptArgs, walltime_advisory: bool) -> i32 {
         Ok(r) => r,
         Err(e) => return err(&format!("failed to resolve workspace root: {e}")),
     };
-    let mut entries = match gate_lock::read(&root) {
-        Ok(e) => e,
-        Err(e) => return err(&format!("failed to read {}: {e}", gate_lock::LOCKFILE)),
+    let accepts = match gate_lock::load(&root) {
+        Ok(accepts) => accepts,
+        Err(e) => return err(&format!("failed to read accepts: {e}")),
     };
+    let mut entries = accepts.entries;
 
     let ctx = CompareCtx {
         deps_mode: false,
@@ -89,6 +90,8 @@ fn accept_parsed(a: AcceptArgs, walltime_advisory: bool) -> i32 {
         pkg: g.common.pkg.clone(),
         buildcost_mode: g.common.backend.as_deref() == Some("buildcost"),
         accepted: entries.clone(),
+        records: accepts.records,
+        ratchet: false,
         headroom_pct: a.headroom,
         walltime_advisory,
     };

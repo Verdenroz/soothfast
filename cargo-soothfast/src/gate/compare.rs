@@ -39,11 +39,44 @@ pub(super) struct CompareCtx {
     pub(super) pkg: Option<String>,
     pub(super) buildcost_mode: bool,
     pub(super) accepted: gate_lock::Entries,
+    pub(super) records: Vec<gate_lock::Record>,
+    /// Comparing with a ratchet, whose numbers are older than the ones an
+    /// accept was reviewed against.
+    pub(super) ratchet: bool,
     /// `gate accept --headroom PCT`: also collect near-miss metrics within
     /// `PCT` points of failing. `None` for every ordinary `gate` run.
     pub(super) headroom_pct: Option<f64>,
     /// `[gate] walltime = "advisory"`: walltime overruns are SOFT.
     pub(super) walltime_advisory: bool,
+}
+
+impl CompareCtx {
+    pub(super) fn ceiling(
+        &self,
+        id: &str,
+        metric: &str,
+        base_fingerprint: &str,
+        reference: f64,
+        limit_pct: f64,
+    ) -> Option<gate_lock::Ceiling<'_>> {
+        let ask = gate_lock::Ask {
+            id,
+            metric,
+            base_fingerprint,
+            reference: (!self.ratchet).then_some(reference),
+            limit_pct,
+        };
+        gate_lock::ceiling(&self.accepted, &self.records, &ask)
+    }
+
+    /// Says so when something accepts a failing metric but no longer applies.
+    fn note_stale(&self, label: &str, id: &str, metric: &str) {
+        if gate_lock::holds(&self.accepted, &self.records, id, metric) {
+            println!(
+                "NOTE  {label}{id}: accepted entry for {metric} is stale (base changed since accept) — re-run `gate accept`"
+            );
+        }
+    }
 }
 
 /// A metric that failed its check, collected only when the caller (`gate
@@ -149,9 +182,10 @@ pub(super) fn compare(
             let delta = (n - o) / o * 100.0;
             let fail = delta > limit;
             let accept = (fail && hard && downgrade.is_none())
-                .then(|| gate_lock::allows(&ctx.accepted, id, metric, old_fp, n, limit))
+                .then(|| ctx.ceiling(id, metric, old_fp, o, limit))
                 .flatten();
-            let (verdict, why) = match (fail, hard, downgrade, accept) {
+            let allowed = accept.as_ref().map(|c| c.allows(n, limit));
+            let (verdict, why) = match (fail, hard, downgrade, allowed) {
                 (false, ..) => ("ok", None),
                 (_, _, _, Some(true)) => ("ACPT", None),
                 (true, true, None, _) => ("FAIL", None),
@@ -181,14 +215,12 @@ pub(super) fn compare(
             }
             let suffix = match (why, verdict) {
                 (Some(w), _) => format!(" ({w})"),
-                (None, "ACPT") => accept_suffix(&ctx.accepted, id),
+                (None, "ACPT") => accept_suffix(accept.as_ref()),
                 _ => String::new(),
             };
             println!("{verdict:<5} {label}{id} {metric} {o:.1} -> {n:.1} ({delta:+.1}%){suffix}");
-            if verdict == "FAIL" && gate_lock::is_stale(&ctx.accepted, id, old_fp) {
-                println!(
-                    "NOTE  {label}{id}: accepted entry for {metric} is stale (base changed since accept) — re-run `gate accept`"
-                );
+            if verdict == "FAIL" && accept.is_none() {
+                ctx.note_stale(label, id, metric);
             }
         };
         rel(
@@ -220,9 +252,8 @@ pub(super) fn compare(
             (Some(o), Some(n)) if o > 0.0 => Some((n - o) / o * 100.0),
             _ => None,
         };
-        let accepted_counters_soft = walltime_delta.and_then(|d| {
-            accepted_counters_walltime_downgrade(&ctx.accepted, id, old, old_fp, d, wall_limit)
-        });
+        let accepted_counters_soft = walltime_delta
+            .and_then(|d| accepted_counters_walltime_downgrade(ctx, id, old, cur, d, wall_limit));
         rel(
             "walltime_median_ns",
             old["walltime"]["median_ns"].as_f64(),
@@ -258,9 +289,12 @@ pub(super) fn compare(
             let allowed = o + o * pct / 100;
             let fail = n > allowed;
             let accept = fail
-                .then(|| gate_lock::allows(&ctx.accepted, id, metric, old_fp, n as f64, pct as f64))
+                .then(|| ctx.ceiling(id, metric, old_fp, o as f64, pct as f64))
                 .flatten();
-            let verdict = match (fail, accept) {
+            let verdict = match (
+                fail,
+                accept.as_ref().map(|c| c.allows(n as f64, pct as f64)),
+            ) {
                 (false, _) => "ok",
                 (true, Some(true)) => "ACPT",
                 _ => "FAIL",
@@ -289,15 +323,13 @@ pub(super) fn compare(
                 }
             }
             let suffix = if verdict == "ACPT" {
-                accept_suffix(&ctx.accepted, id)
+                accept_suffix(accept.as_ref())
             } else {
                 String::new()
             };
             println!("{verdict:<5} {label}{id} {metric} {o} -> {n} (allowed <= {allowed}){suffix}");
-            if verdict == "FAIL" && gate_lock::is_stale(&ctx.accepted, id, old_fp) {
-                println!(
-                    "NOTE  {label}{id}: accepted entry for {metric} is stale (base changed since accept) — re-run `gate accept`"
-                );
+            if verdict == "FAIL" && accept.is_none() {
+                ctx.note_stale(label, id, metric);
             }
         };
         int(
@@ -382,12 +414,11 @@ pub(super) fn compare(
     failures
 }
 
-/// The printed suffix naming the lock file and justification behind an
-/// `ACPT` verdict, so a CI log reader can trace the waiver without opening
-/// the repo.
-fn accept_suffix(entries: &gate_lock::Entries, id: &str) -> String {
-    gate_lock::latest_justification(entries, id)
-        .map(|j| format!(" per {}: {j:?}", gate_lock::LOCKFILE))
+/// The printed suffix naming the file and justification behind an `ACPT`
+/// verdict, so a CI log reader can trace the waiver without opening the repo.
+fn accept_suffix(accept: Option<&gate_lock::Ceiling>) -> String {
+    accept
+        .and_then(|c| Some(format!(" per {}: {:?}", c.file, c.justification?)))
         .unwrap_or_default()
 }
 

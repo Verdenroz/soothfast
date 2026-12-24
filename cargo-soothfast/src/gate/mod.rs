@@ -12,6 +12,8 @@ mod identical;
 mod imported;
 mod measure;
 mod outcome;
+#[cfg(test)]
+mod record_tests;
 mod resolve;
 mod rounds;
 #[cfg(test)]
@@ -178,9 +180,9 @@ pub fn run(args: &[String]) -> i32 {
     }
     harness_note(&harness);
     let root = invoke::workspace_root().ok();
-    let accepted = root
+    let accepts = root
         .as_deref()
-        .and_then(|r| gate_lock::read(r).ok())
+        .map(gate_lock::load_or_warn)
         .unwrap_or_default();
     let buildcost_mode = g.common.backend.as_deref() == Some("buildcost");
     let ctx = CompareCtx {
@@ -190,7 +192,9 @@ pub fn run(args: &[String]) -> i32 {
         shard: g.common.shard,
         pkg: g.common.pkg.clone(),
         buildcost_mode,
-        accepted,
+        accepted: accepts.entries,
+        records: accepts.records,
+        ratchet: false,
         headroom_pct: None,
         walltime_advisory,
     };
@@ -215,6 +219,7 @@ pub fn run(args: &[String]) -> i32 {
                 println!("--- ratchet: {ratchet_name} ---");
                 let rctx = CompareCtx {
                     deps_mode: false,
+                    ratchet: true,
                     ..ctx.clone()
                 };
                 regressions += compare(
