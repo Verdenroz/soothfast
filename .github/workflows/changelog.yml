@@ -39,6 +39,8 @@ jobs:
           echo "SOOTHFAST_RUSTDOC_TOOLCHAIN=$TC" >> "$GITHUB_ENV"
           rustup toolchain install "$TC"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Without callgrind a complexity claim is judged on walltime, which a busy runner skews.
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq valgrind
       - run: make baselines
       - name: Regenerate CHANGELOG.md
         env:
