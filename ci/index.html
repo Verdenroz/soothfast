@@ -463,8 +463,9 @@ the entry for the runs after it.</p>
 <p>The store keeps the two newest executables per package, bench target, features
 and profile, which are HEAD's and the merge-base's: a saved cache is the
 binaries the branch runs and not its history. <code>cache merge</code> keeps the newest
-two of each group by the time they were made, and pruning by size removes
-whole entries, oldest payload first.</p>
+two of each group by the time they were made, whatever they weigh, since the
+job is about to run them. Pruning by size removes whole entries, oldest
+payload first, and leaves the ones the run is using.</p>
 <h3 id="cache-budget">Cache budget<a class="anchor" href="#cache-budget" aria-label="Link to this section">#</a></h3>
 <p>A saved entry is as large as the executable, tens of MB, and GitHub keeps
 about 10 GB of cache per repository, evicting the least recently used. An
@@ -478,7 +479,12 @@ so the action is conservative:</p>
 <p>Not covered, beyond what the rustdoc cache lists: a markdown file a proc
 macro or build script reads without saying so, the linker and C compiler a
 build script invokes, and anything a bench reads at run time besides its
-working directory and <code>CARGO_MANIFEST_DIR</code>. The store keeps 512 MiB at most.</p>
+working directory and <code>CARGO_MANIFEST_DIR</code>.</p>
+<p>The store keeps 512 MiB, beyond which the least recently used executables are
+dropped. The ones a run is using are never among them, so HEAD's and the
+merge-base's are kept for the length of the run even when they are larger than
+that together. The action saves no more than the budget:
+<code>cargo soothfast cache trim</code> drops the excess from what it saves.</p>
 <h2 id="labels">Labels<a class="anchor" href="#labels" aria-label="Link to this section">#</a></h2>
 <p>soothfast-bot acts on pull request labels the moment they change. GitHub
 delivers the App's webhooks to the broker, which reads <code>[bot]</code> from
