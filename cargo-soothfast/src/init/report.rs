@@ -185,7 +185,7 @@ mod tests {
         assert_eq!(report(&root, &files, true, false), 1);
         assert_eq!(report(&root, &files, false, false), 0);
         let text = std::fs::read_to_string(root.join("soothfast.toml")).unwrap();
-        assert!(text.ends_with("\n\n[bot]\nlabels = true\n"));
+        assert!(text.ends_with("\n\n[bot]\nlabels = true\naccept = true\n"));
         assert_eq!(report(&root, &files, true, false), 0);
         let own = "[bot]\nlabels = true\nmerge_labels = [\"ship\"]\n";
         std::fs::write(root.join("soothfast.toml"), own).unwrap();
@@ -234,7 +234,7 @@ mod tests {
         assert_eq!(report(&root, &files, true, false), 1);
         assert_eq!(report(&root, &files, false, false), 0);
         let text = std::fs::read_to_string(root.join("soothfast.toml")).unwrap();
-        assert_eq!(text, "[bot]\nlabels = true\n");
+        assert_eq!(text, "[bot]\nlabels = true\naccept = true\n");
         assert!(!root.join(WORKFLOW_PATH).exists());
         assert!(!root.join(".gitignore").exists());
         assert_eq!(report(&root, &files, true, false), 0);

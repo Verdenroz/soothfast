@@ -107,7 +107,8 @@ commands:
            need; --check reports
            drift and writes nothing; the bot, on unless --no-bot, lands
            regenerated files and acts on pull request labels as
-           soothfast-bot, and implies --labels, which saves [bot] labels = true, adds the labels job
+           soothfast-bot, and implies --labels, which saves [bot] labels = true
+           and accept = true, adds the labels job
            and creates the soothfast labels with gh, named as [bot]
            configures them; --no-labels skips all three; a cargo workspace
            with no [profile.dev] debug setting gets advice for a faster dev

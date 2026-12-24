@@ -475,12 +475,13 @@ accepts only `soothfast:perf-accepted`.
 
 ### Configuration
 
-The broker acts only on a `[bot]` table with `labels = true` in
-`soothfast.toml`; repositories without it are left alone. `cargo soothfast
-init` turns the bot on: it writes the table, writes the reconcile job and
-creates the labels with `gh`; if `gh` cannot, init warns and `cargo soothfast
-init --labels` creates them later. `--no-labels` skips those three, and
-`--no-bot` skips the bot altogether (no schedule, no labels job, no
+The broker acts on labels only where `soothfast.toml` has a `[bot]` table with
+`labels = true`. `cargo soothfast init` turns the bot on: it writes the table
+with `labels` and `accept` set to `true`, writes the reconcile job and creates
+the labels with `gh`; if `gh` cannot, init warns and `cargo soothfast init
+--labels` creates them later. It never edits a `[bot]` table that is already
+there, and says when one does not set `accept`. `--no-labels` skips those
+three, and `--no-bot` skips the bot altogether (no schedule, no labels job, no
 changelog regeneration).
 
 Two one-time steps remain: install the [soothfast-bot
@@ -684,18 +685,19 @@ does nothing; only a broker, hosted or self-hosted, acts on labels.
 
 A writer can accept a gate regression or a stale docs bind from the pull
 request, without checking the branch out. It is off until `soothfast.toml`
-turns it on:
+turns it on. `cargo soothfast init` writes the key with a new `[bot]` table; add
+it by hand to a table that is already there:
 
 ```toml
 [bot]
 accept = true                       # default false
 ```
 
-Add the key only once the broker in use knows it. A broker refuses a `[bot]`
-table with a key it does not know, which also stops the labels. The verdict
-job reads the key from the base branch and the broker from the default
-branch, so it takes effect once it has merged. `labels` does not have to be
-on.
+Set the key only once the broker in use knows it, and take out the one `init`
+wrote if your own broker does not yet. A broker refuses a `[bot]` table with a
+key it does not know, which also stops the labels. The verdict job reads the
+key from the base branch and the broker from the default branch, so it takes
+effect once it has merged. `labels` does not have to be on.
 
 The App needs the Issue comment event with Issues: Read-only, and Actions:
 Read-only. Until an installation approves them, a comment does nothing or
