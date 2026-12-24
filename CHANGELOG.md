@@ -12,6 +12,7 @@
 
 ### ✨ Features
 
+- Accept regressions from a pull request comment (#680)
 - Record each gate accept in its own file (#678)
 - Lock each docs bind in its own file (#677)
 
