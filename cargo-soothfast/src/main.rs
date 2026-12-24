@@ -261,9 +261,10 @@ commands:
            outside a cargo workspace; walltime is the only metric)
   gate     accept -p PKG --against-ref REF --justification \"...\"
            [--only ID]... [--headroom PCT]
-           (records currently-failing benches into soothfast-gate.lock as a
-           reviewed one-time ceiling; gate reports them ACPT, not FAIL, until
-           a real baseline absorbs the new cost and the entry is pruned)
+           (records currently-failing benches under soothfast.lock.d/gate/, one
+           new file per bench, as a reviewed one-time ceiling; gate reports
+           them ACPT, not FAIL, until a real baseline absorbs the new cost
+           and the record is deleted)
            (--headroom PCT also records passing metrics within PCT points of
            the threshold, past measurement noise, on the same reviewed
            change; --only names outside the recordable set are skipped, not

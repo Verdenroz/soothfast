@@ -16,7 +16,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 pub use self::file::{LOCKFILE, at, only_removes, prune_absorbed, read, write};
-pub use self::records::{DIR, Record};
+pub use self::records::{DIR, Record, add};
 pub use self::resolve::{Ask, Ceiling, ceiling, holds};
 
 /// One reviewed reason an entry's metrics were accepted or re-accepted.

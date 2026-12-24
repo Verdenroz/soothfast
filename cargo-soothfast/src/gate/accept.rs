@@ -1,6 +1,9 @@
 //! `gate accept`: records the numbers of failing items as accepted.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use serde_json::Value;
 
 use super::args::{AcceptArgs, GateArgs, ImportArgs, accept_args};
 use super::compare::{CompareCtx, FailedMetric, compare};
@@ -9,15 +12,15 @@ use super::outcome::{err, partial};
 use super::resolve::{Resolved, nothing_measured, resolve};
 use crate::config::{self, Group};
 use crate::gate_lock;
-use crate::invoke;
+use crate::invoke::{self, Run};
 
-/// Record a reviewed delta into `soothfast-gate.lock`, so a future `gate`
+/// Record a reviewed delta under `soothfast.lock.d/gate/`, so a future `gate`
 /// treats it as the new ceiling for that bench and metric instead of a
 /// regression — without touching the threshold for anything else. Only
 /// records benches that are failing, or (with `--headroom`) close enough to
 /// failing to plausibly be part of the same shift; an unearned entry would
-/// let the lock file accumulate speculative headroom instead of a reviewed
-/// record of what actually shifted. `--only` names outside that set are
+/// let the records accumulate speculative headroom instead of a reviewed
+/// account of what actually shifted. `--only` names outside that set are
 /// skipped, not fatal — see the exit-code contract at the end of this
 /// function.
 pub(super) fn accept_cmd(args: &[String]) -> i32 {
@@ -80,7 +83,6 @@ fn accept_parsed(a: AcceptArgs, walltime_advisory: bool) -> i32 {
         Ok(accepts) => accepts,
         Err(e) => return err(&format!("failed to read accepts: {e}")),
     };
-    let mut entries = accepts.entries;
 
     let ctx = CompareCtx {
         deps_mode: false,
@@ -89,7 +91,7 @@ fn accept_parsed(a: AcceptArgs, walltime_advisory: bool) -> i32 {
         shard: g.common.shard,
         pkg: g.common.pkg.clone(),
         buildcost_mode: g.common.backend.as_deref() == Some("buildcost"),
-        accepted: entries.clone(),
+        accepted: accepts.entries,
         records: accepts.records,
         ratchet: false,
         headroom_pct: a.headroom,
@@ -145,43 +147,86 @@ fn accept_parsed(a: AcceptArgs, walltime_advisory: bool) -> i32 {
         ));
     }
 
-    let accepted_unix = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    for (id, metrics) in &by_id {
-        let entry = entries.entry(id.to_string()).or_default();
-        entry.base_fingerprint = reference["items"][*id]["fingerprint"]
-            .as_str()
-            .unwrap_or("")
-            .to_string();
-        entry.head_fingerprint = current
-            .items
-            .get(*id)
-            .map(|m| m.fingerprint.clone())
-            .unwrap_or_default();
-        for m in metrics {
-            entry.metrics.insert(m.metric.clone(), m.new_value);
-        }
-        entry.justifications.push(gate_lock::Justification {
-            text: justification.clone(),
-            accepted_unix,
-        });
-        println!(
-            "gate accept: {id} — {} metric(s) accepted ({justification:?})",
-            metrics.len()
-        );
-    }
-
+    let accepted = Reviewed {
+        reference: &reference,
+        current: &current,
+        justification: &justification,
+    };
     // Written before the exit code, so a partial `--only` match (exit 3
-    // below) still leaves the lock file usable for the next CI step.
-    if let Err(e) = gate_lock::write(&root, &entries) {
-        return err(&format!("failed to write {}: {e}", gate_lock::LOCKFILE));
+    // below) still leaves the records usable for the next CI step.
+    if let Err(e) = accepted.write(&root, &ctx.records, &by_id) {
+        return err(&format!("failed to write an accept: {e}"));
     }
     println!(
-        "gate accept: recorded {} bench(es) in {}",
+        "gate accept: recorded {} bench(es) in {}/",
         by_id.len(),
-        gate_lock::LOCKFILE
+        gate_lock::DIR
     );
     if skipped.is_empty() { 0 } else { 3 }
 }
+
+/// The comparison an accept was reviewed against.
+struct Reviewed<'a> {
+    reference: &'a Value,
+    current: &'a Run,
+    justification: &'a str,
+}
+
+impl Reviewed<'_> {
+    /// One new record per bench, superseding those `present` holds for it.
+    fn write(
+        &self,
+        root: &Path,
+        present: &[gate_lock::Record],
+        by_id: &BTreeMap<&str, Vec<&FailedMetric>>,
+    ) -> Result<(), String> {
+        let accepted_unix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        for (id, metrics) in by_id {
+            let by_metric = |value: fn(&FailedMetric) -> f64| {
+                metrics
+                    .iter()
+                    .map(|m| (m.metric.clone(), value(m)))
+                    .collect()
+            };
+            let record = gate_lock::Record {
+                item: id.to_string(),
+                base_fingerprint: self.reference["items"][*id]["fingerprint"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_string(),
+                head_fingerprint: self
+                    .current
+                    .items
+                    .get(*id)
+                    .map(|m| m.fingerprint.clone())
+                    .unwrap_or_default(),
+                metrics: by_metric(|m| m.new_value),
+                reference: by_metric(|m| m.old_value),
+                justifications: vec![gate_lock::Justification {
+                    text: self.justification.to_string(),
+                    accepted_unix,
+                }],
+                supersedes: present
+                    .iter()
+                    .filter(|r| r.item == *id)
+                    .map(|r| r.name.clone())
+                    .collect(),
+                ..gate_lock::Record::default()
+            };
+            let written = gate_lock::add(root, record)?;
+            println!(
+                "gate accept: {id} — {} metric(s) accepted in {} ({:?})",
+                metrics.len(),
+                written.name,
+                self.justification
+            );
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

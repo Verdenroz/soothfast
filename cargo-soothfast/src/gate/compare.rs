@@ -84,6 +84,7 @@ impl CompareCtx {
 pub(super) struct FailedMetric {
     pub(super) id: String,
     pub(super) metric: String,
+    pub(super) old_value: f64,
     pub(super) new_value: f64,
 }
 
@@ -198,6 +199,7 @@ pub(super) fn compare(
                 failed_metrics.push(FailedMetric {
                     id: id.clone(),
                     metric: metric.into(),
+                    old_value: o,
                     new_value: n,
                 });
             }
@@ -210,6 +212,7 @@ pub(super) fn compare(
                 near_miss_metrics.push(FailedMetric {
                     id: id.clone(),
                     metric: metric.into(),
+                    old_value: o,
                     new_value: n,
                 });
             }
@@ -305,6 +308,7 @@ pub(super) fn compare(
                 failed_metrics.push(FailedMetric {
                     id: id.clone(),
                     metric: metric.into(),
+                    old_value: o as f64,
                     new_value: n as f64,
                 });
             }
@@ -318,6 +322,7 @@ pub(super) fn compare(
                     near_miss_metrics.push(FailedMetric {
                         id: id.clone(),
                         metric: metric.into(),
+                        old_value: o as f64,
                         new_value: n as f64,
                     });
                 }

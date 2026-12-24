@@ -52,3 +52,29 @@ fn an_unreadable_file_is_an_error_naming_it() {
         assert!(error.contains(name), "{error}");
     }
 }
+
+#[test]
+fn an_added_record_reads_back_under_a_name_from_its_content() {
+    let root = TempDir::new("records-add");
+    let record = Record {
+        item: "pkg::group::<impl Foo>/8".into(),
+        metrics: [("ir".to_string(), 120.0)].into(),
+        ..Record::default()
+    };
+    let written = add(&root, record).unwrap();
+    let text = std::fs::read_to_string(root.join(DIR).join(&written.name)).unwrap();
+    let hash = soothfast_registry::fnv1a(text.as_bytes());
+    assert_eq!(
+        written.name,
+        format!("pkg.group.impl.Foo.8@{hash:016x}.json")
+    );
+    assert!(text.ends_with("}\n") && text.contains("\"version\": 1"));
+    assert_eq!(read(&root).unwrap(), vec![written]);
+}
+
+#[test]
+fn a_long_slug_is_cut() {
+    let name = file_name(&"a".repeat(300), "x");
+    assert_eq!(name.split('@').next().map(str::len), Some(100));
+    assert!(is_record_name(&name));
+}

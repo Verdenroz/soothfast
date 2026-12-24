@@ -4,14 +4,15 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use super::{Justification, justifications, numbers};
+use super::{Justification, justifications, justifications_json, numbers};
 
 /// Record folder, resolved relative to the workspace root.
 pub const DIR: &str = "soothfast.lock.d/gate";
 
 const VERSION: u64 = 1;
+const SLUG_MAX: usize = 100;
 
 /// One accept of one bench.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -31,6 +32,20 @@ pub struct Record {
 }
 
 impl Record {
+    fn render(&self) -> String {
+        let doc = json!({
+            "version": VERSION,
+            "item": self.item,
+            "base_fingerprint": self.base_fingerprint,
+            "head_fingerprint": self.head_fingerprint,
+            "metrics": self.metrics,
+            "reference": self.reference,
+            "justifications": justifications_json(&self.justifications),
+            "supersedes": self.supersedes,
+        });
+        format!("{doc:#}\n")
+    }
+
     /// Parse the content of the record file `name`; an error names it.
     pub(super) fn parse(name: &str, text: &str) -> Result<Record, String> {
         let bad = |why: String| format!("{DIR}/{name}: {why}");
@@ -60,6 +75,17 @@ impl Record {
                 .collect(),
         })
     }
+}
+
+fn file_name(item: &str, content: &str) -> String {
+    let slug = item
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(".");
+    let slug = &slug[..slug.len().min(SLUG_MAX)];
+    let hash = soothfast_registry::fnv1a(content.as_bytes());
+    format!("{slug}@{hash:016x}.json")
 }
 
 pub(super) fn is_record_name(name: &str) -> bool {
@@ -96,6 +122,21 @@ pub(super) fn read(root: &Path) -> Result<Vec<Record>, String> {
             Record::parse(name, &text)
         })
         .collect()
+}
+
+/// Write `record` under the name its content gives it, and return it so
+/// named. An existing file is never rewritten.
+pub fn add(root: &Path, record: Record) -> Result<Record, String> {
+    let content = record.render();
+    let name = file_name(&record.item, &content);
+    let dir = root.join(DIR);
+    let path = dir.join(&name);
+    if !path.exists() {
+        std::fs::create_dir_all(&dir)
+            .and_then(|()| std::fs::write(&path, content))
+            .map_err(|e| format!("{DIR}/{name}: {e}"))?;
+    }
+    Ok(Record { name, ..record })
 }
 
 #[cfg(test)]
