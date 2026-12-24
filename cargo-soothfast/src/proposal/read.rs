@@ -90,6 +90,12 @@ fn is_item(item: &str) -> bool {
         && !item.starts_with(edge)
         && !item.ends_with(edge)
         && !item.chars().any(|c| c.is_control() || c == '`')
+        && !ends_the_section(item)
+}
+
+/// The comment's section ends at the first such marker, wherever it sits.
+fn ends_the_section(text: &str) -> bool {
+    text.contains("soothfast-accept -->")
 }
 
 fn hex(text: &str, lengths: std::ops::RangeInclusive<usize>) -> bool {
@@ -141,7 +147,7 @@ fn docs_entry(v: &Value) -> Option<DocsEntry> {
         .as_array()?
         .iter()
         .filter_map(Value::as_str)
-        .filter(|at| !at.chars().any(|c| c.is_control() || c == '`'))
+        .filter(|at| !at.chars().any(|c| c.is_control() || c == '`') && !ends_the_section(at))
         .map(String::from)
         .collect();
     Some(DocsEntry {

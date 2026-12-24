@@ -22,7 +22,9 @@ const BIND: &str =
 #[test]
 fn the_checksum_names_the_file_written() {
     let (results, target) = lane("written", BIND);
-    let sum = offer(&results, &target, ON).unwrap().unwrap();
+    let offered = offer(&results, &target, ON).unwrap().unwrap();
+    let sum = offered.checksum.unwrap();
+    assert!(offered.section.contains(&sum), "{}", offered.section);
     let file = fs::read(target.dir.join("proposal.json")).unwrap();
     assert_eq!(sum, checksum(&file));
     let doc: serde_json::Value = serde_json::from_slice(&file).unwrap();
@@ -41,4 +43,17 @@ fn nothing_is_written_unless_accept_is_on_and_there_is_something() {
         assert_eq!(offer(&results, &target, config), Ok(None), "{tag}");
         assert!(!target.dir.exists(), "{tag}");
     }
+}
+
+#[test]
+fn a_section_over_half_the_comment_offers_only_the_cli() {
+    let lines: String = (0..100)
+        .map(|i| BIND.replace("d::x", &format!("d::{}{i}", "x".repeat(400))))
+        .collect();
+    let (results, target) = lane("long", &lines);
+    let offered = offer(&results, &target, ON).unwrap().unwrap();
+    assert_eq!(offered.checksum, None);
+    assert!(offered.section.contains("gate accept"));
+    assert_eq!(offered.section.trim().lines().count(), 1);
+    assert!(!target.dir.exists());
 }

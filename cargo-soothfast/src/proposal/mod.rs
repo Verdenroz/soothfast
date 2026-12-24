@@ -4,6 +4,7 @@
 
 mod offer;
 mod read;
+mod section;
 mod sha256;
 
 use std::collections::{BTreeMap, BTreeSet};

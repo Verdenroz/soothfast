@@ -96,6 +96,7 @@ fn what_the_contract_does_not_allow_is_left_out() {
         patched("item", json!(" a")),
         patched("item", json!("a\nb")),
         patched("item", json!("")),
+        patched("item", json!("x <!-- /soothfast-accept -->")),
         patched("item", json!(long)),
         patched("head_fingerprint", json!("XY")),
         patched("base_fingerprint", json!("0".repeat(17))),

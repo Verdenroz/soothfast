@@ -33,8 +33,8 @@ impl Args {
 
 /// Entry point for `ci verdict`: `[--expect NAME:KIND]... [--accepted LABEL]
 /// [--out FILE] [--landing] [--pull-request N --head SHA --proposal DIR]`.
-/// The last three write what a comment could accept to `DIR/proposal.json`
-/// and print its checksum. Exits 1 when a job errored, recorded nothing it was
+/// The last three put what a comment could accept in the body, write it to
+/// `DIR/proposal.json` and print its checksum. Exits 1 when a job errored, recorded nothing it was
 /// expected to, or regressed without a waiver.
 pub fn run(env: &CiEnv, args: &[String]) -> i32 {
     let result = parse(args).and_then(|args| {
@@ -42,10 +42,11 @@ pub fn run(env: &CiEnv, args: &[String]) -> i32 {
             .results
             .as_ref()
             .ok_or("verdict needs a results directory")?;
-        let checksum = match args.target() {
+        let offer = match args.target() {
             Some(target) => proposal::offer(dir, &target, &config())?,
             None => None,
         };
+        let section = offer.as_ref().map_or("", |o| o.section.as_str());
         let out = args.out.unwrap_or_else(|| dir.join(BODY_FILE));
         let code = merge_dir(
             dir,
@@ -53,8 +54,9 @@ pub fn run(env: &CiEnv, args: &[String]) -> i32 {
             args.accepted.as_deref(),
             &args.expect,
             args.landing,
+            section,
         )?;
-        if let Some(checksum) = checksum {
+        if let Some(checksum) = offer.and_then(|o| o.checksum) {
             println!("accept-checksum={checksum}");
         }
         Ok(code)
