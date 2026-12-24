@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use super::env::CiEnv;
 use crate::verdict::{expected, merge_dir};
+use crate::{invoke, proposal};
 
 const BODY_FILE: &str = "verdict-comment.md";
 
@@ -14,10 +15,26 @@ struct Args {
     accepted: Option<String>,
     out: Option<PathBuf>,
     landing: bool,
+    pull_request: Option<u64>,
+    head: Option<String>,
+    proposal: Option<PathBuf>,
+}
+
+impl Args {
+    /// Where a proposal goes, when everything it names is given.
+    fn target(&self) -> Option<proposal::Target> {
+        Some(proposal::Target {
+            pull_request: self.pull_request?,
+            head: self.head.clone()?,
+            dir: self.proposal.clone()?,
+        })
+    }
 }
 
 /// Entry point for `ci verdict`: `[--expect NAME:KIND]... [--accepted LABEL]
-/// [--out FILE] [--landing]`. Exits 1 when a job errored, recorded nothing it was
+/// [--out FILE] [--landing] [--pull-request N --head SHA --proposal DIR]`.
+/// The last three write what a comment could accept to `DIR/proposal.json`
+/// and print its checksum. Exits 1 when a job errored, recorded nothing it was
 /// expected to, or regressed without a waiver.
 pub fn run(env: &CiEnv, args: &[String]) -> i32 {
     let result = parse(args).and_then(|args| {
@@ -25,19 +42,33 @@ pub fn run(env: &CiEnv, args: &[String]) -> i32 {
             .results
             .as_ref()
             .ok_or("verdict needs a results directory")?;
+        let checksum = match args.target() {
+            Some(target) => proposal::offer(dir, &target, &config())?,
+            None => None,
+        };
         let out = args.out.unwrap_or_else(|| dir.join(BODY_FILE));
-        merge_dir(
+        let code = merge_dir(
             dir,
             &out,
             args.accepted.as_deref(),
             &args.expect,
             args.landing,
-        )
+        )?;
+        if let Some(checksum) = checksum {
+            println!("accept-checksum={checksum}");
+        }
+        Ok(code)
     });
     match result {
         Ok(code) => code,
         Err(e) => crate::arg_err(&e),
     }
+}
+
+/// The `soothfast.toml` the run reads, empty when there is none.
+fn config() -> String {
+    let path = invoke::project_root().join("soothfast.toml");
+    std::fs::read_to_string(path).unwrap_or_default()
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
@@ -46,6 +77,9 @@ fn parse(args: &[String]) -> Result<Args, String> {
         accepted: None,
         out: None,
         landing: false,
+        pull_request: None,
+        head: None,
+        proposal: None,
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -59,10 +93,22 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--accepted" => parsed.accepted = Some(value()?),
             "--out" => parsed.out = Some(PathBuf::from(value()?)),
             "--landing" => parsed.landing = true,
+            "--pull-request" => {
+                let number = value()?.parse().ok().filter(|n| *n > 0);
+                parsed.pull_request = Some(number.ok_or("--pull-request needs a number")?);
+            }
+            "--head" => parsed.head = Some(commit(value()?)?),
+            "--proposal" => parsed.proposal = Some(PathBuf::from(value()?)),
             other => return Err(format!("unknown verdict argument {other:?}")),
         }
     }
     Ok(parsed)
+}
+
+fn commit(sha: String) -> Result<String, String> {
+    let hex = sha.len() == 40 && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    hex.then_some(sha)
+        .ok_or_else(|| "--head needs a 40 hex commit".into())
 }
 
 #[cfg(test)]
@@ -200,6 +246,8 @@ mod tests {
         assert_eq!(run(&env(Some(&dir)), &argv(&["--nope"])), 2);
         assert_eq!(run(&env(Some(&dir)), &argv(&["--expect", "core"])), 2);
         assert_eq!(run(&env(Some(&dir)), &argv(&["--out"])), 2);
+        assert_eq!(run(&env(Some(&dir)), &argv(&["--pull-request", "0"])), 2);
+        assert_eq!(run(&env(Some(&dir)), &argv(&["--head", "abc"])), 2);
         assert_eq!(run(&env(None), &[]), 2);
         fs::remove_dir_all(dir).unwrap();
     }

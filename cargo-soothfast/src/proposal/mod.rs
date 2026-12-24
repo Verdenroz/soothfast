@@ -2,6 +2,10 @@
 //! entries `gate accept` or `docs accept` would write to a file beside its
 //! result, one JSON object a line.
 
+mod offer;
+mod read;
+mod sha256;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::OpenOptions;
 use std::io::{self, Write};
@@ -10,6 +14,9 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::gate_lock;
+
+pub use self::offer::{Target, offer};
+pub use self::read::read;
 
 /// Names the file a lane appends its entries to.
 pub const ENV: &str = "SOOTHFAST_ACCEPTABLE";
@@ -76,6 +83,45 @@ fn append(path: &Path, entries: &[Entry]) -> io::Result<()> {
     file.write_all(text.as_bytes())
 }
 
+/// The most entries a proposal may hold.
+const MAX_ENTRIES: usize = 800;
+/// The most bytes its file may take.
+const MAX_BYTES: usize = 1 << 20;
+const CHECKSUM_CHARS: usize = 32;
+
+/// Every entry of a run, by item.
+#[derive(Debug, Default, PartialEq)]
+pub struct Proposal {
+    pub gate: Vec<gate_lock::Record>,
+    pub docs: Vec<DocsEntry>,
+}
+
+impl Proposal {
+    pub fn is_empty(&self) -> bool {
+        self.gate.is_empty() && self.docs.is_empty()
+    }
+
+    /// The bytes of `proposal.json` for pull request `number` at `head`, or
+    /// `None` when they pass the contract's caps.
+    pub fn file(&self, number: u64, head: &str) -> Option<Vec<u8>> {
+        let doc = json!({
+            "version": 1,
+            "pull_request": number,
+            "head": head,
+            "gate": self.gate.iter().map(gate_json).collect::<Vec<_>>(),
+            "docs": self.docs.iter().map(docs_json).collect::<Vec<_>>(),
+        });
+        let bytes = format!("{doc}\n").into_bytes();
+        let fits = self.gate.len() + self.docs.len() <= MAX_ENTRIES && bytes.len() <= MAX_BYTES;
+        fits.then_some(bytes)
+    }
+}
+
+/// What a comment quotes to name the proposal `file` holds.
+pub fn checksum(file: &[u8]) -> String {
+    sha256::hex(file)[..CHECKSUM_CHARS].to_string()
+}
+
 /// The binds a docs check found unlocked or stale.
 #[derive(Debug, Default)]
 pub struct Unaccepted(BTreeMap<String, DocsEntry>);
@@ -99,3 +145,6 @@ impl Unaccepted {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

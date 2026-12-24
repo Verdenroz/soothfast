@@ -1,0 +1,267 @@
+{
+  "gate": [
+    {
+      "item": "pkg::item",
+      "base_fingerprint": "",
+      "head_fingerprint": "fedcba9876543210",
+      "metrics": {
+        "instructions": 412345,
+        "allocations": 1.5
+      },
+      "reference": {},
+      "supersedes": [],
+      "accepted_unix": 1800000000,
+      "text": "the \"new\" path\nis correct",
+      "path": "soothfast.lock.d/gate/pkg.item@a9dd0ddff2950b96.json",
+      "content": "{\n  \"base_fingerprint\": \"\",\n  \"head_fingerprint\": \"fedcba9876543210\",\n  \"item\": \"pkg::item\",\n  \"justifications\": [\n    {\n      \"accepted_unix\": 1800000000,\n      \"text\": \"the \\\"new\\\" path\\nis correct\"\n    }\n  ],\n  \"metrics\": {\n    \"allocations\": 1.5,\n    \"instructions\": 412345\n  },\n  \"reference\": {},\n  \"supersedes\": [],\n  \"version\": 1\n}\n"
+    },
+    {
+      "item": "demo::Wrapper<T, U>::get",
+      "base_fingerprint": "0123456789abcdef",
+      "head_fingerprint": "fedcba9876543210",
+      "metrics": {
+        "instructions": 412345,
+        "allocations": 1.5
+      },
+      "reference": {
+        "instructions": 288000,
+        "allocations": 0
+      },
+      "supersedes": ["demo.Wrapper.T.U.get@0123456789abcdef.json"],
+      "accepted_unix": 1800000000,
+      "text": "the \"new\" path\nis correct",
+      "path": "soothfast.lock.d/gate/demo.Wrapper.T.U.get@91fe5464695f300b.json",
+      "content": "{\n  \"base_fingerprint\": \"0123456789abcdef\",\n  \"head_fingerprint\": \"fedcba9876543210\",\n  \"item\": \"demo::Wrapper<T, U>::get\",\n  \"justifications\": [\n    {\n      \"accepted_unix\": 1800000000,\n      \"text\": \"the \\\"new\\\" path\\nis correct\"\n    }\n  ],\n  \"metrics\": {\n    \"allocations\": 1.5,\n    \"instructions\": 412345\n  },\n  \"reference\": {\n    \"allocations\": 0,\n    \"instructions\": 288000\n  },\n  \"supersedes\": [\n    \"demo.Wrapper.T.U.get@0123456789abcdef.json\"\n  ],\n  \"version\": 1\n}\n"
+    },
+    {
+      "item": "démo::naïve",
+      "base_fingerprint": "0123456789abcdef",
+      "head_fingerprint": "fedcba9876543210",
+      "metrics": {
+        "instructions": 412345,
+        "allocations": 1.5
+      },
+      "reference": {
+        "instructions": 288000,
+        "allocations": 0
+      },
+      "supersedes": [],
+      "accepted_unix": 1800000000,
+      "text": "the \"new\" path\nis correct",
+      "path": "soothfast.lock.d/gate/d.mo.na.ve@917df1df92a6a3f4.json",
+      "content": "{\n  \"base_fingerprint\": \"0123456789abcdef\",\n  \"head_fingerprint\": \"fedcba9876543210\",\n  \"item\": \"démo::naïve\",\n  \"justifications\": [\n    {\n      \"accepted_unix\": 1800000000,\n      \"text\": \"the \\\"new\\\" path\\nis correct\"\n    }\n  ],\n  \"metrics\": {\n    \"allocations\": 1.5,\n    \"instructions\": 412345\n  },\n  \"reference\": {\n    \"allocations\": 0,\n    \"instructions\": 288000\n  },\n  \"supersedes\": [],\n  \"version\": 1\n}\n"
+    },
+    {
+      "item": "src/app.ts#Foo.bar",
+      "base_fingerprint": "0123456789abcdef",
+      "head_fingerprint": "fedcba9876543210",
+      "metrics": {
+        "instructions": 412345,
+        "allocations": 1.5
+      },
+      "reference": {
+        "instructions": 288000,
+        "allocations": 0
+      },
+      "supersedes": [],
+      "accepted_unix": 1800000000,
+      "text": "the \"new\" path\nis correct",
+      "path": "soothfast.lock.d/gate/src.app.ts.Foo.bar@889131dd4cb96aae.json",
+      "content": "{\n  \"base_fingerprint\": \"0123456789abcdef\",\n  \"head_fingerprint\": \"fedcba9876543210\",\n  \"item\": \"src/app.ts#Foo.bar\",\n  \"justifications\": [\n    {\n      \"accepted_unix\": 1800000000,\n      \"text\": \"the \\\"new\\\" path\\nis correct\"\n    }\n  ],\n  \"metrics\": {\n    \"allocations\": 1.5,\n    \"instructions\": 412345\n  },\n  \"reference\": {\n    \"allocations\": 0,\n    \"instructions\": 288000\n  },\n  \"supersedes\": [],\n  \"version\": 1\n}\n"
+    },
+    {
+      "item": "a:::b",
+      "base_fingerprint": "0123456789abcdef",
+      "head_fingerprint": "fedcba9876543210",
+      "metrics": {
+        "instructions": 412345,
+        "allocations": 1.5
+      },
+      "reference": {
+        "instructions": 288000,
+        "allocations": 0
+      },
+      "supersedes": [],
+      "accepted_unix": 1800000000,
+      "text": "the \"new\" path\nis correct",
+      "path": "soothfast.lock.d/gate/a.b@27b5300863668789.json",
+      "content": "{\n  \"base_fingerprint\": \"0123456789abcdef\",\n  \"head_fingerprint\": \"fedcba9876543210\",\n  \"item\": \"a:::b\",\n  \"justifications\": [\n    {\n      \"accepted_unix\": 1800000000,\n      \"text\": \"the \\\"new\\\" path\\nis correct\"\n    }\n  ],\n  \"metrics\": {\n    \"allocations\": 1.5,\n    \"instructions\": 412345\n  },\n  \"reference\": {\n    \"allocations\": 0,\n    \"instructions\": 288000\n  },\n  \"supersedes\": [],\n  \"version\": 1\n}\n"
+    },
+    {
+      "item": "50%::@x",
+      "base_fingerprint": "0123456789abcdef",
+      "head_fingerprint": "fedcba9876543210",
+      "metrics": {
+        "instructions": 412345,
+        "allocations": 1.5
+      },
+      "reference": {
+        "instructions": 288000,
+        "allocations": 0
+      },
+      "supersedes": [],
+      "accepted_unix": 1800000000,
+      "text": "the \"new\" path\nis correct",
+      "path": "soothfast.lock.d/gate/50.x@728780f10ae6edac.json",
+      "content": "{\n  \"base_fingerprint\": \"0123456789abcdef\",\n  \"head_fingerprint\": \"fedcba9876543210\",\n  \"item\": \"50%::@x\",\n  \"justifications\": [\n    {\n      \"accepted_unix\": 1800000000,\n      \"text\": \"the \\\"new\\\" path\\nis correct\"\n    }\n  ],\n  \"metrics\": {\n    \"allocations\": 1.5,\n    \"instructions\": 412345\n  },\n  \"reference\": {\n    \"allocations\": 0,\n    \"instructions\": 288000\n  },\n  \"supersedes\": [],\n  \"version\": 1\n}\n"
+    },
+    {
+      "item": "src/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts#run",
+      "base_fingerprint": "0123456789abcdef",
+      "head_fingerprint": "fedcba9876543210",
+      "metrics": {
+        "instructions": 412345,
+        "allocations": 1.5
+      },
+      "reference": {
+        "instructions": 288000,
+        "allocations": 0
+      },
+      "supersedes": [],
+      "accepted_unix": 1800000000,
+      "text": "the \"new\" path\nis correct",
+      "path": "soothfast.lock.d/gate/src.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@be66da55f667d015.json",
+      "content": "{\n  \"base_fingerprint\": \"0123456789abcdef\",\n  \"head_fingerprint\": \"fedcba9876543210\",\n  \"item\": \"src/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts#run\",\n  \"justifications\": [\n    {\n      \"accepted_unix\": 1800000000,\n      \"text\": \"the \\\"new\\\" path\\nis correct\"\n    }\n  ],\n  \"metrics\": {\n    \"allocations\": 1.5,\n    \"instructions\": 412345\n  },\n  \"reference\": {\n    \"allocations\": 0,\n    \"instructions\": 288000\n  },\n  \"supersedes\": [],\n  \"version\": 1\n}\n"
+    },
+    {
+      "item": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbb",
+      "base_fingerprint": "0123456789abcdef",
+      "head_fingerprint": "fedcba9876543210",
+      "metrics": {
+        "instructions": 412345,
+        "allocations": 1.5
+      },
+      "reference": {
+        "instructions": 288000,
+        "allocations": 0
+      },
+      "supersedes": [],
+      "accepted_unix": 1800000000,
+      "text": "the \"new\" path\nis correct",
+      "path": "soothfast.lock.d/gate/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@1d3af32232f340af.json",
+      "content": "{\n  \"base_fingerprint\": \"0123456789abcdef\",\n  \"head_fingerprint\": \"fedcba9876543210\",\n  \"item\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbb\",\n  \"justifications\": [\n    {\n      \"accepted_unix\": 1800000000,\n      \"text\": \"the \\\"new\\\" path\\nis correct\"\n    }\n  ],\n  \"metrics\": {\n    \"allocations\": 1.5,\n    \"instructions\": 412345\n  },\n  \"reference\": {\n    \"allocations\": 0,\n    \"instructions\": 288000\n  },\n  \"supersedes\": [],\n  \"version\": 1\n}\n"
+    },
+    {
+      "item": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbb",
+      "base_fingerprint": "0123456789abcdef",
+      "head_fingerprint": "fedcba9876543210",
+      "metrics": {
+        "instructions": 412345,
+        "allocations": 1.5
+      },
+      "reference": {
+        "instructions": 288000,
+        "allocations": 0
+      },
+      "supersedes": [],
+      "accepted_unix": 1800000000,
+      "text": "the \"new\" path\nis correct",
+      "path": "soothfast.lock.d/gate/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@faeffcb16d4ddea1.json",
+      "content": "{\n  \"base_fingerprint\": \"0123456789abcdef\",\n  \"head_fingerprint\": \"fedcba9876543210\",\n  \"item\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbb\",\n  \"justifications\": [\n    {\n      \"accepted_unix\": 1800000000,\n      \"text\": \"the \\\"new\\\" path\\nis correct\"\n    }\n  ],\n  \"metrics\": {\n    \"allocations\": 1.5,\n    \"instructions\": 412345\n  },\n  \"reference\": {\n    \"allocations\": 0,\n    \"instructions\": 288000\n  },\n  \"supersedes\": [],\n  \"version\": 1\n}\n"
+    },
+    {
+      "item": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbb",
+      "base_fingerprint": "0123456789abcdef",
+      "head_fingerprint": "fedcba9876543210",
+      "metrics": {
+        "instructions": 412345,
+        "allocations": 1.5
+      },
+      "reference": {
+        "instructions": 288000,
+        "allocations": 0
+      },
+      "supersedes": [],
+      "accepted_unix": 1800000000,
+      "text": "the \"new\" path\nis correct",
+      "path": "soothfast.lock.d/gate/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@9d1bf32f82e0cb8f.json",
+      "content": "{\n  \"base_fingerprint\": \"0123456789abcdef\",\n  \"head_fingerprint\": \"fedcba9876543210\",\n  \"item\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbb\",\n  \"justifications\": [\n    {\n      \"accepted_unix\": 1800000000,\n      \"text\": \"the \\\"new\\\" path\\nis correct\"\n    }\n  ],\n  \"metrics\": {\n    \"allocations\": 1.5,\n    \"instructions\": 412345\n  },\n  \"reference\": {\n    \"allocations\": 0,\n    \"instructions\": 288000\n  },\n  \"supersedes\": [],\n  \"version\": 1\n}\n"
+    },
+    {
+      "item": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "base_fingerprint": "0123456789abcdef",
+      "head_fingerprint": "fedcba9876543210",
+      "metrics": {
+        "instructions": 412345,
+        "allocations": 1.5
+      },
+      "reference": {
+        "instructions": 288000,
+        "allocations": 0
+      },
+      "supersedes": [],
+      "accepted_unix": 1800000000,
+      "text": "the \"new\" path\nis correct",
+      "path": "soothfast.lock.d/gate/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@82d2ffbf5d646c35.json",
+      "content": "{\n  \"base_fingerprint\": \"0123456789abcdef\",\n  \"head_fingerprint\": \"fedcba9876543210\",\n  \"item\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n  \"justifications\": [\n    {\n      \"accepted_unix\": 1800000000,\n      \"text\": \"the \\\"new\\\" path\\nis correct\"\n    }\n  ],\n  \"metrics\": {\n    \"allocations\": 1.5,\n    \"instructions\": 412345\n  },\n  \"reference\": {\n    \"allocations\": 0,\n    \"instructions\": 288000\n  },\n  \"supersedes\": [],\n  \"version\": 1\n}\n"
+    }
+  ],
+  "docs": [
+    {
+      "item": "pkg::item",
+      "fingerprint": "00ff00ff00ff00ff",
+      "path": "soothfast.lock.d/docs/pkg.item@03b7926a",
+      "content": "2 00ff00ff00ff00ff\n"
+    },
+    {
+      "item": "demo::Wrapper<T, U>::get",
+      "fingerprint": "00ff00ff00ff00ff",
+      "path": "soothfast.lock.d/docs/demo.Wrapper%3CT%2C%20U%3E.get@bd08fa56",
+      "content": "2 00ff00ff00ff00ff\n"
+    },
+    {
+      "item": "démo::naïve",
+      "fingerprint": "00ff00ff00ff00ff",
+      "path": "soothfast.lock.d/docs/d%C3%A9mo.na%C3%AFve@fda006cd",
+      "content": "2 00ff00ff00ff00ff\n"
+    },
+    {
+      "item": "src/app.ts#Foo.bar",
+      "fingerprint": "00ff00ff00ff00ff",
+      "path": "soothfast.lock.d/docs/src%2Fapp%2Ets%23Foo%2Ebar@f34ba8c8",
+      "content": "2 00ff00ff00ff00ff\n"
+    },
+    {
+      "item": "a:::b",
+      "fingerprint": "00ff00ff00ff00ff",
+      "path": "soothfast.lock.d/docs/a.%3Ab@7f4ab3dc",
+      "content": "2 00ff00ff00ff00ff\n"
+    },
+    {
+      "item": "50%::@x",
+      "fingerprint": "00ff00ff00ff00ff",
+      "path": "soothfast.lock.d/docs/50%25.%40x@a146316f",
+      "content": "2 00ff00ff00ff00ff\n"
+    },
+    {
+      "item": "src/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts#run",
+      "fingerprint": "00ff00ff00ff00ff",
+      "path": "soothfast.lock.d/docs/src%2Faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@da2603da32a302bf",
+      "content": "2 00ff00ff00ff00ff src/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ts#run\n"
+    },
+    {
+      "item": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbb",
+      "fingerprint": "00ff00ff00ff00ff",
+      "path": "soothfast.lock.d/docs/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@554d02b14f0a55ba",
+      "content": "2 00ff00ff00ff00ff aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbb\n"
+    },
+    {
+      "item": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbb",
+      "fingerprint": "00ff00ff00ff00ff",
+      "path": "soothfast.lock.d/docs/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@867f435d75f56bf5",
+      "content": "2 00ff00ff00ff00ff aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbb\n"
+    },
+    {
+      "item": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbb",
+      "fingerprint": "00ff00ff00ff00ff",
+      "path": "soothfast.lock.d/docs/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa%2F@0c3f36bfd85d68e7",
+      "content": "2 00ff00ff00ff00ff aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbb\n"
+    },
+    {
+      "item": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "fingerprint": "00ff00ff00ff00ff",
+      "path": "soothfast.lock.d/docs/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@a02e5b9b",
+      "content": "2 00ff00ff00ff00ff\n"
+    }
+  ]
+}

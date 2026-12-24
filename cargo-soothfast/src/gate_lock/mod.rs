@@ -12,6 +12,8 @@ mod migrate;
 mod records;
 mod removals;
 mod resolve;
+#[cfg(test)]
+mod worker_tests;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -21,7 +23,7 @@ use serde_json::{Value, json};
 pub use self::absorb::absorb;
 pub use self::file::{LOCKFILE, write};
 pub use self::migrate::migrate;
-pub use self::records::{DIR, Record, add};
+pub use self::records::{DIR, Record, add, is_record_name};
 pub use self::removals::removals;
 pub use self::resolve::{Ask, Ceiling};
 
