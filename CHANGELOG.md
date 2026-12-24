@@ -10,6 +10,9 @@
 <!-- What a consumer has to do. "Nothing" is a useful answer. -->
 <!-- /soothfast:notes -->
 
+### 🐛 Fixes
+
+- invoke: Read cargo tree output uncoloured (#670)
 
 
 ## 0.16.0 - 2026-12-20
