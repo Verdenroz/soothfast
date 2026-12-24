@@ -91,8 +91,7 @@ fn accept_parsed(a: AcceptArgs, walltime_advisory: bool) -> i32 {
         shard: g.common.shard,
         pkg: g.common.pkg.clone(),
         buildcost_mode: g.common.backend.as_deref() == Some("buildcost"),
-        accepted: accepts.entries,
-        records: accepts.records,
+        accepts,
         ratchet: false,
         headroom_pct: a.headroom,
         walltime_advisory,
@@ -154,7 +153,7 @@ fn accept_parsed(a: AcceptArgs, walltime_advisory: bool) -> i32 {
     };
     // Written before the exit code, so a partial `--only` match (exit 3
     // below) still leaves the records usable for the next CI step.
-    if let Err(e) = accepted.write(&root, &ctx.records, &by_id) {
+    if let Err(e) = accepted.write(&root, &ctx.accepts.records, &by_id) {
         return err(&format!("failed to write an accept: {e}"));
     }
     println!(

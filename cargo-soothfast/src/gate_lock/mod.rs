@@ -8,6 +8,7 @@
 
 mod absorb;
 mod file;
+mod migrate;
 mod records;
 mod removals;
 mod resolve;
@@ -18,10 +19,11 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 pub use self::absorb::absorb;
-pub use self::file::{LOCKFILE, at, only_removes, prune_absorbed, read, write};
+pub use self::file::{LOCKFILE, write};
+pub use self::migrate::migrate;
 pub use self::records::{DIR, Record, add};
 pub use self::removals::removals;
-pub use self::resolve::{Ask, Ceiling, ceiling, holds};
+pub use self::resolve::{Ask, Ceiling};
 
 /// One reviewed reason an entry's metrics were accepted or re-accepted.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -44,7 +46,7 @@ pub struct Entry {
 pub type Entries = BTreeMap<String, Entry>;
 
 /// Everything accepted in a workspace.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Accepts {
     pub entries: Entries,
     pub records: Vec<Record>,
@@ -53,7 +55,7 @@ pub struct Accepts {
 /// Read both forms of accept under `root`; an error names the file.
 pub fn load(root: &Path) -> Result<Accepts, String> {
     Ok(Accepts {
-        entries: read(root).map_err(|e| format!("{LOCKFILE}: {e}"))?,
+        entries: file::read(root).map_err(|e| format!("{LOCKFILE}: {e}"))?,
         records: records::read(root)?,
     })
 }
@@ -73,6 +75,15 @@ pub fn load_or_warn(root: &Path) -> Accepts {
         println!("WARN: {e}; nothing is treated as accepted");
         Accepts::default()
     })
+}
+
+fn git(root: &Path, args: &[&str]) -> Result<String, String> {
+    crate::invoke::git_in(root, args).map_err(|e| e.to_string())
+}
+
+/// `path`, from `root`, as `rev` holds it.
+fn show(root: &Path, rev: &str, path: &str) -> Result<String, String> {
+    git(root, &["show", &format!("{rev}:./{path}")])
 }
 
 fn numbers(v: &Value) -> BTreeMap<String, f64> {

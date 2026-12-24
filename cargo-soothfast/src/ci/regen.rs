@@ -95,7 +95,7 @@ trait Host {
     /// The accept files the work tree only removed from, as a baseline save
     /// absorbing accepts leaves them; `None` when it does more than remove.
     fn removed_accepts(&self) -> Option<Vec<String>>;
-    /// Whether `path` matches a file outside the accept records.
+    /// Whether `path` matches a file that is not an accept file.
     fn stageable(&self, path: &str) -> bool;
     fn warn(&self, message: &str);
 }
@@ -314,27 +314,24 @@ fn regenerate(inputs: &Inputs, host: &impl Host) -> Option<String> {
     }
     match host.removed_accepts() {
         Some(removed) => paths.extend(removed.iter().map(|path| pathspec(path))),
-        None => leave_out_records(&mut paths, host),
+        None => leave_out_accepts(&mut paths, host),
     }
     let changed = !paths.is_empty() && host.changed(&paths);
     Some(format!("paths={}\nchanged={changed}\n", paths.join(" ")))
 }
 
-/// Excludes the accept records from `paths`, whose globs match them too.
-fn leave_out_records(paths: &mut Vec<String>, host: &impl Host) {
-    host.warn(&format!(
-        "an accept was added or changed, so nothing under {} lands",
-        gate_lock::DIR
-    ));
+/// Excludes the accept files from `paths`, whose pathspecs may match them too.
+fn leave_out_accepts(paths: &mut Vec<String>, host: &impl Host) {
+    host.warn("the accepts changed by more than a removal, so none of them lands");
     // git add rejects a pathspec whose every match is excluded.
     paths.retain(|path| host.stageable(path));
     if !paths.is_empty() {
-        paths.push(exclude_records());
+        paths.extend(exclude_accepts());
     }
 }
 
-fn exclude_records() -> String {
-    format!(":(exclude){}", gate_lock::DIR)
+fn exclude_accepts() -> [String; 2] {
+    [gate_lock::DIR, gate_lock::LOCKFILE].map(|path| format!(":(exclude){path}"))
 }
 
 fn removed_accepts(root: &Path) -> Option<Vec<String>> {
@@ -342,7 +339,7 @@ fn removed_accepts(root: &Path) -> Option<Vec<String>> {
 }
 
 fn stageable(root: &Path, path: &str) -> bool {
-    let exclude = exclude_records();
+    let [records, lock] = exclude_accepts();
     let listed = [
         "ls-files",
         "--cached",
@@ -350,7 +347,8 @@ fn stageable(root: &Path, path: &str) -> bool {
         "--exclude-standard",
         "--",
         path,
-        &exclude,
+        &records,
+        &lock,
     ];
     invoke::git_in(root, &listed).is_ok_and(|files| !files.is_empty())
 }

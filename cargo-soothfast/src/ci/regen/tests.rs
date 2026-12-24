@@ -425,12 +425,14 @@ impl Host for InRepo<'_> {
 }
 
 #[test]
-fn an_added_record_stays_unstaged_and_a_spec_file_is_staged() {
+fn changed_accepts_stay_unstaged_and_a_spec_file_is_staged() {
     let repo = TempRepo::new("regen-added-record");
     repo.write("openapi.yaml", "one\n");
-    repo.git(&["add", "-A"]);
-    repo.commit();
+    repo.write(gate_lock::LOCKFILE, "{}\n");
+    repo.commit_all();
     repo.write("openapi.yaml", "two\n");
+    let entry = gate_lock::Entry::default();
+    gate_lock::write(&repo.root, &[("pkg::b".to_string(), entry)].into()).unwrap();
     let record = gate_lock::Record {
         item: "pkg::a".into(),
         ..gate_lock::Record::default()
@@ -442,6 +444,10 @@ fn an_added_record_stays_unstaged_and_a_spec_file_is_staged() {
     };
     let inputs = Inputs {
         specs: strings(&["api"]),
+        hook: Some(Hook {
+            run: "make gen".into(),
+            paths: strings(&["."]),
+        }),
         ..inputs()
     };
     let report = regenerate(&inputs, &host).unwrap();
@@ -456,5 +462,6 @@ fn an_added_record_stays_unstaged_and_a_spec_file_is_staged() {
     repo.git(&add);
     let status = repo.git(&["status", "--porcelain", "--untracked-files=all"]);
     let record = format!("?? {}/{}", gate_lock::DIR, record.name);
-    assert_eq!(status, format!("M  openapi.yaml\n{record}"));
+    let lock = format!(" M {}", gate_lock::LOCKFILE);
+    assert_eq!(status, format!("M  openapi.yaml\n{lock}\n{record}"));
 }

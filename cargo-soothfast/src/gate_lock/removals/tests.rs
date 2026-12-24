@@ -19,25 +19,20 @@ fn path(record: &Record) -> String {
     format!("{DIR}/{}", record.name)
 }
 
-fn commit_all(repo: &TempRepo) {
-    repo.git(&["add", "-A"]);
-    repo.commit();
-}
-
 /// A commit holding a record that supersedes another, and an unrelated one.
 fn seeded(name: &str) -> (TempRepo, Record, Record, Record) {
     let repo = TempRepo::new(name);
     let old = record(&repo, "pkg::a", &[]);
     let new = record(&repo, "pkg::a", &[&old]);
     let other = record(&repo, "pkg::b", &[]);
-    commit_all(&repo);
+    repo.commit_all();
     (repo, old, new, other)
 }
 
 /// The verdict on the work tree, and on it once committed.
 fn verdicts(repo: &TempRepo) -> (Option<Vec<String>>, Option<Vec<String>>) {
     let uncommitted = removals(&repo.root, "HEAD", None).unwrap();
-    commit_all(repo);
+    repo.commit_all();
     let landed = removals(&repo.root, "HEAD^", Some("HEAD")).unwrap();
     (uncommitted, landed)
 }
@@ -101,7 +96,7 @@ fn a_shrunken_lock_file_is_named_and_a_deleted_one_too() {
     };
     let two = [("a".to_string(), entry()), ("b".to_string(), entry())];
     write(&repo.root, &two.into()).unwrap();
-    commit_all(&repo);
+    repo.commit_all();
     write(&repo.root, &[("a".to_string(), entry())].into()).unwrap();
     assert_eq!(verdicts(&repo), both(Some(vec![LOCKFILE.to_string()])));
     std::fs::remove_file(repo.root.join(LOCKFILE)).unwrap();
@@ -114,20 +109,11 @@ fn a_bot_removal_merges_with_an_accept_on_another_branch() {
     repo.git(&["checkout", "-q", "-b", "bot"]);
     repo.git(&["branch", "human"]);
     delete(&repo, &other);
-    commit_all(&repo);
+    repo.commit_all();
     repo.git(&["checkout", "-q", "human"]);
     let added = record(&repo, "pkg::c", &[]);
-    commit_all(&repo);
-    repo.git(&[
-        "-c",
-        "user.name=t",
-        "-c",
-        "user.email=t@t",
-        "merge",
-        "-q",
-        "--no-edit",
-        "bot",
-    ]);
+    repo.commit_all();
+    repo.merge("bot");
     assert!(repo.root.join(path(&added)).exists());
     assert!(!repo.root.join(path(&other)).exists());
 }
@@ -147,7 +133,7 @@ fn a_removal_that_hands_a_metric_back_to_the_lock_file_is_refused() {
     };
     let first = add(&repo.root, holding(100.0)).unwrap();
     let second = add(&repo.root, holding(200.0)).unwrap();
-    commit_all(&repo);
+    repo.commit_all();
     delete(&repo, &first);
     assert_eq!(verdicts(&repo), both(Some(vec![path(&first)])));
     delete(&repo, &second);

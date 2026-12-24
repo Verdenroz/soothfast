@@ -84,7 +84,7 @@ fn tolerance_below_the_delta_still_fails() {
     assert_eq!(gate_failures(&reference, &head).0, 1);
 }
 
-fn accepted_entries(base_fingerprint: &str, metric: &str, value: f64) -> gate_lock::Entries {
+fn accepted_entries(base_fingerprint: &str, metric: &str, value: f64) -> gate_lock::Accepts {
     let mut entries = gate_lock::Entries::new();
     entries.insert(
         "pkg::bt_base_to_htf_index".into(),
@@ -98,7 +98,10 @@ fn accepted_entries(base_fingerprint: &str, metric: &str, value: f64) -> gate_lo
             }],
         },
     );
-    entries
+    gate_lock::Accepts {
+        entries,
+        ..Default::default()
+    }
 }
 
 #[test]
@@ -106,7 +109,7 @@ fn an_accepted_entry_suppresses_a_matching_fail() {
     let reference = drift_reference(Some(stamp("aaaa").to_json()));
     let head = drift_head(Some(stamp("aaaa")), None);
     let ctx = CompareCtx {
-        accepted: accepted_entries("fp-unchanged", "instructions", 337491.0),
+        accepts: accepted_entries("fp-unchanged", "instructions", 337491.0),
         ..ctx()
     };
     let (failures, failing) = gate_failures_with(&reference, &head, ctx);
@@ -119,7 +122,7 @@ fn a_stale_accepted_entry_still_fails() {
     let reference = drift_reference(Some(stamp("aaaa").to_json()));
     let head = drift_head(Some(stamp("aaaa")), None);
     let ctx = CompareCtx {
-        accepted: accepted_entries("fp-old-base", "instructions", 337491.0),
+        accepts: accepted_entries("fp-old-base", "instructions", 337491.0),
         ..ctx()
     };
     assert_eq!(gate_failures_with(&reference, &head, ctx).0, 1);
@@ -132,7 +135,7 @@ fn a_value_well_below_the_accepted_ceiling_still_passes() {
     let reference = drift_reference(Some(stamp("aaaa").to_json()));
     let head = drift_head(Some(stamp("aaaa")), None);
     let ctx = CompareCtx {
-        accepted: accepted_entries("fp-unchanged", "instructions", 500000.0),
+        accepts: accepted_entries("fp-unchanged", "instructions", 500000.0),
         ..ctx()
     };
     assert_eq!(gate_failures_with(&reference, &head, ctx).0, 0);
@@ -147,7 +150,7 @@ fn exceeding_the_accepted_ceiling_still_fails() {
         .unwrap()
         .instructions = Some(1_000_000);
     let ctx = CompareCtx {
-        accepted: accepted_entries("fp-unchanged", "instructions", 337491.0),
+        accepts: accepted_entries("fp-unchanged", "instructions", 337491.0),
         ..ctx()
     };
     assert_eq!(gate_failures_with(&reference, &head, ctx).0, 1);
@@ -250,7 +253,7 @@ fn accepted_counters_soften_walltime_proportionally() {
         ..ItemMetrics::default()
     });
     let ctx = CompareCtx {
-        accepted: accepted_entries("fp-unchanged", "instructions", 117000.0),
+        accepts: accepted_entries("fp-unchanged", "instructions", 117000.0),
         ..ctx()
     };
     let (failures, failing) = gate_failures_with(&reference, &head, ctx);
@@ -269,7 +272,7 @@ fn walltime_still_fails_past_the_accepted_ceiling() {
         ..ItemMetrics::default()
     });
     let ctx = CompareCtx {
-        accepted: accepted_entries("fp-unchanged", "instructions", 117000.0),
+        accepts: accepted_entries("fp-unchanged", "instructions", 117000.0),
         ..ctx()
     };
     assert_eq!(gate_failures_with(&reference, &head, ctx).0, 1);
@@ -301,7 +304,7 @@ fn out_failed_is_empty_when_accepted() {
     let reference = drift_reference(Some(stamp("aaaa").to_json()));
     let head = drift_head(Some(stamp("aaaa")), None);
     let ctx = CompareCtx {
-        accepted: accepted_entries("fp-unchanged", "instructions", 337491.0),
+        accepts: accepted_entries("fp-unchanged", "instructions", 337491.0),
         ..ctx()
     };
     let mut failing = Vec::new();

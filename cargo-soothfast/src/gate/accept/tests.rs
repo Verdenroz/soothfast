@@ -40,10 +40,8 @@ fn reference(items: &[(&str, u64)]) -> Value {
 
 /// The failures of `head` against every `base` item costing 1000.
 fn failures(repo: &TempRepo, base: &[(&str, u64)], head: &[(&str, u64)]) -> u32 {
-    let accepts = gate_lock::load(&repo.root).unwrap();
     let ctx = CompareCtx {
-        accepted: accepts.entries,
-        records: accepts.records,
+        accepts: gate_lock::load(&repo.root).unwrap(),
         ..ctx()
     };
     let (mut ids, mut failed, mut near) = (Vec::new(), Vec::new(), Vec::new());
@@ -76,30 +74,12 @@ fn accept(repo: &TempRepo, id: &str, ir: u64) {
     reviewed.write(&repo.root, &records, &by_id).unwrap();
 }
 
-fn commit_all(repo: &TempRepo) {
-    repo.git(&["add", "-A"]);
-    repo.commit();
-}
-
-fn merge(repo: &TempRepo, branch: &str) {
-    repo.git(&[
-        "-c",
-        "user.name=t",
-        "-c",
-        "user.email=t@t",
-        "merge",
-        "-q",
-        "--no-edit",
-        branch,
-    ]);
-}
-
 /// A repository on branch `one`, with `two` at the same commit.
 fn forked(name: &str, seed: impl FnOnce(&TempRepo)) -> TempRepo {
     let repo = TempRepo::new(name);
     repo.write("README.md", "one\n");
     seed(&repo);
-    commit_all(&repo);
+    repo.commit_all();
     repo.git(&["checkout", "-q", "-b", "one"]);
     repo.git(&["branch", "two"]);
     repo
@@ -108,12 +88,12 @@ fn forked(name: &str, seed: impl FnOnce(&TempRepo)) -> TempRepo {
 /// Commit `one` and `two` on their branches, then merge `two` into `one`.
 fn on_both(repo: &TempRepo, one: impl FnOnce(&TempRepo), two: impl FnOnce(&TempRepo)) {
     one(repo);
-    commit_all(repo);
+    repo.commit_all();
     repo.git(&["checkout", "-q", "two"]);
     two(repo);
-    commit_all(repo);
+    repo.commit_all();
     repo.git(&["checkout", "-q", "one"]);
-    merge(repo, "two");
+    repo.merge("two");
 }
 
 fn records(repo: &TempRepo) -> Vec<gate_lock::Record> {

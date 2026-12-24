@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::{DIR, Entries, LOCKFILE, Record, at, only_removes, read, records};
-use crate::invoke::git_in;
+use super::file::{at, only_removes, read};
+use super::{DIR, Entries, LOCKFILE, Record, git, records, show};
 
 /// File contents under [`DIR`] by path, as blob ids.
 type Files = BTreeMap<String, String>;
@@ -38,63 +38,61 @@ pub fn removals(
     if new.iter().any(|(path, id)| old.get(path) != Some(id)) {
         return Ok(None);
     }
-    for path in old.keys().filter(|path| !new.contains_key(*path)) {
-        if revives(root, base, path, &new, &now)? {
-            return Ok(None);
-        }
-        paths.push(path.clone());
+    let gone: Vec<&String> = old.keys().filter(|path| !new.contains_key(*path)).collect();
+    if revives(root, base, &gone, &new, &now)? {
+        return Ok(None);
     }
+    paths.extend(gone.into_iter().cloned());
     Ok(Some(paths))
 }
 
-/// Whether removing the record at `path` leaves one it superseded behind, or
-/// hands a metric no other record holds back to [`LOCKFILE`].
+/// Whether removing the records at `gone` leaves one they superseded behind, or
+/// hands a metric no remaining record holds back to [`LOCKFILE`].
 fn revives(
     root: &Path,
     base: &str,
-    path: &str,
+    gone: &[&String],
     left: &Files,
     entries: &Entries,
 ) -> Result<bool, String> {
-    let Some(removed) = record_at(root, base, path)? else {
-        return Ok(false);
-    };
+    let removed = records_at(root, base, gone.iter().copied())?;
     let superseded = |older: &String| left.contains_key(&format!("{DIR}/{older}"));
-    if removed.supersedes.iter().any(superseded) {
+    if removed.iter().any(|r| r.supersedes.iter().any(superseded)) {
         return Ok(true);
     }
-    let Some(entry) = entries.get(&removed.item) else {
-        return Ok(false);
-    };
-    let mut exposed: Vec<&String> = removed
-        .metrics
-        .keys()
-        .filter(|metric| entry.metrics.contains_key(*metric))
+    let mut exposed: Vec<(&str, &str)> = removed
+        .iter()
+        .filter_map(|r| Some((r, entries.get(&r.item)?)))
+        .flat_map(|(r, entry)| {
+            r.metrics
+                .keys()
+                .filter(|metric| entry.metrics.contains_key(*metric))
+                .map(|metric| (r.item.as_str(), metric.as_str()))
+        })
         .collect();
     if exposed.is_empty() {
         return Ok(false);
     }
-    for path in left.keys() {
-        if let Some(other) = record_at(root, base, path)?
-            && other.item == removed.item
-        {
-            exposed.retain(|metric| !other.metrics.contains_key(*metric));
-        }
+    for other in records_at(root, base, left.keys())? {
+        exposed
+            .retain(|(item, metric)| other.item != *item || !other.metrics.contains_key(*metric));
     }
     Ok(!exposed.is_empty())
 }
 
-/// The record at `path` as `rev` holds it; `None` for any other file.
-fn record_at(root: &Path, rev: &str, path: &str) -> Result<Option<Record>, String> {
-    let Some(name) = path
-        .strip_prefix(DIR)
-        .and_then(|rest| rest.strip_prefix('/'))
-        .filter(|name| records::is_record_name(name))
-    else {
-        return Ok(None);
-    };
-    let text = git(root, &["show", &format!("{rev}:./{path}")])?;
-    Record::parse(name, &text).map(Some)
+/// The records among `paths` as `rev` holds them.
+fn records_at<'a>(
+    root: &Path,
+    rev: &str,
+    paths: impl Iterator<Item = &'a String>,
+) -> Result<Vec<Record>, String> {
+    let named = paths.filter_map(|path| {
+        let name = path.strip_prefix(DIR)?.strip_prefix('/')?;
+        records::is_record_name(name).then_some((path, name))
+    });
+    named
+        .map(|(path, name)| Record::parse(name, &show(root, rev, path)?))
+        .collect()
 }
 
 fn committed(root: &Path, rev: &str) -> Result<Files, String> {
@@ -136,10 +134,6 @@ fn work_tree(root: &Path) -> Result<Files, String> {
         .zip(ids.lines())
         .map(|(path, id)| (path.to_string(), id.to_string()))
         .collect())
-}
-
-fn git(root: &Path, args: &[&str]) -> Result<String, String> {
-    git_in(root, args).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

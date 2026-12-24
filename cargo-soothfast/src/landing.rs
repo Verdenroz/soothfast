@@ -385,16 +385,23 @@ mod tests {
         repo.git(&["add", "soothfast.toml"]);
         repo.commit();
         repo.git(&["checkout", "-q", "bot/soothfast-update"]);
+        repo.merge("base");
+        assert!(detect(&repo.root, Some("base"), &bot_pr()));
+    }
+
+    /// Commit everything as the bot.
+    fn bot_commit(repo: &TempRepo) {
+        repo.git(&["add", "-A"]);
         repo.git(&[
             "-c",
-            "user.name=t",
+            "user.name=soothfast-bot[bot]",
             "-c",
-            "user.email=t@t",
-            "merge",
+            "user.email=bot@example.com",
+            "commit",
             "-q",
-            "base",
+            "-m",
+            "land",
         ]);
-        assert!(detect(&repo.root, Some("base"), &bot_pr()));
     }
 
     /// A repository that drafts no changelog of its own, whose last commit
@@ -413,17 +420,7 @@ mod tests {
         for file in files {
             repo.write(file, "two\n");
         }
-        repo.git(&["add", "-A"]);
-        repo.git(&[
-            "-c",
-            "user.name=soothfast-bot[bot]",
-            "-c",
-            "user.email=bot@example.com",
-            "commit",
-            "-q",
-            "-m",
-            "land",
-        ]);
+        bot_commit(&repo);
         repo
     }
 
@@ -477,17 +474,7 @@ mod tests {
         repo.commit();
         repo.write("CHANGELOG.md", "two\n");
         gate_lock::write(&repo.root, &lock(after)).unwrap();
-        repo.git(&["add", "-A"]);
-        repo.git(&[
-            "-c",
-            "user.name=soothfast-bot[bot]",
-            "-c",
-            "user.email=bot@example.com",
-            "commit",
-            "-q",
-            "-m",
-            "land",
-        ]);
+        bot_commit(&repo);
         repo
     }
 
@@ -516,17 +503,7 @@ mod tests {
         repo.commit();
         repo.write("CHANGELOG.md", "two\n");
         change(&repo, &repo.root.join(gate_lock::DIR).join(record.name));
-        repo.git(&["add", "-A"]);
-        repo.git(&[
-            "-c",
-            "user.name=soothfast-bot[bot]",
-            "-c",
-            "user.email=bot@example.com",
-            "commit",
-            "-q",
-            "-m",
-            "land",
-        ]);
+        bot_commit(&repo);
         repo
     }
 

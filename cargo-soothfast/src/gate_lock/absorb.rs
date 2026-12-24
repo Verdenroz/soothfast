@@ -3,7 +3,8 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::{DIR, Entries, LOCKFILE, Record, prune_absorbed, read, records, write};
+use super::file::{prune_absorbed, read};
+use super::{DIR, Entries, LOCKFILE, Record, records, write};
 use crate::invoke::Run;
 
 /// Drop what `run`, just saved as a baseline, has absorbed, one line each.

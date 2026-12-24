@@ -4,7 +4,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::{Entries, Entry, justifications, justifications_json, numbers};
+use super::{Entries, Entry, git, justifications, justifications_json, numbers, show};
 use crate::invoke::Run;
 
 /// Lockfile name, resolved relative to the workspace root.
@@ -23,13 +23,11 @@ pub fn read(root: &Path) -> Result<Entries, String> {
 /// The entries committed at `rev` beside `root`; none when `rev` has no
 /// lockfile.
 pub fn at(root: &Path, rev: &str) -> Result<Entries, String> {
-    let spec = format!("{rev}:./{LOCKFILE}");
-    let listed = crate::invoke::git_in(root, &["ls-tree", "--name-only", rev, "--", LOCKFILE])
-        .map_err(|e| e.to_string())?;
-    if listed.trim().is_empty() {
+    let listed = git(root, &["ls-tree", "--name-only", rev, "--", LOCKFILE])?;
+    if listed.is_empty() {
         return Ok(Entries::new());
     }
-    parse(&crate::invoke::git_in(root, &["show", &spec]).map_err(|e| e.to_string())?)
+    parse(&show(root, rev, LOCKFILE)?)
 }
 
 /// Whether `head` only drops entries of `base`, keeping every other one

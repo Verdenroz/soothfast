@@ -38,8 +38,7 @@ pub(super) struct CompareCtx {
     /// packages are out of scope, not GONE.
     pub(super) pkg: Option<String>,
     pub(super) buildcost_mode: bool,
-    pub(super) accepted: gate_lock::Entries,
-    pub(super) records: Vec<gate_lock::Record>,
+    pub(super) accepts: gate_lock::Accepts,
     /// Comparing with a ratchet, whose numbers are older than the ones an
     /// accept was reviewed against.
     pub(super) ratchet: bool,
@@ -66,12 +65,12 @@ impl CompareCtx {
             reference: (!self.ratchet).then_some(reference),
             limit_pct,
         };
-        gate_lock::ceiling(&self.accepted, &self.records, &ask)
+        self.accepts.ceiling(&ask)
     }
 
     /// Says so when something accepts a failing metric but no longer applies.
     fn note_stale(&self, label: &str, id: &str, metric: &str) {
-        if gate_lock::holds(&self.accepted, &self.records, id, metric) {
+        if self.accepts.holds(id, metric) {
             println!(
                 "NOTE  {label}{id}: accepted entry for {metric} is stale (base changed since accept) — re-run `gate accept`"
             );

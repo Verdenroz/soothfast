@@ -1,5 +1,5 @@
 use super::*;
-use crate::gate_lock::{Entries, Justification};
+use crate::gate_lock::{self, Entries, Justification};
 use crate::test::fixture::TempRepo;
 
 fn entry(metrics: &[(&str, f64)]) -> Entry {
@@ -27,11 +27,6 @@ fn seeded(name: &str) -> TempRepo {
     .into();
     gate_lock::write(&repo.root, &entries).unwrap();
     repo
-}
-
-fn commit_all(repo: &TempRepo) {
-    repo.git(&["add", "-A"]);
-    repo.commit();
 }
 
 fn records(repo: &TempRepo) -> Vec<Record> {
@@ -88,27 +83,18 @@ fn an_unreadable_record_stops_the_migration() {
 #[test]
 fn two_branches_migrating_the_same_file_merge() {
     let repo = seeded("migrate-merge");
-    commit_all(&repo);
+    repo.commit_all();
     repo.git(&["checkout", "-q", "-b", "one"]);
     repo.git(&["branch", "two"]);
     migrate(&repo.root).unwrap();
-    commit_all(&repo);
+    repo.commit_all();
     let one = records(&repo);
     repo.git(&["checkout", "-q", "two"]);
     migrate(&repo.root).unwrap();
     repo.write("README.md", "two\n");
-    commit_all(&repo);
+    repo.commit_all();
     repo.git(&["checkout", "-q", "one"]);
-    repo.git(&[
-        "-c",
-        "user.name=t",
-        "-c",
-        "user.email=t@t",
-        "merge",
-        "-q",
-        "--no-edit",
-        "two",
-    ]);
+    repo.merge("two");
     assert_eq!(records(&repo), one);
     assert!(!repo.root.join(gate_lock::LOCKFILE).exists());
 }

@@ -1,6 +1,6 @@
 //! Which accept, if any, sets the ceiling for one metric of one bench.
 
-use super::{DIR, Entries, LOCKFILE, Record};
+use super::{Accepts, DIR, LOCKFILE, Record};
 
 /// One metric of a bench, as the reference of a comparison has it.
 pub struct Ask<'a> {
@@ -29,35 +29,49 @@ impl Ceiling<'_> {
     }
 }
 
-/// The highest accept that applies. Records win over [`LOCKFILE`] for a
-/// metric they hold, and a record another one supersedes is dead for it.
-pub fn ceiling<'a>(entries: &'a Entries, records: &'a [Record], ask: &Ask) -> Option<Ceiling<'a>> {
-    let holding: Vec<&Record> = records
-        .iter()
-        .filter(|r| r.item == ask.id && r.metrics.contains_key(ask.metric))
-        .collect();
-    if holding.is_empty() {
-        let entry = entries.get(ask.id)?;
-        if entry.base_fingerprint != ask.base_fingerprint {
-            return None;
+impl Accepts {
+    /// The highest accept that applies. Records win over [`LOCKFILE`] for a
+    /// metric they hold, and a record another one supersedes is dead for it.
+    pub fn ceiling(&self, ask: &Ask) -> Option<Ceiling<'_>> {
+        let holding: Vec<&Record> = self
+            .records
+            .iter()
+            .filter(|r| r.item == ask.id && r.metrics.contains_key(ask.metric))
+            .collect();
+        if holding.is_empty() {
+            let entry = self.entries.get(ask.id)?;
+            if entry.base_fingerprint != ask.base_fingerprint {
+                return None;
+            }
+            return Some(Ceiling {
+                value: *entry.metrics.get(ask.metric)?,
+                file: LOCKFILE.into(),
+                justification: entry.justifications.last().map(|j| j.text.as_str()),
+            });
         }
-        return Some(Ceiling {
-            value: *entry.metrics.get(ask.metric)?,
-            file: LOCKFILE.into(),
-            justification: entry.justifications.last().map(|j| j.text.as_str()),
-        });
+        let value = |r: &Record| r.metrics[ask.metric];
+        holding
+            .iter()
+            .filter(|r| !holding.iter().any(|by| by.supersedes.contains(&r.name)))
+            .filter(|r| r.base_fingerprint == ask.base_fingerprint && reviewed(r, ask))
+            .max_by(|a, b| value(a).total_cmp(&value(b)))
+            .map(|r| Ceiling {
+                value: value(r),
+                file: format!("{DIR}/{}", r.name),
+                justification: r.justifications.last().map(|j| j.text.as_str()),
+            })
     }
-    let value = |r: &Record| r.metrics[ask.metric];
-    holding
-        .iter()
-        .filter(|r| !holding.iter().any(|by| by.supersedes.contains(&r.name)))
-        .filter(|r| r.base_fingerprint == ask.base_fingerprint && reviewed(r, ask))
-        .max_by(|a, b| value(a).total_cmp(&value(b)))
-        .map(|r| Ceiling {
-            value: value(r),
-            file: format!("{DIR}/{}", r.name),
-            justification: r.justifications.last().map(|j| j.text.as_str()),
-        })
+
+    /// Whether anything accepted names `id`'s `metric`, applicable or not.
+    pub fn holds(&self, id: &str, metric: &str) -> bool {
+        self.records
+            .iter()
+            .any(|r| r.item == id && r.metrics.contains_key(metric))
+            || self
+                .entries
+                .get(id)
+                .is_some_and(|e| e.metrics.contains_key(metric))
+    }
 }
 
 /// Whether the reference still costs about what the accept was reviewed
@@ -70,16 +84,6 @@ fn reviewed(record: &Record, ask: &Ask) -> bool {
     ask.reference
         .zip(record.reference.get(ask.metric))
         .is_none_or(|(now, then)| now >= then - then * ask.limit_pct / 100.0)
-}
-
-/// Whether anything accepted names `id`'s `metric`, applicable or not.
-pub fn holds(entries: &Entries, records: &[Record], id: &str, metric: &str) -> bool {
-    records
-        .iter()
-        .any(|r| r.item == id && r.metrics.contains_key(metric))
-        || entries
-            .get(id)
-            .is_some_and(|e| e.metrics.contains_key(metric))
 }
 
 #[cfg(test)]

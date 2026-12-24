@@ -72,7 +72,6 @@ pub(super) fn run_imported(g: &GateArgs, root: &std::path::Path) -> i32 {
         Err(e) => return err(&e),
     };
 
-    let accepts = gate_lock::load_or_warn(root);
     let ctx = CompareCtx {
         deps_mode: false,
         allow_gone: g.allow_gone,
@@ -80,8 +79,7 @@ pub(super) fn run_imported(g: &GateArgs, root: &std::path::Path) -> i32 {
         shard: None,
         pkg: None,
         buildcost_mode: false,
-        accepted: accepts.entries,
-        records: accepts.records,
+        accepts: gate_lock::load_or_warn(root),
         ratchet: false,
         headroom_pct: None,
         walltime_advisory,

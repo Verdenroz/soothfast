@@ -1,5 +1,5 @@
 use super::*;
-use crate::gate_lock::{Entry, Justification};
+use crate::gate_lock::{Entries, Entry, Justification};
 
 const ID: &str = "pkg::bench";
 
@@ -38,14 +38,22 @@ fn ask(metric: &'static str) -> Ask<'static> {
     }
 }
 
+fn accepts(entries: &Entries, records: &[Record]) -> Accepts {
+    Accepts {
+        entries: entries.clone(),
+        records: records.to_vec(),
+    }
+}
+
 fn value(entries: &Entries, records: &[Record], ask: &Ask) -> Option<f64> {
-    ceiling(entries, records, ask).map(|c| c.value)
+    accepts(entries, records).ceiling(ask).map(|c| c.value)
 }
 
 #[test]
 fn the_ceiling_is_one_sided_around_the_accepted_value() {
     let entries = entries(200.0);
-    let ceiling = ceiling(&entries, &[], &ask("ir")).unwrap();
+    let accepts = accepts(&entries, &[]);
+    let ceiling = accepts.ceiling(&ask("ir")).unwrap();
     assert!(ceiling.allows(210.0, 5.0));
     assert!(ceiling.allows(1.0, 5.0));
     assert!(!ceiling.allows(211.0, 5.0));
@@ -62,8 +70,8 @@ fn another_base_or_metric_is_not_covered() {
     assert_eq!(value(&entries, &[], &moved), None);
     assert_eq!(value(&entries, &[record("a", 120.0, &[])], &moved), None);
     assert_eq!(value(&entries, &[], &ask("wakes")), None);
-    assert!(holds(&entries, &[], ID, "ir"));
-    assert!(!holds(&entries, &[], ID, "wakes"));
+    assert!(accepts(&entries, &[]).holds(ID, "ir"));
+    assert!(!accepts(&entries, &[]).holds(ID, "wakes"));
 }
 
 #[test]
@@ -77,8 +85,8 @@ fn a_record_wins_over_the_lock_file_for_the_metrics_it_holds() {
 #[test]
 fn a_later_lower_accept_lowers_the_ceiling() {
     let records = [record("a", 200.0, &[]), record("b", 120.0, &["a"])];
-    let empty = Entries::new();
-    let ceiling = ceiling(&empty, &records, &ask("ir")).unwrap();
+    let accepts = accepts(&Entries::new(), &records);
+    let ceiling = accepts.ceiling(&ask("ir")).unwrap();
     assert_eq!(ceiling.value, 120.0);
     assert_eq!(ceiling.file, format!("{DIR}/b"));
     assert_eq!(ceiling.justification, Some("b"));

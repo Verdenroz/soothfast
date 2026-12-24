@@ -4,7 +4,7 @@ use serde_json::json;
 
 use super::compare::CompareCtx;
 use super::test_support::{ctx, gate_failures_with, reference, run_with};
-use crate::gate_lock::{self, Record};
+use crate::gate_lock::{self, Accepts, Record};
 use crate::invoke::{ItemMetrics, Run};
 use crate::test::fixture::TempDir;
 
@@ -18,6 +18,13 @@ fn record(value: f64) -> Record {
         metrics: [("callgrind_ir".to_string(), value)].into(),
         reference: [("callgrind_ir".to_string(), 1000.0)].into(),
         ..Record::default()
+    }
+}
+
+fn holding(records: Vec<Record>) -> Accepts {
+    Accepts {
+        records,
+        ..Accepts::default()
     }
 }
 
@@ -35,7 +42,7 @@ fn head(ir: u64) -> Run {
 
 fn failures(reference_ir: u64, ir: u64, records: Vec<Record>, ratchet: bool) -> u32 {
     let ctx = CompareCtx {
-        records,
+        accepts: holding(records),
         ratchet,
         ..ctx()
     };
@@ -69,17 +76,6 @@ fn an_unmatched_fingerprint_is_not_accepted() {
 }
 
 #[test]
-fn accepts_are_not_added_up() {
-    let second = Record {
-        name: "b".into(),
-        ..record(1400.0)
-    };
-    let both = || vec![record(1500.0), second.clone()];
-    assert_eq!(failures(1000, 1500, both(), false), 0);
-    assert_eq!(failures(1000, 1900, both(), false), 1);
-}
-
-#[test]
 fn a_record_that_does_not_apply_softens_no_walltime() {
     let walltime = |records| {
         let old = reference(json!({
@@ -93,7 +89,10 @@ fn a_record_that_does_not_apply_softens_no_walltime() {
             median_ns: Some(130.0),
             ..ItemMetrics::default()
         });
-        let ctx = CompareCtx { records, ..ctx() };
+        let ctx = CompareCtx {
+            accepts: holding(records),
+            ..ctx()
+        };
         gate_failures_with(&old, &run, ctx).0
     };
     assert_eq!(walltime(vec![record(1300.0)]), 0);
