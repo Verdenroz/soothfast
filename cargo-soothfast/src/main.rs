@@ -269,6 +269,9 @@ commands:
            the threshold, past measurement noise, on the same reviewed
            change; --only names outside the recordable set are skipped, not
            fatal, and the command still exits 3, not 0, if any were)
+  gate     migrate
+           (moves every soothfast-gate.lock entry into a record under
+           soothfast.lock.d/gate/ and deletes the file)
   baseline merge --into NAME [--expect N] [--packages \"A B\"] [--not-gated EVENT]
            [--plan FILE]... FILE...
            (one baseline from exactly these files: the shard baselines of

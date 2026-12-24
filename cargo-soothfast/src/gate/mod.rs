@@ -11,6 +11,7 @@ mod harness;
 mod identical;
 mod imported;
 mod measure;
+mod migrate;
 mod outcome;
 #[cfg(test)]
 mod record_tests;
@@ -30,6 +31,7 @@ use self::harness::{
     harness_note, harness_reasons, harness_verdict, harness_waiver, triage_harness_note,
 };
 use self::imported::run_imported;
+use self::migrate::migrate_cmd;
 use self::outcome::{err, errored, errored_unbuilt, ratchet_in, triage};
 use self::resolve::{Resolved, assertion_failures, nothing_measured, resolve, write_gate_status};
 use crate::config::{self, Group};
@@ -44,6 +46,9 @@ pub(crate) use thresholds::{COUNTER_FLAT_ABS, COUNTER_FLAT_PCT};
 pub fn run(args: &[String]) -> i32 {
     if args.first().map(String::as_str) == Some("accept") {
         return accept_cmd(&args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("migrate") {
+        return migrate_cmd(&args[1..]);
     }
     let packages = packages_in(args);
     if packages.len() > 1 {
