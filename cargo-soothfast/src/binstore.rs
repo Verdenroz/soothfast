@@ -8,14 +8,16 @@
 //! any, so an executable built at the checkout root also serves the merge-base
 //! worktree of that commit.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::runcache;
 use crate::store::{self, Inputs};
 
-/// Bytes kept before the least recently used entries are dropped.
+/// Bytes kept before the least recently used entries are dropped. The entries
+/// a run is using are kept whatever they weigh.
 pub(crate) const MAX_BYTES: u64 = 1 << 29;
 
 /// Variables a bench build depends on beyond the ones every compile does.
@@ -76,8 +78,32 @@ pub fn dir() -> Option<PathBuf> {
 /// The executable stored under `key` in `dir` whose inputs still hold what
 /// they did and which may run from `root`.
 pub fn load(dir: &Path, key: &str, root: &Path) -> Option<PathBuf> {
-    let hit = store::lookup(dir, key, root, "bin")?;
-    serves(&hit, root).then_some(hit)
+    let hit = store::lookup(dir, key, root, "bin").filter(|hit| serves(hit, root))?;
+    hold(&hit);
+    Some(hit)
+}
+
+static IN_USE: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+/// Keep `entry` for the life of this process: its path was handed to a caller
+/// that may run or read it after other entries are stored.
+fn hold(entry: &Path) {
+    IN_USE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(entry.to_path_buf());
+}
+
+fn in_use() -> BTreeSet<PathBuf> {
+    IN_USE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
+/// Drop the least recently used entries beyond [`MAX_BYTES`].
+pub fn trim(dir: &Path) {
+    store::prune(dir, MAX_BYTES, &in_use());
 }
 
 /// Whether the entry's executable may run from `root`: it does not carry the
@@ -178,8 +204,9 @@ pub fn store(
         format!("{born}\n{group}").as_bytes(),
     );
     store::write_atomic(&link(exe), entry.as_os_str().as_encoded_bytes());
-    keep_newest(dir);
-    store::prune(dir, MAX_BYTES);
+    hold(&entry);
+    keep_newest(dir, &in_use());
+    trim(dir);
     Ok(entry)
 }
 
@@ -208,10 +235,10 @@ impl Skip {
 /// Executables kept per group: HEAD's and the merge-base's.
 const KEPT_PER_GROUP: usize = 2;
 
-/// Remove every executable but the newest two of its group, with the files
-/// kept beside it. A cache holds the binaries a branch's lineage runs, not its
+/// Remove every executable but the newest two of its group and those `in_use`,
+/// with the files kept beside it. A cache holds the binaries a branch's lineage runs, not its
 /// history. Age is the time the entry was made, which a merge keeps.
-pub fn keep_newest(dir: &Path) {
+pub fn keep_newest(dir: &Path, in_use: &BTreeSet<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -240,7 +267,8 @@ pub fn keep_newest(dir: &Path) {
     }
     for mut entries in groups.into_values() {
         entries.sort_by_key(|(born, _)| std::cmp::Reverse(*born));
-        for (_, entry) in entries.into_iter().skip(KEPT_PER_GROUP) {
+        let older = entries.into_iter().skip(KEPT_PER_GROUP);
+        for (_, entry) in older.filter(|(_, entry)| !in_use.contains(entry)) {
             for ext in ["digest", "extents", "built"] {
                 let _ = std::fs::remove_file(sidecar(&entry, ext));
             }
@@ -358,7 +386,6 @@ pub fn replace_sidecar(entry: &Path, ext: &str, body: &str) {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
     use std::time::Duration;
 
     use super::*;
@@ -601,10 +628,53 @@ mod tests {
         }
         let mid = put(&repo, &dir, "c", "pkg", b"mid");
         let new = put(&repo, &dir, "d", "pkg", b"new");
+        keep_newest(&dir, &BTreeSet::new());
         assert!(!old.exists());
         assert!(!sidecar(&old, "extents").exists());
         assert!(mid.exists() && new.exists());
         assert!(other.exists());
+    }
+
+    fn grow(entry: &Path, len: u64) {
+        let file = std::fs::File::options().write(true).open(entry).unwrap();
+        file.set_len(len).unwrap();
+    }
+
+    fn put_by_another_process(repo: &Repo, dir: &Path, key: &str) -> PathBuf {
+        let exe = repo.0.join("built");
+        std::fs::write(&exe, key).unwrap();
+        let future = SystemTime::now() + Duration::from_secs(3600);
+        let entry = store::insert(dir, key, &repo.0, &inputs(&[]), future, &exe, "bin").unwrap();
+        write_sidecar(&entry, "built", "free\n");
+        entry
+    }
+
+    #[test]
+    fn executables_this_run_was_handed_outlive_the_budget() {
+        let repo = Repo::new("bin-in-use");
+        let dir = repo.store_dir();
+        let stale = put_by_another_process(&repo, &dir, "stale");
+        put_by_another_process(&repo, &dir, "head");
+        let head = load(&dir, "head", &repo.0).unwrap();
+        let base = put(&repo, &dir, "base", "g", b"base");
+        for entry in [&stale, &head, &base] {
+            grow(entry, MAX_BYTES / 2 + 1);
+        }
+        trim(&dir);
+        assert!(head.exists() && base.exists());
+        assert!(!stale.exists());
+    }
+
+    #[test]
+    fn an_executable_this_run_was_handed_outlives_newer_ones_of_its_group() {
+        let repo = Repo::new("bin-in-use-group");
+        let dir = repo.store_dir();
+        let head = put(&repo, &dir, "a", "pkg", b"head");
+        for key in ["b", "c", "d"] {
+            put(&repo, &dir, key, "pkg", b"newer");
+        }
+        keep_newest(&dir, &BTreeSet::from([head.clone()]));
+        assert!(head.exists());
     }
 
     fn store_at(repo: &Repo, dir: &Path, exe_bytes: &[u8], group: &str) -> String {
@@ -807,7 +877,7 @@ mod tests {
         let second = key_with(&repo, &request());
         let moved = load(&dir, &second, &repo.0).unwrap();
         assert_eq!(read_sidecar(&moved, "digest"), Some("d".to_string()));
-        keep_newest(&dir);
+        keep_newest(&dir, &BTreeSet::new());
         assert!(entry.exists() && moved.exists());
 
         let names: Vec<_> = entry_files(&moved)

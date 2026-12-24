@@ -4,6 +4,7 @@
 //! nightly, which dwarfs every step after it, and none of it is shared with
 //! another job or run. The key and the entries follow `store`.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -77,13 +78,12 @@ fn load_from(dir: &Path, key: &str, root: &Path) -> Option<Value> {
 
 fn store_in(dir: &Path, key: &str, root: &Path, inputs: &Inputs, started: SystemTime, json: &Path) {
     if store::insert(dir, key, root, inputs, started, json, "json").is_some() {
-        store::prune(dir, MAX_BYTES);
+        store::prune(dir, MAX_BYTES, &BTreeSet::new());
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
     use std::time::Duration;
 
     use super::*;
