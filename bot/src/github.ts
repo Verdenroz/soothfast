@@ -54,6 +54,7 @@ export interface PullRequest {
   base: { ref: string; repo: { id: number; full_name: string } };
   stack?: { base: { ref: string } } | null;
   mergeable?: boolean | null;
+  maintainer_can_modify?: boolean;
   state?: string;
   updated_at: string;
 }
