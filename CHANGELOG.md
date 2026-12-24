@@ -10,6 +10,11 @@
 <!-- What a consumer has to do. "Nothing" is a useful answer. -->
 <!-- /soothfast:notes -->
 
+### ✨ Features
+
+- Record each gate accept in its own file (#678)
+- Lock each docs bind in its own file (#677)
+
 ### 🐛 Fixes
 
 - Let labels land forks behind on workflow files (#675)
@@ -19,6 +24,30 @@
 ### 🔧 Internal
 
 - Count instructions when measuring baselines (#676)
+
+---
+
+### 🔍 API surface
+
+```
+# soothfast-docs
+ADDED    soothfast_docs::lockfile::Accepted
+ADDED    soothfast_docs::lockfile::Entry
+ADDED    soothfast_docs::lockfile::FOLDER
+ADDED    soothfast_docs::lockfile::accept
+ADDED    soothfast_docs::lockfile::file_name
+ADDED    soothfast_docs::lockfile::folder::Entry
+ADDED    soothfast_docs::lockfile::folder::FOLDER
+ADDED    soothfast_docs::lockfile::folder::file_name
+ADDED    soothfast_docs::lockfile::format_advice
+ADDED    soothfast_docs::lockfile::migrate
+ADDED    soothfast_docs::lockfile::present
+REMOVED  soothfast_docs::lockfile::comparable
+REMOVED  soothfast_docs::lockfile::merge
+REMOVED  soothfast_docs::lockfile::write
+CHANGED  soothfast_docs::lockfile::Lock (signature)
+CHANGED  soothfast_docs::lockfile::read (body)
+```
 
 
 ## 0.16.0 - 2026-12-20
