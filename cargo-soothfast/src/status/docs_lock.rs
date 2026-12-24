@@ -1,4 +1,4 @@
-use soothfast_docs::lockfile::LOCKFILE;
+use soothfast_docs::lockfile::{FOLDER, LOCKFILE};
 
 use super::{Ctx, Row, State};
 use crate::config::Config;
@@ -6,7 +6,7 @@ use crate::invoke;
 
 const SUBJECT: &str = "docs lock";
 
-/// `soothfast.lock` present once markdown binds prose to code.
+/// `soothfast.lock` or its folder present once markdown binds prose to code.
 pub(super) fn check(ctx: &Ctx) -> Vec<Row> {
     let binds = invoke::git_in(
         &ctx.root,
@@ -18,6 +18,9 @@ pub(super) fn check(ctx: &Ctx) -> Vec<Row> {
     }
     if ctx.root.join(LOCKFILE).is_file() {
         return vec![Row::ok(SUBJECT, format!("{LOCKFILE} present"))];
+    }
+    if ctx.root.join(FOLDER).is_dir() {
+        return vec![Row::ok(SUBJECT, format!("{FOLDER} present"))];
     }
     let fix = match Config::load(&ctx.root)
         .and_then(|c| c.docs())
@@ -65,6 +68,13 @@ mod tests {
     fn a_bound_doc_with_a_lock_is_ok() {
         let ctx = repo("docs-ok", "<!-- soothfast:bind a::b -->\n");
         std::fs::write(ctx.root.join(LOCKFILE), "{}").unwrap();
+        assert_eq!(check(&ctx)[0].state, State::Ok);
+    }
+
+    #[test]
+    fn a_bound_doc_with_only_the_folder_is_ok() {
+        let ctx = repo("docs-folder", "<!-- soothfast:bind a::b -->\n");
+        std::fs::create_dir_all(ctx.root.join(FOLDER)).unwrap();
         assert_eq!(check(&ctx)[0].state, State::Ok);
     }
 

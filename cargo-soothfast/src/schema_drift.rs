@@ -142,7 +142,7 @@ fn a_written_lockfile_conforms_to_its_schema() {
     let dir = std::env::temp_dir().join(format!("soothfast-schema-lock-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let binds = [("pkg::api".to_string(), "00ff".to_string())].into();
-    soothfast_docs::lockfile::write(&dir, &binds).unwrap();
+    soothfast_docs::lockfile::accept(&dir, &binds, &Default::default(), false).unwrap();
     let text = std::fs::read_to_string(dir.join(soothfast_docs::lockfile::LOCKFILE)).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     assert_conforms("lock.schema.json", &serde_json::from_str(&text).unwrap());

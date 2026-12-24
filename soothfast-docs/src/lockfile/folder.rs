@@ -6,6 +6,8 @@ use std::path::Path;
 
 use soothfast_registry::fnv1a;
 
+use super::VERSION;
+
 /// Folder of per-item lock files, relative to the workspace root.
 pub const FOLDER: &str = "soothfast.lock.d/docs";
 
@@ -128,6 +130,24 @@ pub(super) fn read(root: &Path) -> Result<BTreeMap<String, Entry>, String> {
         entries.insert(item, entry);
     }
     Ok(entries)
+}
+
+/// Lock `item` at `fingerprint`, in the current format.
+pub(super) fn write(root: &Path, item: &str, fingerprint: &str) -> Result<(), String> {
+    std::fs::create_dir_all(root.join(FOLDER)).map_err(|e| format!("{FOLDER}: {e}"))?;
+    let at = format!("{FOLDER}/{}", file_name(item));
+    let named = if encode_item(item).len() > LONG {
+        format!(" {item}")
+    } else {
+        String::new()
+    };
+    std::fs::write(root.join(&at), format!("{VERSION} {fingerprint}{named}\n"))
+        .map_err(|e| format!("{at}: {e}"))
+}
+
+pub(super) fn remove(root: &Path, item: &str) -> Result<(), String> {
+    let at = format!("{FOLDER}/{}", file_name(item));
+    std::fs::remove_file(root.join(&at)).map_err(|e| format!("{at}: {e}"))
 }
 
 #[cfg(test)]
