@@ -140,9 +140,10 @@ try { var t = localStorage.getItem("soothfast-theme");
 
 <main class="doc">
 <h1 id="interchange-formats">Interchange formats<a class="anchor" href="#interchange-formats" aria-label="Link to this section">#</a></h1>
-<p>Everything soothfast consumes is plain JSON. A tool in any language can feed
-<code>gate</code>, <code>docs check</code> and the reports by emitting these three formats; none of
-them needs Rust. Each has a JSON Schema (draft 2020-12), and a test in
+<p>Everything soothfast consumes is plain JSON, apart from the one-line files of
+the <a href="#lockfile">lock folder</a>. A tool in any language can feed <code>gate</code>, <code>docs
+check</code> and the reports by emitting these three formats; none of them needs
+Rust. Each has a JSON Schema (draft 2020-12), and a test in
 <code>cargo-soothfast</code> validates real writer output against it, so the schemas
 cannot drift from the code.</p>
 <div class="tablewrap"><table>
@@ -150,7 +151,7 @@ cannot drift from the code.</p>
 <tbody>
 <tr><td>Runner records</td><td><a href="https://github.com/Verdenroz/soothfast/blob/master/schemas/runner-record.schema.json"><code>runner-record.schema.json</code></a></td><td>a bench binary's <code>--json</code> output</td><td><code>measure</code>, <code>gate</code>, <code>spec</code></td></tr>
 <tr><td>Baseline</td><td><a href="https://github.com/Verdenroz/soothfast/blob/master/schemas/baseline.schema.json"><code>baseline.schema.json</code></a></td><td><code>measure --save-baseline</code></td><td><code>gate</code>, <code>docs check</code>, <code>report</code>, <code>trend</code></td></tr>
-<tr><td>Lockfile</td><td><a href="https://github.com/Verdenroz/soothfast/blob/master/schemas/lock.schema.json"><code>lock.schema.json</code></a></td><td><code>docs accept</code></td><td><code>docs check</code></td></tr>
+<tr><td>Lockfile</td><td><a href="https://github.com/Verdenroz/soothfast/blob/master/schemas/lock.schema.json"><code>lock.schema.json</code></a></td><td><code>docs accept</code>, <code>docs migrate</code></td><td><code>docs check</code></td></tr>
 </tbody>
 </table></div>
 <p>The schemas describe what readers accept. Readers ignore unknown keys and
@@ -202,18 +203,27 @@ write one directly instead of providing a bench binary:</p>
 <li>A claim <code>&lt;!-- soothfast:claim item.backend.metric &lt;op&gt; value --&gt;</code> is evaluated against <code>items[item][backend][metric]</code>.</li>
 </ul>
 <h2 id="lockfile">Lockfile<a class="anchor" href="#lockfile" aria-label="Link to this section">#</a></h2>
-<p><code>soothfast.lock</code> at the workspace root pins the fingerprint of every bound
-item:</p>
+<p>The fingerprint of every bound item is pinned under <code>soothfast.lock.d/docs/</code>
+at the workspace root, one file per item. The file
+<code>soothfast.lock.d/docs/app.decode@&lt;hash&gt;</code> holds one line, the fingerprint
+format and the fingerprint:</p>
+<figure class="code"><figcaption class="code-bar"><span class="code-lang">text</span><button class="code-copy" type="button" data-copy>Copy</button></figcaption><pre><code>2 00ff00ff00ff00ff
+</code></pre></figure>
+<p><a href="../living-docs/#the-lock-folder">Living docs</a> describes the file names; a long
+item's name is cut, and its line ends with the item as a third field.
+<code>soothfast.lock</code> beside the folder holds the entries that have no file yet,
+and the schema describes it:</p>
 <figure class="code"><figcaption class="code-bar"><span class="code-lang">json</span><button class="code-copy" type="button" data-copy>Copy</button></figcaption><pre><code>{
-  <span class="tok-ty">&quot;version&quot;</span>: <span class="tok-num">2</span>,
+  <span class="tok-ty">&quot;version&quot;</span>: <span class="tok-num">3</span>,
   <span class="tok-ty">&quot;binds&quot;</span>: { <span class="tok-ty">&quot;app::decode&quot;</span>: <span class="tok-str">&quot;00ff00ff00ff00ff&quot;</span> }
 }
 </code></pre></figure>
 <p><code>docs check</code> reports a bind stale when its current fingerprint differs from
-the locked one, and <code>docs accept</code> rewrites the file. <code>version</code> is the
-fingerprint format: a lock with a lower version reads as needing one
-re-accept, and a higher one is refused. Hand-writing the fingerprints of
-Rust items is not supported; a tool should let <code>docs accept</code> produce them.</p>
+the locked one, and <code>docs accept</code> writes the folder. <code>version</code> 1 and 2 are
+fingerprint formats. <code>version</code> 3 is a lock that uses the folder, with entries
+in format 2. A lower format reads as needing one re-accept, and a higher one
+is refused. Hand-writing the fingerprints of Rust items is not supported; a
+tool should let <code>docs accept</code> produce them.</p>
 
 <div class="doc-foot">
   <span>built with <b>cargo soothfast docs build</b></span>

@@ -215,7 +215,7 @@ stale   cli version  cli 0.5.6, Cargo.lock pins 0.5.5  -&gt; cargo install --loc
 ok      2 checks
 </code></pre></figure>
 <p>The checks cover the CLI against the <code>soothfast</code> version Cargo.lock pins, the
-last <code>gate</code> verdict and its triage, <code>soothfast.lock</code> once markdown carries
+last <code>gate</code> verdict and its triage, the docs lock once markdown carries
 <code>bind</code> markers, the files <code>init</code> writes against what <code>init --check</code> would
 report, and the last <code>test</code> run. The <code>init</code> check reads without the network,
 so a release pin that is not already in the workflow reads as the tag. Its
