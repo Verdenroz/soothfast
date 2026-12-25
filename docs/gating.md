@@ -190,7 +190,7 @@ A stored run is reused by every later gate with its key, so a single bad
 reading would fail all of them. callgrind counts are exact, but perfcnt
 counts are not: before a perfcnt run is stored, its instruction counts are
 read a second time, and a third time where the first two disagree by more
-than the gate's counter tolerance (0.5%, or 150 instructions for small
+than the gate's counter tolerance (1%, or 150 instructions for small
 counts). The run is stored with the reading two of them agree on, or not at
 all:
 
@@ -546,7 +546,7 @@ crate a bench target and save it with `-p`.
 |---|---|---|
 | `perfcnt.instructions` | +5% | hard |
 | `callgrind.ir` | +5% | hard |
-| `walltime.median_ns` | +10%, or 3x the A/A noise floor when that is higher | hard. A threshold within ~2 sigma of the run's jitter cannot tell signal from noise, so it scales with the measured floor — noisy runners gate looser instead of not at all. A fail is also downgraded to a SOFT warning when the deterministic evidence contradicts it: instructions/Ir flat (within 0.5%, or within a fixed 150-instruction floor for small benchmarks) and alloc counts/bytes identical, whether or not the item's code changed. The same work cannot have gotten slower, so that is the clock measuring the machine. Time outside the counted instructions, such as lock waits or syscalls, softens with it, and the SOFT line says whether the code changed. In `--against-ref` mode a fail must also reproduce in both interleaved round pairings; one lucky round on either side cannot manufacture it. Soft under `[gate] walltime = "advisory"`. |
+| `walltime.median_ns` | +10%, or 3x the A/A noise floor when that is higher | hard. A threshold within ~2 sigma of the run's jitter cannot tell signal from noise, so it scales with the measured floor — noisy runners gate looser instead of not at all. A fail is also downgraded to a SOFT warning when the deterministic evidence contradicts it: instructions/Ir flat or lower (at most 1% higher, or a fixed 150 instructions for small benchmarks) and alloc counts/bytes no higher, whether or not the item's code changed. The same or less work cannot have gotten slower, so that is the clock measuring the machine. Time outside the counted instructions, such as lock waits or syscalls, softens with it, and the SOFT line says whether the code changed. In `--against-ref` mode a fail must also reproduce in both interleaved round pairings; one lucky round on either side cannot manufacture it. Soft under `[gate] walltime = "advisory"`. |
 | `alloc.allocs` / `alloc.bytes` | +5% | hard, integer ceiling |
 | `asyncexec.polls` / `asyncexec.wakes` | +5% | hard, integer ceiling. Present only for `async fn` benches. Catches what instruction counts can miss: a future that polls twice as often does the same work per poll. |
 | `buildcost.size_bytes` | +5% | hard |

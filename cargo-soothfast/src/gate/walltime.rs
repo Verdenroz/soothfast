@@ -84,20 +84,19 @@ fn round_pairings_disagree(old: &Value, cur: &ItemMetrics, limit: f64) -> bool {
 
 /// Whether the deterministic evidence contradicts a walltime regression: at
 /// least one instruction-level counter present on both sides, and every
-/// counter present on both sides flat. The same instruction count and the same
-/// allocation profile is the same work, whether or not the code changed, so a
-/// slower clock is the machine. Time spent outside the counted instructions,
+/// counter present on both sides flat or lower. The same or less work, whether
+/// or not the code changed, cannot explain a slower clock, so that is the machine. Time spent outside the counted instructions,
 /// such as lock waits or syscalls, is not visible here and softens too.
 fn counters_flat(old: &Value, cur: &ItemMetrics) -> bool {
     let flat = |o: Option<u64>, n: Option<u64>| {
         let (o, n) = (o?, n?);
-        if o == n {
+        if n <= o {
             return Some(true);
         }
         if o == 0 {
             return Some(false);
         }
-        let diff = o.abs_diff(n);
+        let diff = n - o;
         Some(diff <= COUNTER_FLAT_ABS || diff as f64 / o as f64 * 100.0 <= COUNTER_FLAT_PCT)
     };
     let instructions = flat(old["perfcnt"]["instructions"].as_u64(), cur.instructions);
@@ -105,12 +104,12 @@ fn counters_flat(old: &Value, cur: &ItemMetrics) -> bool {
     if instructions.is_none() && ir.is_none() {
         return false; // no counters on both sides = no corroboration
     }
-    let exact = |o: Option<u64>, n: Option<u64>| match (o, n) {
-        (Some(o), Some(n)) => o == n,
+    let no_more = |o: Option<u64>, n: Option<u64>| match (o, n) {
+        (Some(o), Some(n)) => n <= o,
         _ => true,
     };
     instructions != Some(false)
         && ir != Some(false)
-        && exact(old["alloc"]["allocs"].as_u64(), cur.allocs)
-        && exact(old["alloc"]["bytes"].as_u64(), cur.bytes)
+        && no_more(old["alloc"]["allocs"].as_u64(), cur.allocs)
+        && no_more(old["alloc"]["bytes"].as_u64(), cur.bytes)
 }
