@@ -1,13 +1,27 @@
 # Changelog
 
-## Unreleased (draft vs v0.17.0)
+## 0.17.1 - 2026-12-25
 
 <!-- soothfast:notes -->
-<!-- ### Overview -->
-<!-- What this release means for someone using it. One paragraph. -->
+### Overview
+A release for teams whose gate fails on walltime although the benched work did
+not grow. A walltime fail is now a SOFT warning when the counters show the same
+or less work: instructions and Ir each went down or rose by at most 1% (or by at
+most 150 on small benches), and allocation counts and bytes did not go up. At
+least one of instructions and Ir has to be measured on both sides. In 0.17.0
+they had to sit within 0.5% (or 150) either way and allocations had to match
+exactly, so a bench that got cheaper, or an async bench whose Ir drifts about
+0.7% on identical code, could still fail on a slow clock.
 
-<!-- ### Upgrade notes -->
-<!-- What a consumer has to do. "Nothing" is a useful answer. -->
+### Upgrade notes
+- Nothing beyond raising the version. No accept, lock file or config key
+  changes. Coming from 0.16.0 or older, follow the 0.17.0 upgrade notes too.
+- A real slowdown that adds at most 1% instructions and no allocations now only
+  warns on walltime. The thresholds themselves are unchanged: instructions, Ir
+  and allocations still fail past +5%.
+- A perfcnt run is now stored for reuse when two readings of its instruction
+  counts agree within 1%, up from 0.5%. The noise floor of `gate accept
+  --headroom` stays at 1.5%.
 <!-- /soothfast:notes -->
 
 ### 🐛 Fixes
