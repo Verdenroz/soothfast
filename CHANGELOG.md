@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased (draft vs v0.17.0)
+
+<!-- soothfast:notes -->
+<!-- ### Overview -->
+<!-- What this release means for someone using it. One paragraph. -->
+
+<!-- ### Upgrade notes -->
+<!-- What a consumer has to do. "Nothing" is a useful answer. -->
+<!-- /soothfast:notes -->
+
+### 🐛 Fixes
+
+- gate: Soften walltime on less or near-flat work (#673)
+
+
 ## 0.17.0 - 2026-12-24
 
 <!-- soothfast:notes -->
