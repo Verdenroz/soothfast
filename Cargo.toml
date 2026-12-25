@@ -38,7 +38,7 @@ soothfast-report = { path = "soothfast-report", version = "0.17.1" }
 soothfast-site = { path = "soothfast-site", version = "0.17.1" }
 serde_json = "1"
 tokio = { version = "1", default-features = false }
-linkme = "=0.3.38"
+linkme = "=0.3.40"
 proc-macro2 = "1"
 quote = "1"
 syn = { version = "3", features = ["full"] }
