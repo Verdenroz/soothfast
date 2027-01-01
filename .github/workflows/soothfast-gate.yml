@@ -43,7 +43,7 @@ jobs:
       pull-requests: write # fallback for the comment when no bot token
       id-token: write # the broker posts the gate comment as soothfast-bot
     steps:
-      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       # An empty ref checks out the default branch, which may predate this workflow.
